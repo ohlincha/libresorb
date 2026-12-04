@@ -1,0 +1,71 @@
+#include "gui/widgets.h"
+
+#include "gui/theme.h"
+
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPolygonF>
+#include <QPixmap>
+#include <QPainterPath>
+#include <QWidget>
+#include <cmath>
+#include <functional>
+
+void LogoMark::paintEvent(QPaintEvent*) {
+    // the program icon (an isotherm with its hysteresis loop), the small-size drawing with heavier lines
+    static const QPixmap pm(":/icon-small.png");
+    QPainter p(this);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawPixmap(rect(), pm);
+}
+
+static QIcon drawn(const QColor& c, const std::function<void(QPainter&)>& draw) {
+    QPixmap pm(64, 64);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(c, 5.5, Qt::SolidLine, Qt::RoundCap));
+    p.setBrush(Qt::NoBrush);
+    draw(p);
+    p.end();
+    return QIcon(pm);
+}
+
+QIcon personIcon(const QColor& c) {
+    return drawn(c, [c](QPainter& p) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawEllipse(QRectF(21, 8, 22, 22));
+        QPainterPath body;
+        body.moveTo(10, 58);
+        body.cubicTo(10, 38, 54, 38, 54, 58);
+        body.closeSubpath();
+        p.drawPath(body);
+    });
+}
+
+QIcon searchIcon(const QColor& c) {
+    return drawn(c, [](QPainter& p) {
+        p.drawEllipse(QRectF(10, 10, 32, 32));
+        p.drawLine(QPointF(38, 38), QPointF(54, 54));
+    });
+}
+
+void Dot::setColor(const QColor& c) {
+    m_c = c;
+    update();
+}
+
+void Dot::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(m_c);
+    p.drawEllipse(QRectF(0.5, 0.5, 9, 9));
+}
+
+void ClickFrame::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() == Qt::LeftButton && rect().contains(e->position().toPoint())) emit clicked();
+    QFrame::mouseReleaseEvent(e);
+}
+

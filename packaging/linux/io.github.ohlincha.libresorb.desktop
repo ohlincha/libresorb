@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=LibreSorb
+GenericName=Gas Sorption Analyser
+Comment=Degas, measure isotherms, BET surface area and pore size
+Exec=LibreSorb
+Icon=io.github.ohlincha.libresorb
+Terminal=false
+Categories=Science;Chemistry;Physics;
+Keywords=BET;sorption;isotherm;surface area;porosity;BJH;nitrogen;
+StartupWMClass=LibreSorb
+Actions=simulator;
+
+[Desktop Action simulator]
+Name=LibreSorb (simulator, no instrument)
+Exec=LibreSorb --demo

@@ -1,0 +1,29 @@
+#pragma once
+// All results of one sample from its points and its report settings: BET, single point, Langmuir, t-plot, total pore
+// volume, BJH. Recalculated whenever a setting changes; the raw data never change.
+#include "core/calc.h"
+#include "core/sample.h"
+
+#include <QJsonObject>
+
+namespace sorb {
+
+struct Report {
+    QVector<double> adsX, adsN, adsP, desX, desN;   // the two branches
+    QVector<int> betIdx;                            // adsorption points inside the BET range
+    calc::Bet bet;
+    calc::SinglePoint single;
+    calc::Langmuir langmuir;
+    calc::TPlot tplot;
+    calc::PoreVolume tpv;
+    calc::Bjh bjh;
+    double avgPoreWidthNm = NAN;   // 4V/A (BET)
+    bool hasData() const { return !adsX.isEmpty(); }
+};
+
+Report computeReport(const Sample& s);
+QJsonObject reportJson(const Sample& s, const Report& r);   // for the command line and agents
+QByteArray isothermCsv(const Sample& s);
+QByteArray reportCsv(const Sample& s, const Report& r);     // summary, then the isotherm, then the BJH table
+
+}  // namespace sorb

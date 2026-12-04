@@ -1,24 +1,79 @@
 # <img src="resources/icon.png" width="48" align="center"> LibreSorb
 
-Open software for gas sorption (BET surface area, pore size) on the TriStar 3000 analyser and the SmartPrep
-degasser. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
+Open software for gas sorption: degassing, adsorption and desorption isotherms, BET surface area and pore size.
+It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
+instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Status: early design.** Nothing here talks to an instrument yet.
+![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
-![Analysis window (mock-up)](docs/screenshots/mockup-analysis.png)
+## Status (0.1.0)
 
-*Mock-up of the analysis window; the program itself is not built yet.*
+- **Simulator: complete.** The built-in simulator runs everything, without an instrument: six degas stations
+  (ramp, soak, cool down), three analysis ports (evacuation, free space, P0, the dosed points and desorption) and
+  every result. `LibreSorb --demo` opens it with a demo user's samples degassing, analysing and finished.
+- **Calculations: checked.** BET, single-point BET, Langmuir, t-plot (Harkins–Jura, Halsey, Broekhoff–de Boer,
+  STSA carbon black), total pore volume and BJH (adsorption or desorption). They give the same numbers as the analyser's
+  own reports on the lab's archive of samples, to the printed digits.
+- **Real instruments: read-only, and untested on the hardware.** With serial ports set (Administration ▸
+  Settings), the program reads the analyser's and the degasser's status. Starting a degas or an analysis on the
+  real instruments is switched off in this version, until the first tests on the instruments.
+- **Import:** the analyser's sample files (.SMP): the isotherm, mass, free space, P0, adsorptive and degas.
 
-- `docs/mockups/`: window mock-ups for the planned program (degas and analysis as separate steps, three
-  analysis ports, six degas stations, results with BET, t-plot and BJH).
-- `engine/`: the calculation engine as a Python reference implementation (BET, single-point BET, Langmuir,
-  thickness curves, t-plot, BJH adsorption and desorption, total pore volume). It reproduces the instrument's
-  own reports to the printed digits on the lab's archive. It will be ported to C++ for the program.
+## The window
 
-Planned: the program itself (C++/Qt 6) with an offline simulator, import of existing .SMP sample files, and
-the instrument command layer last.
+Three views, switched in the top bar. Nothing in the window needs scrolling at 1536×864 (125 %).
 
-The instrument's controller firmware is the manufacturer's: it is not, and will not be, part of this
-repository. If the program needs it, it reads it from the user's own installation at run time.
+- **Degas**: the six stations, the selected station's temperature (planned and measured), and the sample and degas
+  programme (stages of temperature, ramp rate and soak time) with Start, Skip to the next stage and Stop. A
+  degassed sample can go on any free analysis port; a planned port is optional. The mass is entered before
+  degassing and, if wanted, again after.
+- **Analysis**: the three ports, the dewar and P0, the isotherm as it is measured, and the sample, mass and
+  analysis method with Start, Skip step and Stop. The whole method is on one sheet (*All method settings…*):
+  evacuation, free space, P0, equilibration, dosing, adsorptive and the pressure table, with the points used for
+  BET, t-plot, BJH and total pore volume.
+- **Results**: everyone's samples or your own, the isotherm, BET, Langmuir, t-plot and BJH plots, and the results
+  with their settings. Fit ranges are typed; dragging the edges on the plot changes the typed values. Export as CSV
+  or PDF.
+
+![Degas: six stations, planned and measured temperature](docs/screenshots/degas.png)
+
+![Results: BET with its fit range](docs/screenshots/results-bet.png)
+
+![The analysis method on one sheet](docs/screenshots/method.png)
+
+Users sign in from a list (new users add themselves); each user has a folder with their samples and methods. The
+administrator (password) sees the usage log with each session's log, reported problems, users (rename, merge,
+retire) and the settings: data folder, serial ports and automatic sign-out. Runs on the instruments go on after a
+user signs out.
+
+## Install
+
+Installers for Windows, macOS and Linux (.deb for Debian 13 and Ubuntu 24.04) are on the
+[releases page](https://github.com/ohlincha/libresorb/releases). The Windows and macOS builds are not signed:
+Windows asks to confirm (*More info ▸ Run anyway*); on macOS, right-click ▸ Open the first time.
+
+## Command line
+
+```
+LibreSorbCLI simulate --name test --method full              # a simulated degas and analysis, results as JSON
+LibreSorbCLI calc sample.smp --bet 0.05 0.30 --bjh adsorption   # results from a sample file (.smp, .json, or a CSV of P/P0, quantity)
+LibreSorbCLI import sample.smp --out sample.json             # a sample file as LibreSorb's own sample
+```
+
+See [AGENTS.md](AGENTS.md) for the JSON output. `engine/` holds the Python reference implementation of the
+calculations, which the C++ code was checked against.
+
+## Build
+
+C++17 and Qt 6 (Core, Gui, Widgets, SerialPort, Network). `cmake -S . -B build -G Ninja && cmake --build build &&
+ctest --test-dir build`. On Debian or Ubuntu: `apt install qt6-base-dev qt6-serialport-dev`.
+
+## Protocols
+
+[protocols/tristar-3000.md](protocols/tristar-3000.md) and [protocols/smartprep.md](protocols/smartprep.md)
+describe the serial links in our own words. The analyser's controller program is the manufacturer's: it is not,
+and will not be, part of this repository or of the installers.
+
+## About
 
 C. André Ohlin, Umeå University. MIT licence.

@@ -1,0 +1,482 @@
+#include "core/simulator.h"
+
+#include "core/calc.h"
+
+#include <QCryptographicHash>
+#include <QTimer>
+#include <algorithm>
+#include <cmath>
+
+namespace sorb {
+
+QString phaseText(Phase p) {
+    switch (p) {
+    case Phase::Idle: return "Free";
+    case Phase::Evacuating: return "Evacuating";
+    case Phase::LeakTest: return "Leak test";
+    case Phase::FreeSpace: return "Free space";
+    case Phase::Cooling: return "Cooling";
+    case Phase::MeasuringP0: return "Measuring P0";
+    case Phase::Adsorption: return "Adsorption";
+    case Phase::Desorption: return "Desorption";
+    case Phase::Finishing: return "Finishing";
+    case Phase::Done: return "Complete";
+    case Phase::Stopped: return "Stopped";
+    }
+    return {};
+}
+
+QString stationPhaseText(StationPhase p) {
+    switch (p) {
+    case StationPhase::Free: return "Free";
+    case StationPhase::Ramp: return "Ramp";
+    case StationPhase::Soak: return "Soak";
+    case StationPhase::Cool: return "Cooling";
+    case StationPhase::Done: return "Degassed";
+    case StationPhase::Stopped: return "Stopped";
+    }
+    return {};
+}
+
+// ---------------------------------------------------------------- material
+
+Material Material::fromName(const QString& name) {
+    const QByteArray h = QCryptographicHash::hash(name.trimmed().toLower().toUtf8(), QCryptographicHash::Md5);
+    auto u = [&](int i) { return (quint8(h[i]) * 256 + quint8(h[i + 1])) / 65535.0; };
+    Material m;
+    m.area = std::exp(std::log(3.0) + u(0) * std::log(400.0 / 3.0));
+    m.microVolume = m.area * 0.00018 * u(2) * u(2);
+    m.modeNm = 3.0 + 25.0 * u(6) * u(6);
+    // cylindrical pores of diameter D (nm) holding V (cm³/g) have a wall area of 4000 V / D (m²/g): the pores take
+    // 15 to 75 % of the surface, so that BJH and BET agree as they do on real samples
+    m.mesoVolume = m.area * (0.15 + 0.6 * u(4)) * m.modeNm / 4000.0;
+    m.sigma = 0.2 + 0.3 * u(8);
+    return m;
+}
+
+double Material::adsorbed(double x, bool desorption, double density) const {
+    if (x <= 0) return 0;
+    x = std::min(x, 0.9995);
+    const double t = calc::thickness(calc::Curve::HarkinsJura, x);   // Å
+    const double film = area / (1e4 * density) * t;                    // t-plot: slope = area / (1e4 D)
+    const double k = 3000.0;
+    const double micro = microVolume / density * (k * x / (1 + k * x));
+    // capillary condensation: a pore of diameter D (Å) fills when D <= 2 (rk/2 + t) (cylindrical meniscus) and, on
+    // desorption, empties when D > 2 (rk + t) (hemispherical meniscus). Pores below 4 nm fill and empty reversibly,
+    // so the loop closes by itself above P/P0 0.42 without a cavitation step.
+    const double rk = -calc::kN2AdsorbateFactor / std::log(x);
+    const double dAds = 2.0 * (rk / 2.0 + t), dDes = 2.0 * (rk + t);
+    double filled = 0, total = 0;
+    const int n = 160;
+    for (int i = 0; i < n; ++i) {
+        const double d = 10.0 * std::exp(std::log(1.5) + (std::log(300.0) - std::log(1.5)) * (i + 0.5) / n);   // Å
+        const double z = (std::log(d / 10.0) - std::log(modeNm)) / sigma;
+        const double w = std::exp(-0.5 * z * z);
+        total += w;
+        if (d <= dAds || (desorption && d >= 40.0 && d <= dDes)) filled += w;
+    }
+    const double meso = total > 0 ? mesoVolume / density * filled / total : 0;
+    return film + micro + meso;
+}
+
+// ---------------------------------------------------------------- analyser
+
+SimAnalyser::SimAnalyser(QObject* parent) : Analyser(parent) {
+    m_st.connected = true;
+    m_st.model = "TriStar 3000";
+    m_st.firmware = "simulator";
+    m_st.serial = "SIM";
+    m_st.manifold = 0.01;
+    m_st.temperature = 27.3;
+    m_st.p0 = 760.0;
+    m_st.dewarLevel = 1.0;
+    for (PortState& p : m_st.ports) p.pressure = 0.01;
+    m_timer = new QTimer(this);
+    m_timer->setInterval(250);
+    connect(m_timer, &QTimer::timeout, this, &SimAnalyser::tick);
+    m_clock.start();
+    m_timer->start();
+}
+
+void SimAnalyser::tick() {
+    const double dt = m_clock.restart() / 1000.0 * m_speed;
+    advance(dt);
+}
+
+void SimAnalyser::advance(double seconds) {
+    // big jumps run in steps of one simulated minute so no phase is skipped
+    while (seconds > 0) {
+        const double dt = std::min(seconds, 60.0);
+        for (int i = 0; i < kPorts; ++i)
+            if (m_run[i].active) stepRun(i, dt);
+        seconds -= dt;
+    }
+    updateDerived();
+    emit changed();
+}
+
+void SimAnalyser::updateDerived() {
+    double top = 0.01;
+    bool cold = false;
+    for (int i = 0; i < kPorts; ++i) {
+        const PortState& p = m_st.ports[i];
+        if (!std::isnan(p.pressure)) top = std::max(top, p.pressure);
+        cold |= p.phase == Phase::FreeSpace || p.phase == Phase::Cooling || p.phase == Phase::MeasuringP0 ||
+                p.phase == Phase::Adsorption || p.phase == Phase::Desorption;
+    }
+    m_st.manifold = top * (top > 1 ? 1.03 : 1.0);
+    m_st.dewarUp = cold;
+    const double t = QDateTime::currentSecsSinceEpoch() / 600.0;
+    m_st.temperature = 27.3 + 0.2 * std::sin(t);
+    m_st.valves = cold ? 0x0219 : 0;
+}
+
+void SimAnalyser::enter(int port, Phase ph, double seconds, const QString& text) {
+    PortState& p = m_st.ports[port];
+    p.phase = ph;
+    p.step = text;
+    m_run[port].phaseLeft = seconds;
+    emit step(port + 1, text);
+}
+
+double SimAnalyser::pointSeconds(double x) const { return 140.0 + 260.0 * x + (x > 0.9 ? 200.0 : 0.0); }
+
+bool SimAnalyser::start(int port, const Sample& s, QString* error) {
+    if (port < 1 || port > kPorts) {
+        if (error) *error = "There is no port " + QString::number(port) + ".";
+        return false;
+    }
+    Run& r = m_run[port - 1];
+    if (m_st.ports[port - 1].busy()) {
+        if (error) *error = QStringLiteral("Port %1 is in use.").arg(port);
+        return false;
+    }
+    const QString bad = s.method.check();
+    if (!bad.isEmpty()) {
+        if (error) *error = bad;
+        return false;
+    }
+    r = Run();
+    r.sample = s;
+    r.mat = Material::fromName(s.name);
+    r.table = s.method.table;
+    r.active = true;
+    r.p0 = s.method.p0Mode == "entered" ? s.method.p0 : 760.0;
+    PortState& p = m_st.ports[port - 1];
+    p = PortState();
+    p.sampleId = s.id;
+    p.sampleName = s.name;
+    p.total = int(r.table.size());
+    p.pressure = 760.0;
+    const double pump = std::max(0.0, (760.0 - s.method.unrestrictedFrom) / std::max(0.1, s.method.evacRate));
+    enter(port - 1, Phase::Evacuating, pump + s.method.evacTimeH * 3600.0,
+          QStringLiteral("Evacuating at %1 mmHg/s, then unrestricted for %2 min")
+              .arg(s.method.evacRate, 0, 'g', 3)
+              .arg(s.method.evacTimeH * 60, 0, 'f', 0));
+    emit changed();
+    return true;
+}
+
+bool SimAnalyser::skip(int port, QString* error) {
+    if (port < 1 || port > kPorts || !m_run[port - 1].active) {
+        if (error) *error = "Nothing to skip.";
+        return false;
+    }
+    m_run[port - 1].phaseLeft = 0;
+    stepRun(port - 1, 0.001);
+    emit changed();
+    return true;
+}
+
+bool SimAnalyser::stop(int port, QString* error) {
+    if (port < 1 || port > kPorts || !m_run[port - 1].active) {
+        if (error) *error = "Nothing to stop.";
+        return false;
+    }
+    m_run[port - 1].active = false;
+    PortState& p = m_st.ports[port - 1];
+    p.phase = Phase::Stopped;
+    p.step = "Stopped";
+    p.pressure = 0.01;
+    emit finished(port, false, "Analysis stopped");
+    emit changed();
+    return true;
+}
+
+void SimAnalyser::measurePoint(int port) {
+    Run& r = m_run[port];
+    PortState& p = m_st.ports[port];
+    const TablePoint& tp = r.table[r.next];
+    const double dev = (m_rng.generateDouble() - 0.5) * 0.008;
+    const double x = std::clamp(tp.x * (1 + dev), 1e-4, 0.999);
+    Point pt;
+    pt.p0 = r.p0;
+    pt.p = x * r.p0;
+    pt.x = x;
+    pt.desorption = tp.desorption;
+    pt.n = r.mat.adsorbed(x, tp.desorption, r.sample.method.gas.density) * (1 + (m_rng.generateDouble() - 0.5) * 0.003);
+    pt.t = r.elapsed / 60.0;
+    p.pressure = pt.p;
+    emit pointMeasured(port + 1, pt);
+    ++r.next;
+}
+
+void SimAnalyser::stepRun(int port, double dt) {
+    Run& r = m_run[port];
+    PortState& p = m_st.ports[port];
+    const AnalysisMethod& m = r.sample.method;
+    r.elapsed += dt;
+    r.phaseLeft -= dt;
+    // pressures during the phase
+    if (p.phase == Phase::Evacuating) p.pressure = std::max(0.005, p.pressure - m.evacRate * dt);
+    if (r.phaseLeft > 0) {
+        // time left: this phase, the points still to go, P0 readings and finishing
+        double left = r.phaseLeft;
+        for (int i = r.next + (p.phase == Phase::Adsorption || p.phase == Phase::Desorption ? 1 : 0); i < r.table.size(); ++i)
+            left += pointSeconds(r.table[i].x);
+        p.minutesLeft = left / 60.0 + 3.0;
+        return;
+    }
+    switch (p.phase) {
+    case Phase::Evacuating:
+        if (m.leakTest) {
+            enter(port, Phase::LeakTest, m.leakTestS, QStringLiteral("Leak test, %1 s").arg(m.leakTestS));
+            break;
+        }
+        [[fallthrough]];
+    case Phase::LeakTest:
+        if (m.freeSpace == "measured") {
+            enter(port, Phase::FreeSpace, 600 + m.fsEvacTimeH * 3600 + (m.outgasTest ? m.outgasTestS : 0),
+                  "Measuring the free space with helium");
+            break;
+        }
+        r.sample.warmFs = m.warmFs;
+        r.sample.coldFs = m.coldFs;
+        emit freeSpace(port + 1, m.warmFs, m.coldFs);
+        enter(port, Phase::Cooling, 180, "Raising the dewar, cooling the sample");
+        break;
+    case Phase::FreeSpace: {
+        const double warm = 7.6 + m_rng.generateDouble() * 0.2, cold = 23.6 + m_rng.generateDouble() * 0.6;
+        emit freeSpace(port + 1, warm, cold);
+        emit step(port + 1, QStringLiteral("Free space measured: warm %1 cm³, cold %2 cm³").arg(warm, 0, 'f', 2).arg(cold, 0, 'f', 2));
+        [[fallthrough]];
+    }
+    case Phase::Cooling:
+        if (m.p0Mode == "intervals") {
+            enter(port, Phase::MeasuringP0, 120, "Measuring P0");
+            break;
+        }
+        [[fallthrough]];
+    case Phase::MeasuringP0:
+        if (p.phase == Phase::MeasuringP0) {
+            r.p0 = 755.5 + m_rng.generateDouble() * 3.0;
+            r.lastP0 = r.elapsed;
+            emit p0Measured(port + 1, r.elapsed / 60.0, r.p0);
+            m_st.p0 = r.p0;
+        }
+        [[fallthrough]];
+    case Phase::Adsorption:
+    case Phase::Desorption:
+        if ((p.phase == Phase::Adsorption || p.phase == Phase::Desorption) && r.next < r.table.size()) measurePoint(port);
+        if (r.next >= r.table.size()) {
+            p.point = int(r.table.size());
+            enter(port, Phase::Finishing, 240, "Lowering the dewar, warming the sample");
+            break;
+        }
+        if (m.p0Mode == "intervals" && r.elapsed - r.lastP0 > m.p0IntervalMin * 60.0 && p.phase != Phase::MeasuringP0) {
+            enter(port, Phase::MeasuringP0, 120, "Measuring P0");
+            break;
+        }
+        {
+            const TablePoint& tp = r.table[r.next];
+            p.point = r.next + 1;
+            p.target = tp.x;
+            const double secs = pointSeconds(tp.x) + (tp.x >= 0.995 ? m.minDelayS : 0);
+            enter(port, tp.desorption ? Phase::Desorption : Phase::Adsorption, secs,
+                  QStringLiteral("%1: dosing to P/P0 %2, equilibrating (%3 s interval)")
+                      .arg(tp.desorption ? "Desorption" : "Adsorption")
+                      .arg(tp.x, 0, 'f', tp.x >= 0.99 ? 3 : 2)
+                      .arg(m.equilS));
+        }
+        break;
+    case Phase::Finishing:
+        r.active = false;
+        p.phase = Phase::Done;
+        p.step = "Complete";
+        p.pressure = 0.01;
+        p.minutesLeft = 0;
+        emit finished(port + 1, true, "Analysis complete");
+        break;
+    default: break;
+    }
+}
+
+// ---------------------------------------------------------------- degasser
+
+SimDegasser::SimDegasser(QObject* parent) : Degasser(parent) {
+    m_st.connected = true;
+    m_st.firmware = "simulator";
+    m_st.serial = "SIM";
+    for (int i = 0; i < kStations; ++i) {
+        m_st.stations[i].temp = 25.0 - 0.3 * i;
+        m_st.stations[i].setpoint = 20;
+    }
+    m_timer = new QTimer(this);
+    m_timer->setInterval(250);
+    connect(m_timer, &QTimer::timeout, this, &SimDegasser::tick);
+    m_clock.start();
+    m_timer->start();
+}
+
+void SimDegasser::tick() { advance(m_clock.restart() / 1000.0 * m_speed); }
+
+void SimDegasser::advance(double seconds) {
+    while (seconds > 0) {
+        const double dt = std::min(seconds, 30.0);
+        for (int i = 0; i < kStations; ++i) stepStation(i, dt / 60.0);
+        seconds -= dt;
+    }
+    emit changed();
+}
+
+void SimDegasser::stepStation(int i, double dtMin) {
+    StationState& s = m_st.stations[i];
+    Prog& g = m_prog[i];
+    const double ambient = 25.0 - 0.3 * i;
+    if (s.phase == StationPhase::Ramp || s.phase == StationPhase::Soak) {
+        const DegasStage st = g.stages[s.stage - 1];
+        s.setpoint = st.temp;
+        if (s.phase == StationPhase::Ramp) {
+            const double d = st.rate * dtMin;
+            s.temp = s.temp < st.temp ? std::min(st.temp, s.temp + d) : std::max(st.temp, s.temp - d);
+            if (std::abs(s.temp - st.temp) < 1e-6) {
+                s.phase = StationPhase::Soak;
+                s.soakLeft = st.soak;
+            }
+        } else {
+            s.temp = st.temp + 0.3 * std::sin(g.minute / 3.0);
+            s.soakLeft -= dtMin;
+            if (s.soakLeft <= 0) {
+                if (s.stage < s.stages) {
+                    ++s.stage;
+                    s.phase = StationPhase::Ramp;
+                } else {
+                    s.phase = StationPhase::Cool;
+                    s.setpoint = 20;
+                }
+            }
+        }
+    } else {
+        s.temp += (ambient - s.temp) * std::min(1.0, dtMin / 8.0);
+        if (s.phase == StationPhase::Cool && s.temp < 50) {
+            s.phase = StationPhase::Done;
+            s.gas = false;
+            emit finished(i + 1, true, "Degas complete");
+        }
+    }
+    if (s.busy()) {
+        g.minute += dtMin;
+        g.sinceTrace += dtMin;
+        if (g.sinceTrace >= 1.0 || dtMin >= 1.0) {
+            g.sinceTrace = 0;
+            emit temperature(i + 1, g.minute, s.temp);
+        }
+        // time left: rest of this stage, later stages, cooling (about 20 min)
+        double left = 0, temp = s.temp;
+        if (s.phase == StationPhase::Ramp || s.phase == StationPhase::Soak) {
+            for (int k = s.stage - 1; k < s.stages; ++k) {
+                const DegasStage& st = g.stages[k];
+                if (k == s.stage - 1 && s.phase == StationPhase::Soak) {
+                    left += s.soakLeft;
+                } else {
+                    left += std::abs(st.temp - temp) / std::max(0.1, st.rate) + st.soak;
+                }
+                temp = st.temp;
+            }
+        }
+        s.minutesLeft = left + (s.phase == StationPhase::Cool ? std::max(0.0, 8.0 * std::log((s.temp - ambient) / 25.0)) : 20.0);
+    }
+}
+
+bool SimDegasser::start(int station, const Sample& sample, QString* error) {
+    if (station < 1 || station > kStations) {
+        if (error) *error = "There is no station " + QString::number(station) + ".";
+        return false;
+    }
+    StationState& s = m_st.stations[station - 1];
+    if (s.busy()) {
+        if (error) *error = QStringLiteral("Station %1 is in use.").arg(station);
+        return false;
+    }
+    if (sample.degas.stages.isEmpty() || sample.degas.stages.size() > 5) {
+        if (error) *error = "A degas method has 1 to 5 stages.";
+        return false;
+    }
+    for (const DegasStage& st : sample.degas.stages)
+        if (st.temp < 20 || st.temp > 400 || st.rate <= 0 || st.rate > 50 || st.soak < 0) {
+            if (error) *error = "Each stage needs 20–400 °C, a ramp of 1–50 °C/min and a soak time of 0 min or more.";
+            return false;
+        }
+    Prog& g = m_prog[station - 1];
+    g = Prog();
+    g.stages = sample.degas.stages;
+    s.phase = StationPhase::Ramp;
+    s.stage = 1;
+    s.stages = int(g.stages.size());
+    s.sampleId = sample.id;
+    s.sampleName = sample.name;
+    s.gas = true;
+    s.setpoint = g.stages[0].temp;
+    emit temperature(station, 0, s.temp);
+    emit changed();
+    return true;
+}
+
+bool SimDegasser::skip(int station, QString* error) {
+    if (station < 1 || station > kStations || !m_st.stations[station - 1].busy()) {
+        if (error) *error = "Nothing to skip.";
+        return false;
+    }
+    StationState& s = m_st.stations[station - 1];
+    if (s.phase == StationPhase::Ramp || s.phase == StationPhase::Soak) {
+        if (s.stage < s.stages) {
+            ++s.stage;
+            s.phase = StationPhase::Ramp;
+        } else {
+            s.phase = StationPhase::Cool;
+            s.setpoint = 20;
+        }
+    }
+    emit changed();
+    return true;
+}
+
+bool SimDegasser::stop(int station, QString* error) {
+    if (station < 1 || station > kStations || !m_st.stations[station - 1].busy()) {
+        if (error) *error = "Nothing to stop.";
+        return false;
+    }
+    StationState& s = m_st.stations[station - 1];
+    s.phase = StationPhase::Stopped;
+    s.setpoint = 20;
+    s.gas = false;
+    emit finished(station, false, "Degas stopped");
+    emit changed();
+    return true;
+}
+
+bool SimDegasser::clear(int station, QString* error) {
+    if (station < 1 || station > kStations || m_st.stations[station - 1].busy()) {
+        if (error) *error = "The station is in use.";
+        return false;
+    }
+    StationState& s = m_st.stations[station - 1];
+    const double t = s.temp;
+    s = StationState();
+    s.temp = t;
+    s.setpoint = 20;
+    emit changed();
+    return true;
+}
+
+}  // namespace sorb

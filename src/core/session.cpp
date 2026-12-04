@@ -1,0 +1,436 @@
+#include "core/session.h"
+
+#include "core/simulator.h"
+#include "core/smartprep.h"
+#include "core/smp.h"
+#include "core/tristar.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+
+namespace sorb {
+
+Session::Session(const QString& dataRoot, QObject* parent) : QObject(parent), m_root(dataRoot) {
+    QDir().mkpath(m_root);
+}
+
+Session::~Session() {
+    disconnectInstruments();
+}
+
+void Session::setDataRoot(const QString& dir) {
+    if (dir.isEmpty()) return;
+    m_root = dir;
+    QDir().mkpath(m_root);
+}
+
+void Session::setUser(const QString& name, const QString& slug, bool admin) {
+    m_user = name;
+    m_slug = slug;
+    m_admin = admin;
+}
+
+void Session::clearUser() {
+    m_user.clear();
+    m_slug.clear();
+    m_admin = false;
+}
+
+bool Session::simulated() const { return m_analyser && m_analyser->simulated(); }
+
+void Session::setSimSpeed(double s) {
+    m_speed = s;
+    if (auto* a = qobject_cast<SimAnalyser*>(m_analyser.data())) a->setSpeed(s);
+    if (auto* d = qobject_cast<SimDegasser*>(m_degasser.data())) d->setSpeed(s);
+}
+
+void Session::advanceSimulation(double seconds) {
+    if (auto* d = qobject_cast<SimDegasser*>(m_degasser.data())) d->advance(seconds);
+    if (auto* a = qobject_cast<SimAnalyser*>(m_analyser.data())) a->advance(seconds);
+}
+
+bool Session::connectInstruments(const QString& aPort, const QString& dPort, QString* error) {
+    disconnectInstruments();
+    QStringList errors;
+    if (aPort == "sim") {
+        auto* a = new SimAnalyser(this);
+        a->setSpeed(m_speed);
+        m_analyser = a;
+    } else if (!aPort.isEmpty()) {
+        auto* a = new tristar::SerialAnalyser(aPort, this);
+        connect(a, &tristar::SerialAnalyser::traffic, this, [this](bool out, const QByteArray& b) { onTraffic("tristar", out, b); });
+        QString e;
+        if (a->open(&e)) m_analyser = a;
+        else {
+            errors << e;
+            delete a;
+        }
+    }
+    if (dPort == "sim") {
+        auto* d = new SimDegasser(this);
+        d->setSpeed(m_speed);
+        m_degasser = d;
+    } else if (!dPort.isEmpty()) {
+        auto* d = new smartprep::SerialDegasser(dPort, this);
+        connect(d, &smartprep::SerialDegasser::traffic, this, [this](bool out, const QByteArray& b) { onTraffic("smartprep", out, b); });
+        QString e;
+        if (d->open(&e)) m_degasser = d;
+        else {
+            errors << e;
+            delete d;
+        }
+    }
+    if (m_analyser) {
+        connect(m_analyser, &Analyser::pointMeasured, this, &Session::onPoint);
+        connect(m_analyser, &Analyser::p0Measured, this, &Session::onP0);
+        connect(m_analyser, &Analyser::freeSpace, this, &Session::onFreeSpace);
+        connect(m_analyser, &Analyser::step, this, &Session::onStep);
+        connect(m_analyser, &Analyser::finished, this, &Session::onAnalysisFinished);
+        connect(m_analyser, &Analyser::message, this, [this](const QString& t, bool err) {
+            emit message(t, err);
+            emit event({{"kind", "message"}, {"text", t}, {"error", err}});
+        });
+    }
+    if (m_degasser) {
+        connect(m_degasser, &Degasser::temperature, this, &Session::onTemperature);
+        connect(m_degasser, &Degasser::finished, this, &Session::onDegasFinished);
+        connect(m_degasser, &Degasser::message, this, [this](const QString& t, bool err) {
+            emit message(t, err);
+            emit event({{"kind", "message"}, {"text", t}, {"error", err}});
+        });
+    }
+    if (m_analyser || m_degasser)
+        emit event({{"kind", "connect"},
+                    {"text", (aPort == "sim" || dPort == "sim") ? QStringLiteral("simulator")
+                                                                : QStringLiteral("TriStar %1, SmartPrep %2").arg(aPort, dPort)}});
+    closeStaleRuns();
+    emit instrumentsChanged();
+    if (!errors.isEmpty()) {
+        if (error) *error = errors.join("\n");
+        return m_analyser || m_degasser;
+    }
+    return true;
+}
+
+void Session::disconnectInstruments() {
+    // running simulated samples end here (the simulator stops with the connection)
+    for (auto it = m_live.begin(); it != m_live.end(); ++it) {
+        Sample& s = it.value();
+        if (s.status == Status::Analysing || s.status == Status::Degassing) {
+            s.status = s.status == Status::Analysing ? Status::Stopped : (s.hasData() ? Status::Stopped : Status::New);
+            s.note(s.status == Status::Stopped ? "Run ended: the instrument was disconnected" : "Degas ended: the degasser was disconnected");
+            s.save();
+        }
+    }
+    m_live.clear();
+    m_portSample.clear();
+    m_stationSample.clear();
+    if (m_analyser) {
+        m_analyser->close();
+        delete m_analyser;
+    }
+    if (m_degasser) {
+        m_degasser->close();
+        delete m_degasser;
+    }
+    if (m_traffic) {
+        m_traffic->close();
+        delete m_traffic;
+        m_traffic = nullptr;
+    }
+    emit instrumentsChanged();
+}
+
+void Session::closeStaleRuns() {
+    // a sample marked as running that no instrument runs now was left by a program that closed
+    for (Sample s : listSamples(m_root, {})) {
+        if ((s.status == Status::Analysing || s.status == Status::Degassing) && !m_live.contains(s.id)) {
+            const bool degas = s.status == Status::Degassing;
+            s.status = degas ? Status::New : Status::Stopped;
+            s.note(degas ? "Degas record closed: the program was closed during degas"
+                         : "Analysis record closed: the program was closed during the analysis");
+            s.save();
+        }
+    }
+}
+
+// ---------------------------------------------------------------- samples
+
+Sample Session::newSample(const QString& name) const {
+    Sample s;
+    s.name = name.trimmed();
+    s.owner = m_user.isEmpty() ? QStringLiteral("Guest") : m_user;
+    s.ownerSlug = userSlug();
+    s.created = QDateTime::currentDateTime();
+    s.method = AnalysisMethod::fullIsotherm();
+    // the user's last sample's methods, if any
+    const QVector<Sample> mine = listSamples(m_root, userSlug());
+    if (!mine.isEmpty()) {
+        s.degas = mine.first().degas;
+        s.method = mine.first().method;
+        s.report = ReportSettings();
+    }
+    return s;
+}
+
+bool Session::saveSample(Sample& s, QString* error) {
+    if (s.id.isEmpty()) s.id = newSampleId(m_root);
+    if (s.ownerSlug.isEmpty()) s.ownerSlug = userSlug();
+    if (s.path.isEmpty()) s.path = samplesDir(m_root, s.ownerSlug) + "/" + s.id + ".json";
+    if (m_live.contains(s.id)) {   // keep the running copy's data; take the edits that are allowed
+        Sample& l = m_live[s.id];
+        l.name = s.name;
+        l.comment = s.comment;
+        l.report = s.report;
+        if (!std::isnan(s.massDegassed)) l.massDegassed = s.massDegassed;
+        if (l.status == Status::Degassing) l.method = s.method;
+        s = l;
+    }
+    const bool ok = s.save(error);
+    if (ok) emit sampleChanged(s.id);
+    return ok;
+}
+
+bool Session::findSample(const QString& id, Sample* s) const {
+    if (liveSample(id, s)) return true;
+    for (const Sample& x : listSamples(m_root, {}))
+        if (x.id == id) {
+            *s = x;
+            return true;
+        }
+    return false;
+}
+
+bool Session::liveSample(const QString& id, Sample* s) const {
+    auto it = m_live.find(id);
+    if (it == m_live.end()) return false;
+    *s = it.value();
+    return true;
+}
+
+QVector<Sample> Session::samples(bool everyone) const {
+    QVector<Sample> v = listSamples(m_root, everyone ? QString() : userSlug());
+    for (Sample& s : v)
+        if (m_live.contains(s.id)) s = m_live[s.id];
+    return v;
+}
+
+bool Session::importSmp(const QString& path, Sample* s, QString* error) {
+    if (!smp::read(path, s, error)) return false;
+    s->ownerSlug = userSlug();
+    s->note("Imported from " + s->source);
+    if (!saveSample(*s, error)) return false;
+    emit event({{"kind", "import"}, {"file", s->source}, {"sample", s->name}, {"id", s->id}});
+    return true;
+}
+
+Sample* Session::live(const QString& id) {
+    auto it = m_live.find(id);
+    return it == m_live.end() ? nullptr : &it.value();
+}
+
+void Session::persist(const QString& id) {
+    if (Sample* s = live(id)) {
+        QString e;
+        if (!s->save(&e)) emit message(e, true);
+        emit sampleChanged(id);
+    }
+}
+
+// ---------------------------------------------------------------- degas
+
+bool Session::startDegas(Sample& s, int station, QString* error) {
+    if (!m_degasser) {
+        if (error) *error = "The degasser is not connected.";
+        return false;
+    }
+    if (s.name.trimmed().isEmpty()) {
+        if (error) *error = "Give the sample a name.";
+        return false;
+    }
+    if (s.status == Status::Analysing || s.status == Status::Degassing) {
+        if (error) *error = "This sample is already running.";
+        return false;
+    }
+    if (!saveSample(s, error)) return false;
+    if (!m_degasser->start(station, s, error)) return false;
+    s.station = station;
+    s.status = Status::Degassing;
+    s.degasStart = QDateTime::currentDateTime();
+    s.degasEnd = {};
+    s.degasTrace.clear();
+    s.degasSkipped = false;
+    s.note(QStringLiteral("Degas started on station %1: %2").arg(station).arg(s.degas.summary()));
+    m_live[s.id] = s;
+    m_stationSample[station] = s.id;
+    m_lastSave[s.id] = 0;
+    persist(s.id);
+    emit event({{"kind", "degas_start"}, {"sample", s.name}, {"id", s.id}, {"station", station}, {"method", s.degas.summary()}});
+    return true;
+}
+
+bool Session::skipDegas(int station, QString* error) {
+    if (!m_degasser || !m_degasser->skip(station, error)) return false;
+    if (Sample* s = live(m_stationSample.value(station))) {
+        s->degasSkipped = true;
+        s->note("Degas stage skipped");
+        persist(s->id);
+    }
+    emit event({{"kind", "skip"}, {"text", QStringLiteral("Degas stage skipped on station %1").arg(station)}});
+    return true;
+}
+
+bool Session::stopDegas(int station, QString* error) {
+    return m_degasser && m_degasser->stop(station, error);   // onDegasFinished records it
+}
+
+bool Session::clearStation(int station, QString* error) {
+    if (!m_degasser || !m_degasser->clear(station, error)) return false;
+    m_stationSample.remove(station);
+    return true;
+}
+
+void Session::onTemperature(int station, double minutes, double temp) {
+    Sample* s = live(m_stationSample.value(station));
+    if (!s || s->status != Status::Degassing) return;
+    s->degasTrace << QPointF(minutes, temp);
+    if (minutes - m_lastSave.value(s->id) >= 5) {
+        m_lastSave[s->id] = minutes;
+        persist(s->id);
+    } else {
+        emit sampleChanged(s->id);
+    }
+}
+
+void Session::onDegasFinished(int station, bool complete, const QString& text) {
+    const QString id = m_stationSample.value(station);
+    Sample* s = live(id);
+    if (!s) return;
+    s->degasEnd = QDateTime::currentDateTime();
+    s->status = complete ? Status::Degassed : Status::New;
+    s->note(text + QStringLiteral(" (station %1)").arg(station));
+    persist(id);
+    emit event({{"kind", "degas_end"}, {"sample", s->name}, {"id", id}, {"station", station},
+                {"result", complete ? "complete" : "stopped"}});
+    m_live.remove(id);
+}
+
+// ---------------------------------------------------------------- analysis
+
+bool Session::startAnalysis(Sample& s, int port, QString* error) {
+    if (!m_analyser) {
+        if (error) *error = "The analyser is not connected.";
+        return false;
+    }
+    if (s.name.trimmed().isEmpty()) {
+        if (error) *error = "Give the sample a name.";
+        return false;
+    }
+    if (!(s.mass() > 0)) {
+        if (error) *error = "Enter the sample mass.";
+        return false;
+    }
+    if (s.status == Status::Analysing || s.status == Status::Degassing) {
+        if (error) *error = "This sample is already running.";
+        return false;
+    }
+    if (s.hasData() && s.status != Status::Stopped) {
+        if (error) *error = "This sample already has an analysis. Make a new sample to measure again.";
+        return false;
+    }
+    const QString bad = s.method.check();
+    if (!bad.isEmpty()) {
+        if (error) *error = bad;
+        return false;
+    }
+    if (!saveSample(s, error)) return false;
+    if (!m_analyser->start(port, s, error)) return false;
+    s.port = port;
+    s.status = Status::Analysing;
+    s.start = QDateTime::currentDateTime();
+    s.end = {};
+    s.points.clear();
+    s.p0Readings.clear();
+    s.instrument = m_analyser->simulated() ? QStringLiteral("simulator") : m_analyser->state().model;
+    s.note(QStringLiteral("Analysis started on port %1: %2, %3").arg(port).arg(s.method.name, s.method.pointsSummary()));
+    m_live[s.id] = s;
+    m_portSample[port] = s.id;
+    persist(s.id);
+    emit event({{"kind", "analysis_start"}, {"sample", s.name}, {"id", s.id}, {"port", port}, {"method", s.method.name}});
+    return true;
+}
+
+bool Session::skipAnalysis(int port, QString* error) {
+    if (!m_analyser || !m_analyser->skip(port, error)) return false;
+    if (Sample* s = live(m_portSample.value(port))) {
+        s->note("Analysis step skipped");
+        persist(s->id);
+    }
+    emit event({{"kind", "skip"}, {"text", QStringLiteral("Analysis step skipped on port %1").arg(port)}});
+    return true;
+}
+
+bool Session::stopAnalysis(int port, QString* error) { return m_analyser && m_analyser->stop(port, error); }
+
+void Session::onPoint(int port, const Point& p) {
+    Sample* s = live(m_portSample.value(port));
+    if (!s) return;
+    s->points << p;
+    persist(s->id);
+}
+
+void Session::onP0(int port, double minutes, double p0) {
+    Sample* s = live(m_portSample.value(port));
+    if (!s) return;
+    s->p0Readings << QPointF(minutes, p0);
+    s->note(QStringLiteral("P0 measured: %1 mmHg").arg(p0, 0, 'f', 2));
+    persist(s->id);
+}
+
+void Session::onFreeSpace(int port, double warm, double cold) {
+    Sample* s = live(m_portSample.value(port));
+    if (!s) return;
+    s->warmFs = warm;
+    s->coldFs = cold;
+    persist(s->id);
+}
+
+void Session::onStep(int port, const QString& text) {
+    Sample* s = live(m_portSample.value(port));
+    if (!s) return;
+    if (text.startsWith("Adsorption:") || text.startsWith("Desorption:")) return;   // one line per point is too much
+    s->note(text);
+    persist(s->id);
+}
+
+void Session::onAnalysisFinished(int port, bool complete, const QString& text) {
+    const QString id = m_portSample.value(port);
+    Sample* s = live(id);
+    if (!s) return;
+    s->end = QDateTime::currentDateTime();
+    s->status = complete ? Status::Complete : Status::Stopped;
+    s->note(text);
+    persist(id);
+    emit event({{"kind", "analysis_end"}, {"sample", s->name}, {"id", id}, {"port", port},
+                {"result", complete ? "complete" : "stopped"}, {"points", int(s->points.size())}});
+    m_live.remove(id);
+}
+
+// ---------------------------------------------------------------- misc
+
+void Session::problem(const QString& note) { emit event({{"kind", "problem"}, {"note", note}}); }
+
+void Session::onTraffic(const QString& device, bool out, const QByteArray& bytes) {
+    if (!m_traffic) {
+        QDir().mkpath(m_root + "/logs/traffic");
+        m_traffic = new QFile(m_root + "/logs/traffic/" + QDate::currentDate().toString("yyyy-MM-dd") + ".jsonl");
+        if (!m_traffic->open(QIODevice::Append)) return;
+    }
+    const QJsonObject o{{"t", QDateTime::currentMSecsSinceEpoch() / 1000.0}, {"device", device}, {"dir", out ? "out" : "in"},
+                        {"hex", QString::fromLatin1(bytes.toHex())}};
+    m_traffic->write(QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n");
+    m_traffic->flush();
+}
+
+}  // namespace sorb

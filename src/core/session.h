@@ -1,0 +1,98 @@
+#pragma once
+// One LibreSorb session: the two instruments (simulator or serial ports), the data folder, who is signed in, and the
+// samples on the degas stations and analysis ports. Every change to a running sample is saved at once (after each
+// point, each degas minute is kept in memory and saved every few minutes and at the end).
+#include "core/instruments.h"
+#include "core/sample.h"
+
+#include <QHash>
+#include <QJsonObject>
+#include <QObject>
+#include <QPointer>
+
+class QFile;
+
+namespace sorb {
+
+class SimAnalyser;
+class SimDegasser;
+
+class Session : public QObject {
+    Q_OBJECT
+public:
+    explicit Session(const QString& dataRoot, QObject* parent = nullptr);
+    ~Session() override;
+
+    // instruments: "sim" for the simulator, or serial port names ("COM3", "/dev/ttyUSB0"); empty = not connected
+    bool connectInstruments(const QString& analyserPort, const QString& degasserPort, QString* error);
+    void disconnectInstruments();
+    Analyser* analyser() const { return m_analyser; }
+    Degasser* degasser() const { return m_degasser; }
+    bool simulated() const;
+    void setSimSpeed(double s);
+    double simSpeed() const { return m_speed; }
+    void advanceSimulation(double seconds);   // the simulator only (tests, the demo)
+
+    QString dataRoot() const { return m_root; }
+    void setDataRoot(const QString& dir);
+    void setUser(const QString& name, const QString& slug, bool admin);
+    void clearUser();
+    QString userName() const { return m_user; }
+    QString userSlug() const { return m_slug.isEmpty() ? QStringLiteral("guest") : m_slug; }
+    bool isAdmin() const { return m_admin; }
+    QString methodsDir() const { return m_root + "/" + userSlug() + "/methods"; }
+    QString labMethodsDir() const { return m_root + "/methods"; }
+
+    // samples
+    Sample newSample(const QString& name) const;     // with the user's last methods, not yet saved
+    bool saveSample(Sample& s, QString* error = nullptr);   // sets the path if new
+    bool findSample(const QString& id, Sample* s) const;
+    QVector<Sample> samples(bool everyone = false) const;
+    bool importSmp(const QString& path, Sample* s, QString* error);
+
+    bool startDegas(Sample& s, int station, QString* error);
+    bool startAnalysis(Sample& s, int port, QString* error);
+    bool skipDegas(int station, QString* error);
+    bool stopDegas(int station, QString* error);
+    bool clearStation(int station, QString* error);
+    bool skipAnalysis(int port, QString* error);
+    bool stopAnalysis(int port, QString* error);
+    // the sample on a port or station (running or finished there), or empty
+    QString sampleOnPort(int port) const { return m_portSample.value(port); }
+    QString sampleOnStation(int station) const { return m_stationSample.value(station); }
+    bool liveSample(const QString& id, Sample* s) const;   // the in-memory copy of a running sample
+
+    void problem(const QString& note);
+    void emitEvent(const QJsonObject& e) { emit event(e); }
+
+signals:
+    void instrumentsChanged();   // connected or disconnected
+    void sampleChanged(const QString& id);
+    void event(const QJsonObject& e);
+    void message(const QString& text, bool error);
+
+private:
+    void onPoint(int port, const Point& p);
+    void onP0(int port, double minutes, double p0);
+    void onFreeSpace(int port, double warm, double cold);
+    void onStep(int port, const QString& text);
+    void onAnalysisFinished(int port, bool complete, const QString& text);
+    void onTemperature(int station, double minutes, double temp);
+    void onDegasFinished(int station, bool complete, const QString& text);
+    void onTraffic(const QString& device, bool out, const QByteArray& bytes);
+    Sample* live(const QString& id);
+    void persist(const QString& id);
+    void closeStaleRuns();   // samples left running by a closed program
+
+    QString m_root, m_user, m_slug;
+    bool m_admin = false;
+    QPointer<Analyser> m_analyser;
+    QPointer<Degasser> m_degasser;
+    double m_speed = 60;
+    QHash<QString, Sample> m_live;          // running samples by id
+    QHash<int, QString> m_portSample, m_stationSample;
+    QHash<QString, double> m_lastSave;     // trace minute of the last save, by id
+    QFile* m_traffic = nullptr;
+};
+
+}  // namespace sorb

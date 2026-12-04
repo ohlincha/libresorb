@@ -1,0 +1,135 @@
+// The built-in simulator through the session: degas, then a whole analysis, saved after each point; the results
+// agree with the simulated material.
+#include "core/report.h"
+#include "core/session.h"
+#include "core/simulator.h"
+
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace sorb;
+
+class TestSimulator : public QObject {
+    Q_OBJECT
+private slots:
+    void material() {
+        const Material a = Material::fromName("hemp-07"), b = Material::fromName("hemp-07"), c = Material::fromName("kraft-ref");
+        QCOMPARE(a.area, b.area);
+        QVERIFY(a.area != c.area);
+        // a hysteresis loop: desorption above adsorption in the condensation range, equal below 0.42
+        double gap = 0;
+        for (double x = 0.45; x < 0.99; x += 0.02) {
+            QVERIFY(a.adsorbed(x, true) >= a.adsorbed(x, false) - 1e-9);
+            gap = std::max(gap, a.adsorbed(x, true) - a.adsorbed(x, false));
+        }
+        QVERIFY(gap > 0);
+        QCOMPARE(a.adsorbed(0.3, true), a.adsorbed(0.3, false));
+        // BJH on the desorption branch stays near the BET area (no cavitation artefact)
+        for (const char* name : {"film", "hemp-07", "kraft-ref", "pulp-sep-A", "pulp-sep-C", "test", "silica", "carbon"}) {
+            const Material m = Material::fromName(name);
+            Sample smp;
+            smp.massBefore = 1;
+            smp.method = AnalysisMethod::fullIsotherm();
+            for (const TablePoint& tp : smp.method.table) {
+                Point p;
+                p.x = tp.x;
+                p.p = tp.x * 760;
+                p.p0 = 760;
+                p.n = m.adsorbed(tp.x, tp.desorption);
+                p.desorption = tp.desorption;
+                smp.points << p;
+            }
+            const Report r = computeReport(smp);
+            QVERIFY2(r.bjh.cumArea < 1.6 * r.bet.area && r.bjh.cumArea > 0.1 * r.bet.area,
+                     qPrintable(QStringLiteral("%1: BET %2, BJH %3").arg(name).arg(r.bet.area).arg(r.bjh.cumArea)));
+        }
+    }
+
+    void degasThenAnalysis() {
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setUser("Test User", "test-user", false);
+        QString e;
+        QVERIFY2(s.connectInstruments("sim", "sim", &e), qPrintable(e));
+        Sample smp = s.newSample("pulp-sep-A");
+        smp.massBefore = 0.1210;
+        smp.degas.stages = {{60, 10, 30}, {120, 10, 60}};
+        QVERIFY2(s.startDegas(smp, 2, &e), qPrintable(e));
+        QVERIFY(!smp.id.isEmpty());
+        QVERIFY(QFile::exists(smp.path));
+        QVERIFY(!s.startDegas(smp, 3, &e));   // already running
+        s.advanceSimulation(3 * 3600);
+        Sample d;
+        QVERIFY(s.findSample(smp.id, &d));
+        QCOMPARE(d.status, Status::Degassed);
+        QVERIFY(d.degasTrace.size() > 60);
+        double top = 0;
+        for (const QPointF& p : d.degasTrace) top = std::max(top, p.y());
+        QVERIFY(top > 119 && top < 121);
+        QVERIFY(s.clearStation(2, &e));
+
+        d.massDegassed = 0.1190;
+        d.method = AnalysisMethod::fullIsotherm();
+        QSignalSpy points(s.analyser(), &Analyser::pointMeasured);
+        QVERIFY2(s.startAnalysis(d, 1, &e), qPrintable(e));
+        QVERIFY(!s.startAnalysis(d, 2, &e));
+        for (int i = 0; i < 100 && s.liveSample(d.id, &smp); ++i) s.advanceSimulation(1800);
+        Sample done;
+        QVERIFY(s.findSample(done.id = d.id, &done));
+        QCOMPARE(done.status, Status::Complete);
+        QCOMPARE(done.points.size(), d.method.table.size());
+        QCOMPARE(points.size(), int(d.method.table.size()));
+        QVERIFY(done.p0Readings.size() >= 1);
+        QVERIFY(done.coldFs > done.warmFs);
+        const Report r = computeReport(done);
+        QVERIFY(r.bet.ok);
+        // BET on the measured points agrees with BET on the material's noise-free isotherm within 2 %
+        const Material m = Material::fromName("pulp-sep-A");
+        QVector<double> bx, bn;
+        for (const TablePoint& t : d.method.table)
+            if (!t.desorption && t.x >= 0.05 && t.x <= 0.30) bx << t.x, bn << m.adsorbed(t.x, false);
+        const double ref = calc::bet(bx, bn).area;
+        QVERIFY2(std::abs(r.bet.area - ref) / ref < 0.02, qPrintable(QStringLiteral("%1 vs %2").arg(r.bet.area).arg(ref)));
+        QVERIFY(r.bet.fit.r > 0.999);
+        QVERIFY(r.tpv.ok);
+        QVERIFY(r.bjh.ok);
+        // reloaded from disk: the same points
+        Sample again;
+        QVERIFY(Sample::load(done.path, &again));
+        QCOMPARE(again.points.size(), done.points.size());
+        QCOMPARE(again.points.last().n, done.points.last().n);
+    }
+
+    void stopAndSkip() {
+        QTemporaryDir dir;
+        Session s(dir.path());
+        QString e;
+        QVERIFY(s.connectInstruments("sim", "sim", &e));
+        Sample a = s.newSample("glass beads");
+        a.massBefore = 1.0;
+        a.method = AnalysisMethod::betSixPoint();
+        QVERIFY(s.startAnalysis(a, 3, &e));
+        QVERIFY(s.skipAnalysis(3, &e));   // skip the evacuation
+        QVERIFY(s.stopAnalysis(3, &e));
+        Sample b;
+        QVERIFY(s.findSample(a.id, &b));
+        QCOMPARE(b.status, Status::Stopped);
+        QVERIFY(!s.stopAnalysis(3, &e));
+        // the stopped sample may be started again
+        QVERIFY2(s.startAnalysis(b, 3, &e), qPrintable(e));
+    }
+
+    void refusedWithoutMass() {
+        QTemporaryDir dir;
+        Session s(dir.path());
+        QString e;
+        QVERIFY(s.connectInstruments("sim", "sim", &e));
+        Sample a = s.newSample("no mass");
+        QVERIFY(!s.startAnalysis(a, 1, &e));
+        QVERIFY(e.contains("mass"));
+    }
+};
+
+QTEST_MAIN(TestSimulator)
+#include "test_simulator.moc"
