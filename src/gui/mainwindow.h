@@ -1,0 +1,158 @@
+#pragma once
+// The main window: sign-in page, then three views switched in the top bar. Degas: the six SmartPrep stations, the
+// selected station's temperature against time, and the sample and degas method with Start and Stop. Analysis: the
+// three TriStar ports, the selected port's isotherm as it is measured, and the sample, mass and analysis method with
+// Start, Skip step and Stop. Results: samples, one plot at a time (isotherm, BET, Langmuir, t-plot, BJH) with the fit
+// range on it, and the numbers with their settings. The window never needs scrolling at 1536×864 (125 %).
+#include "core/report.h"
+#include "core/sample.h"
+
+#include <QMainWindow>
+#include <QPointer>
+
+class QButtonGroup;
+class QCheckBox;
+class QComboBox;
+class QDoubleSpinBox;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QPlainTextEdit;
+class QProgressBar;
+class QPushButton;
+class QSettings;
+class QStackedWidget;
+class QTableWidget;
+class QTimer;
+class ClickFrame;
+class Dot;
+class LoginPage;
+class XYPlot;
+namespace sorb {
+class Session;
+class UsageRecorder;
+struct User;
+}
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    MainWindow(const QString& settingsFile, const QString& dataRoot, QWidget* parent = nullptr);
+    ~MainWindow() override;
+    sorb::Session* session() const { return m_session; }
+    QVariant setting(const QString& key, const QVariant& def = {}) const;
+    void setTheme(const QString& name, bool save);
+    void startDemo();                       // the simulator with samples running (also for screenshots)
+    void signInBySlug(const QString& slug); // screenshots
+    void showView(int i);                   // 0 degas, 1 analysis, 2 results
+    void selectStation(int i);
+    void selectPort(int i);
+    void selectResult(const QString& id, int tab = -1);
+    void openAdmin(int tab = 0);
+    void openMethodEditor();
+
+protected:
+    void closeEvent(QCloseEvent* e) override;
+    bool eventFilter(QObject* o, QEvent* e) override;
+
+private:
+    // building
+    QWidget* buildHeader();
+    QWidget* buildDegas();
+    QWidget* buildAnalysis();
+    QWidget* buildResults();
+    void buildMenus();
+    // refresh
+    void refresh();
+    void refreshHeader();
+    void refreshDegas();
+    void refreshDegasForm();
+    void refreshAnalysis();
+    void refreshAnalysisForm();
+    void refreshResultsList();
+    void refreshResult();
+    // actions
+    void onSignIn(const sorb::User& u, bool admin);
+    void signOut(const QString& how);
+    void connectFromSettings();
+    void connectSimulator();
+    void startDegas();
+    void startAnalysis();
+    void loadDegasMethods();
+    void loadAnalysisMethods();
+    void importSmp();
+    void exportCsv();
+    void exportPdf();
+    void reportProblem();
+    void about();
+    void saveReportSettings();
+    void checkIdle();
+
+    QSettings* m_settings = nullptr;
+    sorb::Session* m_session = nullptr;
+    sorb::UsageRecorder* m_recorder = nullptr;
+    QStackedWidget *m_stack = nullptr, *m_views = nullptr;
+    LoginPage* m_login = nullptr;
+    QTimer* m_timer = nullptr;
+    qint64 m_lastInput = 0;
+    bool m_signedIn = false;
+
+    // header
+    Dot *m_tsDot = nullptr, *m_spDot = nullptr;
+    QLabel *m_tsState = nullptr, *m_spState = nullptr, *m_sim = nullptr;
+    QPushButton* m_userChip = nullptr;
+    QButtonGroup* m_viewGroup = nullptr;
+    QLabel *m_status1 = nullptr, *m_status2 = nullptr, *m_status3 = nullptr;
+
+    // degas
+    int m_station = 0;
+    ClickFrame* m_stCard[6] = {};
+    QLabel *m_stTitle[6] = {}, *m_stBadge[6] = {}, *m_stText[6] = {};
+    QProgressBar* m_stProg[6] = {};
+    XYPlot* m_degasPlot = nullptr;
+    QLabel *m_degasTitle = nullptr, *m_degasNow = nullptr;
+    QStackedWidget* m_degasPage = nullptr;
+    QComboBox *m_dgSample = nullptr, *m_dgMethod = nullptr, *m_dgPlanned = nullptr;
+    QLineEdit* m_dgName = nullptr;
+    QDoubleSpinBox* m_dgMass = nullptr;
+    QTableWidget* m_dgStages = nullptr;
+    QLabel *m_dgRunSample = nullptr, *m_dgRunInfo = nullptr, *m_dgDoneSample = nullptr, *m_dgDoneInfo = nullptr;
+    QDoubleSpinBox* m_dgDoneMass = nullptr;
+    QString m_degasFormKey;
+
+    // analysis
+    int m_port = 0;
+    ClickFrame* m_ptCard[3] = {};
+    QLabel *m_ptTitle[3] = {}, *m_ptBadge[3] = {}, *m_ptText[3] = {};
+    QProgressBar* m_ptProg[3] = {};
+    QLabel *m_dewar = nullptr, *m_manifold = nullptr;
+    XYPlot* m_isoPlot = nullptr;
+    QLabel *m_isoTitle = nullptr, *m_isoNow = nullptr;
+    QListWidget* m_steps = nullptr;
+    QStackedWidget* m_anPage = nullptr;
+    QComboBox *m_anSample = nullptr, *m_anMethod = nullptr;
+    QDoubleSpinBox *m_anMassBefore = nullptr, *m_anMassAfter = nullptr;
+    QLabel *m_anDegas = nullptr, *m_anGas = nullptr, *m_anFs = nullptr, *m_anP0 = nullptr, *m_anPoints = nullptr;
+    QLabel *m_anRunSample = nullptr, *m_anRunInfo = nullptr, *m_anDoneSample = nullptr, *m_anDoneInfo = nullptr;
+    QPushButton* m_anStart = nullptr;
+    sorb::AnalysisMethod m_anEdited;   // the method chosen or edited for the next start
+    bool m_anHaveEdited = false;
+    QString m_anFormKey;
+
+    // results
+    QLineEdit* m_search = nullptr;
+    QCheckBox* m_everyone = nullptr;
+    QListWidget* m_results = nullptr;
+    QButtonGroup* m_resTabs = nullptr;
+    QStackedWidget* m_resStack = nullptr;
+    XYPlot* m_resPlot = nullptr;
+    QPlainTextEdit* m_resLog = nullptr;
+    QLabel *m_resTitle = nullptr, *m_resFit = nullptr, *m_resHead = nullptr, *m_resFoot = nullptr;
+    QTableWidget* m_resTable = nullptr;
+    QDoubleSpinBox *m_betLo = nullptr, *m_betHi = nullptr, *m_tLo = nullptr, *m_tHi = nullptr, *m_bjhLo = nullptr,
+                   *m_bjhHi = nullptr;
+    QComboBox *m_tCurve = nullptr, *m_bjhBranch = nullptr;
+    sorb::Sample m_res;
+    sorb::Report m_report;
+    bool m_resLoading = false;
+};

@@ -1,0 +1,119 @@
+// The serial protocols: TriStar framing, CRC, compression, message parsing and the allowlist; SmartPrep status
+// parsing and its allowlist. Synthetic frames only.
+#include "core/smartprep.h"
+#include "core/tristar.h"
+
+#include <QtTest>
+
+using namespace sorb;
+
+class TestDrivers : public QObject {
+    Q_OBJECT
+private slots:
+    void crc() {
+        QCOMPARE(tristar::crc16("123456789"), quint16(0x31C3));   // CRC-16/XMODEM check value
+    }
+
+    void frameRoundTrip() {
+        const QByteArray payload = QByteArray::fromHex("0410020310ff");
+        const QByteArray f = tristar::frame(tristar::word(1, 5, 4), payload);
+        QVERIFY(f.startsWith(QByteArray::fromHex("1002")));
+        QVERIFY(f.endsWith(QByteArray::fromHex("1003")));
+        QVERIFY(f.mid(2, f.size() - 4).count(QByteArray::fromHex("1003")) == 0);
+        tristar::Deframer d;
+        QVector<QByteArray> bodies = d.feed(f.left(5));
+        QVERIFY(bodies.isEmpty());
+        bodies = d.feed(f.mid(5) + tristar::frame(0x03FF));
+        QCOMPARE(bodies.size(), 2);
+        const tristar::Frame fr = tristar::parseBody(bodies[0]);
+        QVERIFY(fr.crcOk);
+        QCOMPARE(fr.channel, 1);
+        QCOMPARE(fr.ns, 5);
+        QCOMPARE(fr.nr, 4);
+        QCOMPARE(fr.payload, payload);
+        const tristar::Frame ack = tristar::parseBody(bodies[1]);
+        QVERIFY(ack.crcOk);
+        QCOMPARE(ack.ns, 31);
+        QCOMPARE(ack.nr, 31);
+        QCOMPARE(tristar::word(0, 31, 0), quint16(0x03E0));
+    }
+
+    void compression() {
+        QByteArray data;
+        for (int i = 0; i < 2137; ++i) data += char(i % 7 == 0 ? i & 0xff : 0);
+        const QByteArray c = tristar::compress(data);
+        QVERIFY(c.size() < data.size());
+        QCOMPARE(tristar::decompress(c, 1), data);
+        // a compressed frame: payload = passes, then the compressed bytes
+        const tristar::Status s0{0x0219, 27.3f, 352.1f, {341.9f, 0.01f, 0.02f}, 5.0f, 7, 21, true};
+        const QByteArray msg = tristar::makeStatus(s0);
+        const QByteArray f = tristar::frame(tristar::word(1, 0, 30, true), QByteArray(1, 1) + tristar::compress(msg));
+        tristar::Deframer d;
+        const tristar::Frame fr = tristar::parseBody(d.feed(f).value(0));
+        QVERIFY(fr.crcOk && fr.compressed);
+        QCOMPARE(fr.payload.left(276), msg);
+        const tristar::Status s = tristar::parseStatus(fr.payload);
+        QVERIFY(s.ok);
+        QCOMPARE(s.valves, 0x0219u);
+        QCOMPARE(s.temperature, 27.3f);
+        QCOMPARE(s.manifold, 352.1f);
+        QCOMPARE(s.port[0], 341.9f);
+        QCOMPARE(s.logCount, 7);
+        QCOMPARE(s.step, 21);
+    }
+
+    void info() {
+        QByteArray d(2138, 0);
+        d[0] = 0x05;
+        d[1] = 1;
+        d[2] = 1;
+        d.replace(1 + 17, 9, "BIOS 1.23");
+        d.replace(1 + 49, 9, "APP 6.06x");
+        const tristar::Info i = tristar::parseInfo(d);
+        QCOMPARE(i.state, 1);
+        QCOMPARE(i.region, 1);
+        QCOMPARE(i.bios, QString("BIOS 1.23"));
+        QCOMPARE(i.application, QString("APP 6.06x"));
+    }
+
+    void tristarAllowlist() {
+        QVERIFY(tristar::checkMessage(0, 0x04, nullptr));
+        QVERIFY(tristar::checkMessage(1, 0x00, nullptr));
+        QString why;
+        for (quint8 t : {0x01, 0x02, 0x03, 0x07, 0x0E, 0x0F, 0x10, 0x12, 0x1F, 0x20, 0x22}) QVERIFY(!tristar::checkMessage(1, t, &why));
+        for (quint8 t : {0x00, 0x02, 0x06, 0x08, 0x0A}) QVERIFY(!tristar::checkMessage(0, t, &why));
+        QVERIFY(why.startsWith("refused"));
+    }
+
+    void smartprepStatus() {
+        const QVector<smartprep::Record> rs =
+            smartprep::parseStatus("26 20CIM0:60 60OD1S138M0:71 120OD2RM0:25 20CIM0:48 20CCM0:24 20CIM0:");
+        QCOMPARE(rs.size(), 6);
+        QVERIFY(rs[0].ok);
+        QCOMPARE(rs[0].temp, 26);
+        QCOMPARE(rs[0].setpoint, 20);
+        QVERIFY(!rs[0].valveOpen);
+        QCOMPARE(rs[0].heater, 'I');
+        QVERIFY(rs[1].ok && rs[1].valveOpen && rs[1].soaking);
+        QCOMPARE(rs[1].stage, 1);   // 0-based: the second stage
+        QCOMPARE(rs[1].soakLeft, 138);
+        QVERIFY(rs[2].ok && !rs[2].soaking);
+        QCOMPARE(rs[2].setpoint, 120);
+        QCOMPARE(rs[4].heater, 'C');
+        QVERIFY(!smartprep::parseRecord("26 20XIM0").ok);
+        QString boot, app;
+        smartprep::parseVersions("Boot=V1.00 Apr 07 1998:App=065 V1.04 Feb 17 2003", &boot, &app);
+        QCOMPARE(boot, QString("V1.00 Apr 07 1998"));
+        QCOMPARE(app, QString("065 V1.04 Feb 17 2003"));
+        QCOMPARE(smartprep::frame('0', "STT"), QByteArray(";0STT;"));
+    }
+
+    void smartprepAllowlist() {
+        for (const char* c : {"STT", "QRY", "GSN"}) QVERIFY(smartprep::checkCommand(c, nullptr));
+        for (const char* c : {"DEG0260 10 150 ", "TMP090", "VAL0O", "VAL0C", "CAN0", "SKP0", "CLR0", "EXE"})
+            QVERIFY(!smartprep::checkCommand(c, nullptr));
+    }
+};
+
+QTEST_MAIN(TestDrivers)
+#include "test_drivers.moc"

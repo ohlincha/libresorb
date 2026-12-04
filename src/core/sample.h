@@ -1,0 +1,159 @@
+#pragma once
+// A sample and its methods. Degas and analysis are kept apart: a sample has a degas record (method, station, times,
+// temperature trace) and an analysis (method, port, points, P0 readings, free space, log), each with its own method.
+// The analysis method stays editable until the analysis starts. Saved as JSON in <data>/<user>/samples/<id>.json.
+#include <QDateTime>
+#include <QJsonObject>
+#include <QPointF>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+#include <cmath>
+
+namespace sorb {
+
+struct DegasStage {
+    double temp = 120;   // soak temperature, °C
+    double rate = 10;    // ramp rate, °C/min
+    double soak = 120;   // soak time, min
+};
+
+struct DegasMethod {
+    QString name = "Degas 120 °C";
+    QVector<DegasStage> stages{DegasStage{}};
+    double totalMinutes(double startTemp = 25) const;
+    QString summary() const;   // "120 °C, 120 min" or "2 stages: 60 °C 150 min, 120 °C 45 min"
+    QJsonObject toJson() const;
+    static DegasMethod fromJson(const QJsonObject& o);
+};
+
+struct Adsorptive {
+    QString name = "Nitrogen", formula = "N2";
+    double csa = 0.162;             // nm²
+    double nonideality = 6.2e-5;    // 1/mmHg
+    double density = 0.0015468;     // cm³ liquid per cm³ STP
+    double bathK = 77.3;            // analysis bath temperature, K
+    double adsorbateFactor = 9.53;  // Kelvin equation factor, Å
+    QJsonObject toJson() const;
+    static Adsorptive fromJson(const QJsonObject& o);
+};
+
+struct TablePoint {
+    double x = 0.1;
+    bool desorption = false;
+    QStringList roles;   // "BET", "t", "BJH", "TPV"
+};
+
+struct AnalysisMethod {
+    QString name = "N2 BET (6 points)", note;
+    Adsorptive gas;
+    // evacuation
+    double evacRate = 5.0, unrestrictedFrom = 5.0, evacTimeH = 0.1;
+    bool fastEvac = false, leakTest = false;
+    int leakTestS = 120;
+    // free space
+    QString freeSpace = "measured";   // measured | entered
+    double warmFs = 16.0, coldFs = 45.0, fsEvacTimeH = 0.1;
+    bool lowerDewar = false, outgasTest = false;
+    int outgasTestS = 180;
+    // P0
+    QString p0Mode = "intervals";   // intervals | entered
+    int p0IntervalMin = 120;
+    double p0 = 760.0;
+    // equilibration and dosing
+    int equilS = 5, minDelayS = 600;
+    double tolAbs = 5.0, tolRel = 5.0;
+    bool firstDose = false, maxIncrement = false;
+    double firstDoseAmount = 0.01, maxIncrementAmount = 25.0;
+    QVector<TablePoint> table;
+
+    int adsorptionPoints() const;
+    int desorptionPoints() const;
+    QString pointsSummary() const;   // "0.05 → 0.30 (6)" or "0.05 → 0.995 → 0.05 (77)"
+    QString check() const;           // "" when the table is usable, else what is wrong
+    QJsonObject toJson() const;
+    static AnalysisMethod fromJson(const QJsonObject& o);
+    static AnalysisMethod betSixPoint();
+    static AnalysisMethod fullIsotherm();   // adsorption and desorption for BJH, 0.995 for total pore volume
+    static void addSurfaceAreaPoints(QVector<TablePoint>* t);
+    static void addPoreSizePoints(QVector<TablePoint>* t);
+};
+
+// Data reduction settings, saved with the sample (the raw data never change)
+struct ReportSettings {
+    double betLo = 0.05, betHi = 0.30;
+    QString tCurve = "harkins-jura";
+    double tMin = 3.5, tMax = 5.0;     // Å
+    QString bjhBranch = "desorption";
+    QString bjhCurve = "halsey";
+    double bjhMinNm = 1.7, bjhMaxNm = 300.0;
+    double tpvAt = 0.995;
+    QJsonObject toJson() const;
+    static ReportSettings fromJson(const QJsonObject& o);
+};
+
+struct Point {
+    double x = 0;      // P/P0
+    double p = 0;      // mmHg
+    double p0 = 760;   // mmHg
+    double n = 0;      // cm³/g STP
+    double t = 0;      // minutes from the start
+    bool desorption = false;
+};
+
+struct LogEntry {
+    QDateTime t;
+    QString text;
+};
+
+enum class Status { New, Degassing, Degassed, Analysing, Complete, Stopped, Imported };
+QString statusText(Status s);
+Status statusFromText(const QString& s);
+
+struct Sample {
+    QString id, name, owner, ownerSlug, comment, source;   // source: imported file name
+    QDateTime created;
+    Status status = Status::New;
+    double tubeMass = NAN, massBefore = NAN, massDegassed = NAN;   // g
+    // degas
+    DegasMethod degas;
+    int station = 0;          // 1–6, 0 = none
+    int plannedPort = 0;      // 1–3, 0 = any
+    QDateTime degasStart, degasEnd;
+    QVector<QPointF> degasTrace;   // (minutes, °C)
+    bool degasSkipped = false;
+    // analysis
+    AnalysisMethod method;
+    int port = 0;             // 1–3, 0 = none
+    QDateTime start, end;
+    QVector<Point> points;
+    QVector<QPointF> p0Readings;   // (minutes, mmHg)
+    double warmFs = NAN, coldFs = NAN;
+    QString instrument;       // "TriStar 3000", "simulator", serial number of the source
+    QVector<LogEntry> log;
+    ReportSettings report;
+    QString path;             // the file (not saved)
+
+    double mass() const { return std::isnan(massDegassed) ? massBefore : massDegassed; }
+    bool hasData() const { return !points.isEmpty(); }
+    void note(const QString& text, const QDateTime& t = QDateTime::currentDateTime()) { log.append({t, text}); }
+    QJsonObject toJson() const;
+    static Sample fromJson(const QJsonObject& o);
+    bool save(QString* error = nullptr);   // to path
+    static bool load(const QString& path, Sample* s, QString* error = nullptr);
+};
+
+// "2612-014": year/month and a running number in the data folder
+QString newSampleId(const QString& dataRoot);
+QString samplesDir(const QString& dataRoot, const QString& slug);
+QVector<Sample> listSamples(const QString& dataRoot, const QString& slug);   // newest first; slug empty: everyone
+
+// Methods: a user's in <data>/<user>/methods/{degas,analysis}/, the lab's in <data>/methods/{degas,analysis}/
+template <typename M> struct Named { M m; QString path; bool lab = false; };
+QString methodFileName(const QString& name);
+bool saveJson(const QString& path, const QJsonObject& o, QString* error);
+QJsonObject readJson(const QString& path, QString* error = nullptr);
+QVector<Named<DegasMethod>> listDegasMethods(const QString& dataRoot, const QString& slug);
+QVector<Named<AnalysisMethod>> listAnalysisMethods(const QString& dataRoot, const QString& slug);
+
+}  // namespace sorb

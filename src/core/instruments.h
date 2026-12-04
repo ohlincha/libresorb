@@ -1,0 +1,102 @@
+#pragma once
+// The two instruments as the program sees them: an analyser with three ports (TriStar 3000) and a degasser with six
+// stations (SmartPrep). Each has a simulator (always available, offline) and a serial driver. Same calls and states
+// for both, so the window works the same on the simulator and on the instrument.
+#include "core/sample.h"
+
+#include <QJsonObject>
+#include <QObject>
+#include <QString>
+
+namespace sorb {
+
+constexpr int kPorts = 3;
+constexpr int kStations = 6;
+
+enum class Phase { Idle, Evacuating, LeakTest, FreeSpace, Cooling, MeasuringP0, Adsorption, Desorption, Finishing, Done, Stopped };
+QString phaseText(Phase p);
+
+struct PortState {
+    Phase phase = Phase::Idle;
+    QString sampleId, sampleName, step;   // step: what happens now, in words
+    int point = 0, total = 0;             // the point being measured (1-based) and the number planned
+    double pressure = NAN;                // mmHg
+    double target = NAN;                  // P/P0 aimed at
+    double minutesLeft = NAN;
+    bool busy() const { return phase != Phase::Idle && phase != Phase::Done && phase != Phase::Stopped; }
+};
+
+struct AnalyserState {
+    bool connected = false;
+    QString model = "TriStar 3000", firmware, serial, note;   // note: a short line under the status (errors, read-only)
+    PortState ports[kPorts];
+    double manifold = NAN, temperature = NAN, p0 = NAN, servo = NAN;   // mmHg, °C
+    unsigned valves = 0;            // bit n = valve n+1
+    bool dewarUp = false;
+    double dewarLevel = NAN;        // 0–1, fraction of LN2 left (simulator)
+};
+
+class Analyser : public QObject {
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    virtual bool simulated() const = 0;
+    // false: the connection only watches (status and log); start, skip and stop are refused
+    virtual bool canControl() const = 0;
+    virtual AnalyserState state() const = 0;
+    virtual bool start(int port, const Sample& sample, QString* error) = 0;   // port 1–3
+    virtual bool skip(int port, QString* error) = 0;
+    virtual bool stop(int port, QString* error) = 0;
+    virtual void close() {}
+
+signals:
+    void changed();
+    void pointMeasured(int port, const sorb::Point& p);
+    void p0Measured(int port, double minutes, double p0);
+    void freeSpace(int port, double warm, double cold);
+    void step(int port, const QString& text);
+    void finished(int port, bool complete, const QString& text);
+    void message(const QString& text, bool error);   // for the session log
+};
+
+enum class StationPhase { Free, Ramp, Soak, Cool, Done, Stopped };
+QString stationPhaseText(StationPhase p);
+
+struct StationState {
+    StationPhase phase = StationPhase::Free;
+    QString sampleId, sampleName;
+    double temp = NAN, setpoint = NAN;   // °C
+    int stage = 0, stages = 0;           // current stage, 1-based
+    double soakLeft = NAN;               // minutes
+    double minutesLeft = NAN;            // whole programme
+    bool gas = false;                    // gas flow valve open
+    bool busy() const { return phase == StationPhase::Ramp || phase == StationPhase::Soak || phase == StationPhase::Cool; }
+};
+
+struct DegasserState {
+    bool connected = false;
+    QString model = "SmartPrep", firmware, serial, note;
+    StationState stations[kStations];
+};
+
+class Degasser : public QObject {
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    virtual bool simulated() const = 0;
+    virtual bool canControl() const = 0;
+    virtual DegasserState state() const = 0;
+    virtual bool start(int station, const Sample& sample, QString* error) = 0;   // station 1–6
+    virtual bool skip(int station, QString* error) = 0;
+    virtual bool stop(int station, QString* error) = 0;
+    virtual bool clear(int station, QString* error) = 0;   // a finished station becomes free
+    virtual void close() {}
+
+signals:
+    void changed();
+    void temperature(int station, double minutes, double temp);   // once a simulated or real minute
+    void finished(int station, bool complete, const QString& text);
+    void message(const QString& text, bool error);
+};
+
+}  // namespace sorb
