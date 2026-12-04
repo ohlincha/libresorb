@@ -1,0 +1,8 @@
+build/
+__pycache__/
+*.user
+# never commit vendor files or users' data
+*.SMP
+*.smp
+*.bin
+win3000/
