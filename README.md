@@ -1,4 +1,4 @@
-# LibreSorb
+# <img src="resources/icon.png" width="48" align="center"> LibreSorb
 
 Open software for gas sorption (BET surface area, pore size) on the TriStar 3000 analyser and the SmartPrep
 degasser. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
