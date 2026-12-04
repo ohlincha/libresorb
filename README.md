@@ -5,6 +5,10 @@ degasser. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis an
 
 **Status: early design.** Nothing here talks to an instrument yet.
 
+![Analysis window (mock-up)](docs/screenshots/mockup-analysis.png)
+
+*Mock-up of the analysis window; the program itself is not built yet.*
+
 - `docs/mockups/`: window mock-ups for the planned program (degas and analysis as separate steps, three
   analysis ports, six degas stations, results with BET, t-plot and BJH).
 - `engine/`: the calculation engine as a Python reference implementation (BET, single-point BET, Langmuir,
