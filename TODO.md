@@ -13,4 +13,5 @@ Not entirely clear how to use (he doesn't know the original software either).
 - [ ] Panel widths resizable (splitters).
 - [ ] Degas: show the remaining time.
 - [ ] Ship example files to load (synthetic is fine), e.g. one per IUPAC type, plus a low-area pulp.
+- [ ] **Can't connect/disconnect the instruments** (in simulator mode; check whether the controls are hidden/disabled there or broken, and make the state clear either way).
 - [ ] Make the workflow self-explanatory (first-run hints or clearer steps: sample → mass → degas → analysis).
