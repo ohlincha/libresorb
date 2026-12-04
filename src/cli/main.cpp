@@ -46,23 +46,29 @@ static bool loadAny(const QString& path, Sample* s, QString* e) {
     *s = Sample();
     s->name = QFileInfo(path).completeBaseName();
     s->massBefore = NAN;   // not in the file: --mass
-    bool des = false;
-    double last = 0;
+    bool des = false, marked = false;
     while (!f.atEnd()) {
         const QStringList c = QString::fromUtf8(f.readLine()).trimmed().split(QRegularExpression("[,;\t ]+"));
         bool ok1 = false, ok2 = false;
         if (c.size() < 2) continue;
         const double x = c[0].toDouble(&ok1), n = c[1].toDouble(&ok2);
         if (!ok1 || !ok2) continue;
-        if (c.size() > 2) des = c[2].startsWith("d", Qt::CaseInsensitive);
-        else if (!s->points.isEmpty() && x < last) des = true;
-        last = x;
+        if (c.size() > 2) {
+            des = c[2].startsWith("d", Qt::CaseInsensitive);
+            marked = true;
+        }
         Point p;
         p.x = x;
         p.n = n;
         p.p = x * 760.0;
         p.desorption = des;
         s->points << p;
+    }
+    if (!marked && !s->points.isEmpty()) {   // unmarked: desorption is everything after the highest P/P0
+        int top = 0;
+        for (int i = 1; i < s->points.size(); ++i)
+            if (s->points[i].x > s->points[top].x) top = i;
+        for (int i = 0; i < s->points.size(); ++i) s->points[i].desorption = i > top;
     }
     return true;
 }

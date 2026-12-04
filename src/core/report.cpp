@@ -16,6 +16,16 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
     const calc::Classification& k = r.iupac;
     const QString t = k.type;
     const bool micro = t == "I" || t == "Ia" || t == "Ib" || t == "I + II";
+    // 0. a measurement that failed
+    double nmin = 0, nmax = 0;
+    for (double v : r.adsN) nmin = std::min(nmin, v), nmax = std::max(nmax, v);
+    if (!r.adsN.isEmpty() && (nmin < -0.01 || nmax <= 0)) {
+        warn(QStringLiteral("Negative quantities adsorbed (down to %1 cm³/g STP): the free space does not fit the tube "
+                            "(e.g. measured with another tube or filler rod), the system leaks, or there is almost no "
+                            "sample surface. These results are not usable; check the free space and the seals, and "
+                            "repeat.").arg(f(nmin, 3)));
+        return out;
+    }
     // 1. what the isotherm is
     if (t.isEmpty()) {
         warn(k.notes.value(0) + " Measure up to P/P0 0.99 for a full assessment.");

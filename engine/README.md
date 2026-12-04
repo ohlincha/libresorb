@@ -56,11 +56,15 @@ they are unchecked; MP leaves out the manual's screening of outlying steps.
   at two or more points and by more than 3 % of the top somewhere. Closure: where the gap reaches zero below the
   open run. Forced (cavitation) for N2 at 70–82 K if it closes at P/P0 0.38–0.50 and the gap falls from half its
   height to zero within 0.06; for Ar at 82–92 K, 0.34–0.45.
-- **IUPAC type** (Thommes et al., Pure Appl. Chem. 87, 1051, 2015): f = N(0.1)/N(top); rise = (N(top) − N(0.8))/N(top);
-  plateau if rise < 0.10 and (N(top) − N(0.9))/N(top) < 0.05; convex if N(0.1)/N(0.3) < 0.30 or 0 < C < 2.5.
-  I if f ≥ 0.7, plateau and no loop (Ia if N(0.05)/N(0.5) ≥ 0.9, else Ib); III or V (with loop and levelling) if
-  convex; "I + II" if f ≥ 0.4 without plateau; IVa if levelling (rise < 0.15) with a loop; IVb with plateau, a step
-  (steepest slope above 0.35 more than 4× the 0.1–0.3 slope) and no loop; otherwise II. Loops: H3 (H4 if f ≥ 0.4)
+- **IUPAC type** (Thommes et al., Pure Appl. Chem. 87, 1051, 2015): N(top) = N at P/P0 0.95 (condensation between
+  particles often lifts the last points); f = N(0.1)/N(top); rise = (N(0.95) − N(0.90))/N(0.95), plateau if < 4 %,
+  levelling if < 7 %; convex if N(0.1)/N(0.3) < 0.30 or 0 < C < 2.5. Step: the steepest interval with its middle
+  at P/P0 0.15–0.6 (intervals wider than 0.005, both ends in 0.15–0.85), the run around it steeper than half of it;
+  a step if that run holds ≥ 10 % of N(top) and its mean slope is more than twice the median slope after it (a
+  Type II isotherm only steepens). I if f ≥ 0.7, plateau and no loop (Ia if N(0.05)/N(0.5) ≥ 0.9, else Ib); III or
+  V (with loop and levelling) if convex; IV if a step (IVa with a loop closing within 0.1 above it, else IVb);
+  "I + II" if f ≥ 0.4 without plateau; IVa if levelling with a loop; otherwise II. Checked by hand on SBA-15
+  (IVa, H1), MCM-41 (IVb) and paper pulps (II) in the lab's archive. Loops: H3 (H4 if f ≥ 0.4)
   without plateau; else H5 for two separate steep stretches on desorption; H1 if both branches are steep (20–80 %
   of the loop within 0.12 / 0.15 in P/P0) and parallel; H2a/H2b if desorption is much steeper than adsorption, H2a
   at the cavitation limit. "Tentative" with fewer than 10 adsorption points, none below 0.1, or no point above 0.95.
