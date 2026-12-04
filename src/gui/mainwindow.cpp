@@ -936,7 +936,8 @@ QWidget* MainWindow::buildResults() {
     m_bjhModel->addItem("BJH, Halsey", "halsey");
     m_bjhModel->addItem("BJH, Harkins–Jura", "harkins-jura");
     m_bjhModel->addItem("KJS (silica)", "kjs");
-    m_bjhModel->setToolTip("KJS: Kelvin radius + t + 0.3 nm with the KJS thickness curve; calibrated on the adsorption branch");
+    m_bjhModel->setToolTip("KJS (Kruk, Jaroniec, Sayari 1997): Kelvin radius + t + 0.3 nm with the KJS thickness curve; "
+                           "silicas, adsorption branch, pores of about 2–6.5 nm");
     connect(m_bjhModel, &QComboBox::activated, this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Model", m_bjhModel));
     range("Diameter (nm)", &m_bjhLo, &m_bjhHi, 0.5, 1000, 1);
@@ -1479,9 +1480,11 @@ void MainWindow::updateAdvice(int tab) {
         text = QStringLiteral("The loop closes abruptly at P/P0 %1, the cavitation limit: the desorption peak near 4 nm is "
                               "not a pore size. Use the adsorption branch.").arg(r.closure.closeX, 0, 'f', 2);
         level = "warn";
-    } else if (tab == TabBjh && m_res.report.bjhCurve == "kjs" && m_res.report.bjhBranch != "adsorption") {
-        text = "KJS is calibrated on the adsorption branch.";
-        level = "warn";
+    } else if (tab == TabBjh && m_res.report.bjhCurve == "kjs") {
+        const bool des = m_res.report.bjhBranch != "adsorption";
+        text = QStringLiteral("KJS is calibrated on the adsorption branch of MCM-41 silicas for pores of about 2–6.5 nm%1.")
+                   .arg(des ? "; use it on the adsorption branch" : "");
+        level = des ? "warn" : "ok";
     }
     m_isoRange->setEnabled(r.betCheck.best >= 0);
     m_resAdvice->setText(text);

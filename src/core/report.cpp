@@ -170,10 +170,12 @@ Report computeReport(const Sample& s) {
             fn.prepend(r.adsN[top]);
         }
     }
+    const bool kjs = calc::curveFromName(o.bjhCurve) == calc::Curve::Kjs;
     if (fx.size() >= 3)
         r.bjh = calc::bjh(fx, fn, des ? calc::Branch::Desorption : calc::Branch::Adsorption,
-                          calc::curveFromName(o.bjhCurve), o.bjhMinNm * 10, o.bjhMaxNm * 10, s.method.gas.adsorbateFactor,
-                          0.0, den, calc::curveFromName(o.bjhCurve) == calc::Curve::Kjs ? calc::kKjsOffset : 0.0);
+                          calc::curveFromName(o.bjhCurve), o.bjhMinNm * 10, o.bjhMaxNm * 10,
+                          kjs ? calc::kjsKelvinFactor(s.method.gas.bathK) : s.method.gas.adsorbateFactor, 0.0, den,
+                          kjs ? calc::kKjsOffset : 0.0);
     if (r.tpv.ok && r.bet.ok && r.bet.area > 0) r.avgPoreWidthNm = 4.0 * r.tpv.volume / r.bet.area * 1e3;
     // micropores: Dubinin on the points in its range, MP up to its P/P0, alpha-s on all adsorption points
     QVector<double> dx, dn, mx, mn;
