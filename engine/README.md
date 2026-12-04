@@ -34,8 +34,17 @@ with the vendor reports to the printed digits.
 | `select_decreasing(x, N, rule)` | the BJH point selection (below) | manual C-13 + interpretation |
 | `bjh(x, N, branch, curve, params, A, F, density_conversion, dmin, dmax, …)` | BJH pore-size distribution: rows with interval boundaries, average diameter, incremental and cumulative volume and area, dV/dD, dV/dlogD, dA/dD, dA/dlogD; cumulative volume/area and 4V/A over dmin…dmax | Barrett, Joyner, Halenda, JACS 73, 373 (1951); manual C-13…C-19 |
 
-Not implemented yet: Dubinin–Radushkevich/Astakhov (C-23…C-28), MP method (C-29…C-31), alpha-s and f-ratio
-(no formula pages), user thickness tables (.THK), BJH fixed pore-size tables (Akima interpolation, C-19…C-21)
+| `dubinin(x, N, astakhov, exponent, optimise, beta, bath_K, csa, density)` | log10 N vs (log10 1/x)^n; W0 = 10^I·D; E = 2.303RT/(2.303\|S\|)^(1/n)/β; area = CSA·V0·NA/(22414·1e18). Astakhov: Medek distribution with k = 2.95977 nm³·kJ/mol (fitted to the reports), modal and mean width, max dV/dw; Γ by the manual's polynomial. With `optimise`, n in [1, 6] for the smallest intercept error | Dubinin & Radushkevich (1947); Dubinin & Astakhov (1971); Medek, Fuel 56, 131 (1977); manual C-23…C-28 |
+| `akima(x, y, at)` | Akima spline | Akima, J. ACM 17, 589 (1970) |
+| `mp_method(x, N, curve, step, density)` | MP: N vs t by Akima every 0.2 Å from the first point; the remaining area from the slopes (non-increasing), the volume of each step as area × mean t | Mikhail, Brunauer, Bodor, J. Colloid Interface Sci. 26, 45 (1968); manual C-29…C-31 |
+| `alpha_s(x, N, curve, lo, hi, density)` | αs = t(x)/t(0.4) of the reference curve; external area = S/t(0.4)·1e4·D, micropore volume = I·D | Sing, in *Surface Area Determination* (1970) |
+
+Dubinin and Astakhov: checked against the 16 reports with a result (DR to about 3e-6, DA to about 2e-5 with the
+report's exponent). The analyser prints n = 1.0000 when "optimise" is set; we optimise as the manual describes,
+so the exponent and the DA values differ from those reports. MP and αs: no report in the archive has a result, so
+they are unchecked; MP leaves out the manual's screening of outlying steps.
+
+Not implemented yet: f-ratio (no formula pages), user thickness tables (.THK), BJH fixed pore-size tables (Akima interpolation, C-19…C-21)
 and smoothed differentials, the quantity-adsorbed calculation from raw dosing data (C-1…C-6; currently in
 `../tools/smp_read.py`, verified to 4 decimals; it belongs in the engine for the port).
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreSorb VERSION 0.1.0 LANGUAGES CXX)
+project(LibreSorb VERSION 0.2.0 LANGUAGES CXX)
 
 # LibreSorb: gas sorption (TriStar 3000 analyser, SmartPrep degasser).
 # Layout:  src/core  library: calculations, samples and methods, .SMP import, the simulator, the serial drivers (Qt Core, SerialPort)

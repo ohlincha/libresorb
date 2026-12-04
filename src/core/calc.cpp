@@ -283,4 +283,169 @@ Bjh bjh(QVector<double> x, QVector<double> n, Branch branch, Curve curve, double
     return res;
 }
 
+// ---------------------------------------------------------------- Dubinin
+
+double gammaPoly(double y) {
+    static const double b[8] = {-0.577191652, 0.988205891, -0.897056937, 0.918206857,
+                                -0.756704078, 0.482199394, -0.193527818, 0.035868343};
+    const double x = y - 1.0;
+    double s = 1.0, p = 1.0;
+    for (double k : b) s += k * (p *= x);
+    return s;
+}
+
+Dubinin dubinin(const QVector<double>& x, const QVector<double>& n, bool astakhov, double exponent, bool optimise,
+                double beta, double bathK, double csa, double density) {
+    Dubinin d;
+    d.astakhov = astakhov;
+    QVector<double> lp1;
+    for (int i = 0; i < x.size() && i < n.size(); ++i)
+        if (x[i] > 0 && x[i] < 1 && n[i] > 0) {
+            d.x << x[i];
+            lp1 << std::log10(1.0 / x[i]);
+            d.lv << std::log10(n[i]);
+        }
+    if (d.x.size() < 2) return d;
+    auto fit = [&](double e) {
+        QVector<double> a;
+        for (double v : lp1) a << std::pow(v, e);
+        return linfit(a, d.lv);
+    };
+    double e = astakhov ? exponent : 2.0;
+    if (astakhov && optimise) {
+        auto err = [&](double v) { return fit(v).interceptErr; };
+        const double lo = 1.0, hi = 6.0;
+        int best = 0;
+        double bestErr = INFINITY;
+        for (int k = 0; k <= 200; ++k) {
+            const double v = err(lo + (hi - lo) * k / 200);
+            if (v < bestErr) bestErr = v, best = k;
+        }
+        double a = lo + (hi - lo) * std::max(best - 1, 0) / 200, b = lo + (hi - lo) * std::min(best + 1, 200) / 200;
+        const double g = (std::sqrt(5.0) - 1) / 2;
+        while (b - a > 1e-5) {
+            const double c = b - g * (b - a), dd = a + g * (b - a);
+            if (err(c) <= err(dd)) b = dd;
+            else a = c;
+        }
+        e = std::round((a + b) / 2 * 1e4) / 1e4;
+    }
+    d.exponent = e;
+    d.fit = fit(e);
+    if (!d.fit.ok) return d;
+    for (double v : lp1) d.lp << std::pow(v, e);
+    const double s = d.fit.slope;
+    d.capacity = std::pow(10.0, d.fit.intercept);
+    d.capacityErr = d.capacity * (std::pow(10.0, d.fit.interceptErr) - 1.0);
+    d.volume = d.capacity * density;
+    d.volumeErr = d.volume * (std::pow(10.0, d.fit.interceptErr) - 1.0);
+    if (s < 0) d.energy = 2.303 * kGasConstantKJ * bathK / std::pow(2.303 * -s, 1.0 / e) / beta;
+    if (!astakhov) d.area = csa * d.capacity * kAvogadro / (kMolarVolume * 1e18);
+    else if (s < 0) {
+        const double be = beta * d.energy, q = 3 * e, g = gammaPoly((q + 1) / q), k = kMedekK / be;
+        const double cube = std::cbrt(k);   // nm
+        d.modeWidthNm = 2 * std::pow(q / (q + 1), 1.0 / q) * cube;
+        d.meanWidthNm = 2 * cube / g;
+        d.maxDvdD = 0.5 * (q + 1) * d.volume * std::pow((q + 1) / q, 1.0 / q) / cube * std::exp(-(q + 1) / q);
+        d.area = 2000.0 * d.volume / cube * g;
+        for (int i = 0; i < d.x.size(); ++i) {
+            const double den = d.lv[i] * std::log(10.0) + std::log(density) - std::log(d.volume);   // ln W − ln W0
+            if (den >= 0) {
+                d.widthNm << NAN;
+                d.dVdD << NAN;
+                continue;
+            }
+            const double kn = std::pow(k, e), di = 2 * std::pow(-kn / den, 1.0 / q);
+            d.widthNm << di;
+            d.dVdD << 0.5 * d.volume * q * kn * std::pow(di / 2, -(q + 1)) * std::exp(-kn * std::pow(di / 2, -q));
+        }
+    }
+    d.ok = std::isfinite(d.capacity);
+    return d;
+}
+
+// ---------------------------------------------------------------- Akima, MP
+
+QVector<double> akima(const QVector<double>& x, const QVector<double>& y, const QVector<double>& at) {
+    const int n = int(x.size());
+    QVector<double> out;
+    if (n < 2 || y.size() != n) return out;
+    QVector<double> m(n - 1);
+    for (int k = 0; k < n - 1; ++k) m[k] = (y[k + 1] - y[k]) / (x[k + 1] - x[k]);
+    QVector<double> t(n);
+    if (n == 2) t[0] = t[1] = m[0];
+    else {
+        QVector<double> mm;
+        mm << 3 * m[0] - 2 * m[1] << 2 * m[0] - m[1] << m << 2 * m[n - 2] - m[n - 3] << 3 * m[n - 2] - 2 * m[n - 3];
+        for (int k = 0; k < n; ++k) {
+            const double a = mm[k], b = mm[k + 1], c = mm[k + 2], d = mm[k + 3];
+            const double w1 = std::abs(d - c), w2 = std::abs(b - a);
+            t[k] = w1 + w2 == 0 ? (b + c) / 2 : (w1 * b + w2 * c) / (w1 + w2);
+        }
+    }
+    for (double v : at) {
+        int k = 0;
+        while (k < n - 2 && x[k + 1] <= v) ++k;
+        const double h = x[k + 1] - x[k], u = v - x[k];
+        const double p2 = (3 * m[k] - 2 * t[k] - t[k + 1]) / h, p3 = (t[k] + t[k + 1] - 2 * m[k]) / (h * h);
+        out << y[k] + t[k] * u + p2 * u * u + p3 * u * u * u;
+    }
+    return out;
+}
+
+Mp mpMethod(const QVector<double>& x, const QVector<double>& n, Curve curve, double step, double density) {
+    Mp r;
+    QVector<QPair<double, double>> pts;
+    for (int i = 0; i < x.size() && i < n.size(); ++i)
+        if (x[i] > 0 && x[i] < 1) pts << qMakePair(thickness(curve, x[i]), n[i]);
+    std::sort(pts.begin(), pts.end());
+    if (pts.size() < 2) return r;
+    QVector<double> t, v;
+    for (const auto& p : pts) t << p.first, v << p.second;
+    QVector<double> grid{t.first()};
+    while (grid.last() + step <= t.last() + 1e-9) grid << grid.last() + step;
+    const QVector<double> vs = akima(t, v, grid);
+    double prev = std::max(0.0, v.first() * density * 1e-6 / (t.first() * 1e-10));   // the line from the origin
+    for (int k = 1; k < grid.size(); ++k) {
+        double s = (vs[k] - vs[k - 1]) * density * 1e-6 / ((grid[k] - grid[k - 1]) * 1e-10);
+        s = std::max(0.0, std::min(s, prev));
+        MpRow row;
+        row.radius = (grid[k] + grid[k - 1]) / 2;
+        row.area = prev - s;
+        row.volume = row.area * 1e4 * row.radius * 1e-8;
+        r.cumArea += row.area;
+        r.cumVolume += row.volume;
+        row.cumArea = r.cumArea;
+        row.cumVolume = r.cumVolume;
+        row.dAdR = row.area / step;
+        row.dVdR = row.volume / step;
+        row.remaining = s;
+        r.rows << row;
+        prev = s;
+    }
+    r.ok = !r.rows.isEmpty();
+    return r;
+}
+
+AlphaS alphaS(const QVector<double>& x, const QVector<double>& n, Curve curve, double lo, double hi, double density) {
+    AlphaS a;
+    const double t04 = thickness(curve, 0.4);
+    QVector<double> fx, fy;
+    for (int i = 0; i < x.size() && i < n.size(); ++i) {
+        const double v = x[i] > 0 && x[i] < 1 ? thickness(curve, x[i]) / t04 : NAN;
+        a.alpha << v;
+        if (std::isfinite(v) && v >= lo - 1e-12 && v <= hi + 1e-12) {
+            a.used << i;
+            fx << v;
+            fy << n[i];
+        }
+    }
+    a.fit = linfit(fx, fy);
+    if (!a.fit.ok) return a;
+    a.microporeVolume = a.fit.intercept * density;
+    a.externalArea = a.fit.slope / t04 * 1e4 * density;
+    a.ok = true;
+    return a;
+}
+
 }  // namespace sorb::calc

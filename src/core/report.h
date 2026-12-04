@@ -17,6 +17,10 @@ struct Report {
     calc::TPlot tplot;
     calc::PoreVolume tpv;
     calc::Bjh bjh;
+    calc::Dubinin dr, da;           // Radushkevich and Astakhov on the same points
+    QVector<int> dubIdx;            // adsorption points inside the Dubinin range
+    calc::Mp mp;
+    calc::AlphaS alphaS;
     double avgPoreWidthNm = NAN;   // 4V/A (BET)
     bool hasData() const { return !adsX.isEmpty(); }
 };

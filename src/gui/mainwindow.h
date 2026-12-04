@@ -86,6 +86,7 @@ private:
     void reportProblem();
     void about();
     void saveReportSettings();
+    QVector<QPair<QString, QString>> resultRows(int tab, bool all) const;   // the numbers in the right panel
     void checkIdle();
 
     QSettings* m_settings = nullptr;
@@ -152,7 +153,11 @@ private:
     QTableWidget* m_resTable = nullptr;
     QDoubleSpinBox *m_betLo = nullptr, *m_betHi = nullptr, *m_tLo = nullptr, *m_tHi = nullptr, *m_bjhLo = nullptr,
                    *m_bjhHi = nullptr;
-    QComboBox *m_tCurve = nullptr, *m_bjhBranch = nullptr;
+    QComboBox *m_tCurve = nullptr, *m_bjhBranch = nullptr, *m_asCurve = nullptr, *m_dubKind = nullptr, *m_mpCurve = nullptr;
+    QDoubleSpinBox *m_tpvAt = nullptr, *m_asLo = nullptr, *m_asHi = nullptr, *m_dubLo = nullptr, *m_dubHi = nullptr,
+                   *m_daExp = nullptr, *m_dubBeta = nullptr, *m_mpHi = nullptr;
+    QCheckBox* m_daOpt = nullptr;
+    QStackedWidget* m_resSettings = nullptr;   // the settings of the plot shown
     sorb::Sample m_res;
     sorb::Report m_report;
     bool m_resLoading = false;

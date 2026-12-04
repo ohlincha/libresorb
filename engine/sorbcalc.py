@@ -338,6 +338,184 @@ def bjh(x, N, branch='desorption', curve='halsey', params=None, A=N2_ADSORBATE_F
                 points_used=len(pr) - 1)
 
 
+
+# ------------------------------------------------------------------ Dubinin (micropores)
+
+GAS_CONSTANT_KJ = 0.0083144      # kJ/(K mol), as in the manual
+MEDEK_K = 2.95977                # nm3 kJ/mol: Medek's constant as the instrument's reports use it (fitted to them)
+DUBININ_BETA = 0.33              # affinity coefficient of N2 (the reports' default)
+GAMMA_B = (-0.577191652, 0.988205891, -0.897056937, 0.918206857, -0.756704078, 0.482199394, -0.193527818,
+           0.035868343)          # Gamma(x+1) on 0 <= x <= 1 (|error| <= 3e-7), as in the manual
+
+
+def gamma_poly(y):
+    """Gamma(y) for 1 <= y <= 2 by the manual's 8-term polynomial."""
+    x = y - 1.0
+    return 1.0 + sum(b * x ** (k + 1) for k, b in enumerate(GAMMA_B))
+
+
+def dubinin(x, N, exponent=2.0, optimise=False, astakhov=False, beta=DUBININ_BETA, T=77.3, csa=N2_CSA,
+            density_conversion=N2_DENSITY_CONVERSION, nmin=1.0, nmax=6.0):
+    """Dubinin-Radushkevich (astakhov False: exponent 2, the area of a monolayer holding V0) or Dubinin-Astakhov
+    (Medek's area and pore widths).  Fit log10 N against (log10(1/x))^n.
+    optimise: the exponent in [nmin, nmax] with the smallest standard error of the intercept (to 1e-4), as the
+    manual describes. (The instrument's own reports print 1.0000 whenever the exponent is optimised; with the
+    exponent entered, the results agree with them to the printed digits.)
+    Returns the fit, capacity V0 (cm3/g STP), limiting micropore volume W0 (+ error), equivalent surface area,
+    characteristic energy E0 (kJ/mol) and, for Astakhov, Medek's mean and modal pore widths (nm), the maximum of
+    dV/dD (cm3/g nm), each point's equivalent width and dV/dD."""
+    pts = [(xi, ni) for xi, ni in zip(x, N) if 0 < xi < 1 and ni > 0]
+    lv = [math.log10(n) for _, n in pts]
+    lp1 = [math.log10(1.0 / xi) for xi, _ in pts]
+
+    def fit(n):
+        return linfit([v ** n for v in lp1], lv)
+
+    n = exponent
+    if optimise:
+        def err(e):
+            return fit(e)['intercept_err']
+        lo, hi = nmin, nmax           # coarse grid, then golden-section to 1e-4
+        grid = [lo + (hi - lo) * k / 200 for k in range(201)]
+        k = min(range(len(grid)), key=lambda i: err(grid[i]))
+        a, b = grid[max(k - 1, 0)], grid[min(k + 1, len(grid) - 1)]
+        g = (math.sqrt(5) - 1) / 2
+        while b - a > 1e-5:
+            c, d = b - g * (b - a), a + g * (b - a)
+            if err(c) <= err(d):
+                b = d
+            else:
+                a = c
+        n = round((a + b) / 2, 4)
+    f = fit(n)
+    s, i = f['slope'], f['intercept']
+    v0 = 10 ** i
+    w0 = v0 * density_conversion
+    r = dict(f, exponent=n, capacity=v0, capacity_err=v0 * (10 ** f['intercept_err'] - 1),
+             volume=w0, volume_err=w0 * (10 ** f['intercept_err'] - 1), beta=beta, points=pts)
+    r['energy'] = (2.303 * GAS_CONSTANT_KJ * T / (2.303 * -s) ** (1.0 / n)) / beta if s < 0 else float('nan')
+    if not astakhov:   # Radushkevich: the area of a monolayer holding V0
+        r['area'] = csa * v0 * AVOGADRO / (MOLAR_VOLUME * NM2_PER_M2)
+    be = beta * r['energy']
+    if s < 0:
+        q = 3 * n
+        g = gamma_poly((q + 1) / q)
+        cube = (MEDEK_K / be) ** (1.0 / 3)                     # nm
+        r['mode_width'] = 2 * (q / (q + 1)) ** (1.0 / q) * cube
+        r['mean_width'] = 2 * cube / g
+        r['max_dvdd'] = 0.5 * (q + 1) * w0 * ((q + 1) / q) ** (1.0 / q) / cube * math.exp(-(q + 1) / q)
+        if 'area' not in r:
+            r['area'] = 2000.0 * w0 / cube * g
+        rows = []
+        for (xi, ni) in pts:
+            wi = ni * density_conversion
+            den = math.log(wi) - math.log(w0)
+            if den >= 0:
+                rows.append(dict(x=xi, width=float('nan'), dvdd=float('nan')))
+                continue
+            di = 2 * (-(MEDEK_K / be) ** n / den) ** (1.0 / q)
+            dv = 0.5 * w0 * q * (MEDEK_K / be) ** n * (di / 2) ** (-(q + 1)) * math.exp(-(MEDEK_K / be) ** n * (di / 2) ** -q)
+            rows.append(dict(x=xi, width=di, dvdd=dv))
+        r['rows'] = rows
+    return r
+
+
+# ------------------------------------------------------------------ Akima interpolation
+
+def akima(xs, ys):
+    """Akima's (1970) piecewise cubic through (xs, ys) (xs increasing). Returns f(x)."""
+    n = len(xs)
+    if n < 2:
+        raise ValueError('need at least 2 points')
+    m = [(ys[k + 1] - ys[k]) / (xs[k + 1] - xs[k]) for k in range(n - 1)]
+    if n == 2:
+        return lambda x: ys[0] + m[0] * (x - xs[0])
+    mm = [3 * m[0] - 2 * m[1], 2 * m[0] - m[1]] + m + [2 * m[-1] - m[-2], 3 * m[-1] - 2 * m[-2]]
+    t = []
+    for k in range(n):
+        a, b, c, d = mm[k], mm[k + 1], mm[k + 2], mm[k + 3]
+        w1, w2 = abs(d - c), abs(b - a)
+        t.append((b + c) / 2 if w1 + w2 == 0 else (w1 * b + w2 * c) / (w1 + w2))
+
+    def f(x):
+        k = max(0, min(n - 2, max(j for j in range(n - 1) if xs[j] <= x) if x >= xs[0] else 0))
+        h = xs[k + 1] - xs[k]
+        u = x - xs[k]
+        p2 = (3 * m[k] - 2 * t[k] - t[k + 1]) / h
+        p3 = (t[k] + t[k + 1] - 2 * m[k]) / h ** 2
+        return ys[k] + t[k] * u + p2 * u * u + p3 * u ** 3
+    return f
+
+
+# ------------------------------------------------------------------ MP method (micropore size)
+
+def mp_method(x, N, curve='harkins-jura', params=None, step=0.2, density_conversion=N2_DENSITY_CONVERSION):
+    """Mikhail, Brunauer & Bodor's MP method as in the manual: Akima interpolation of N against t every 0.2 A,
+    the remaining surface area S = dV*D*1e-6/(dt*1e-10) between consecutive points (forced to fall and to stay
+    >= 0), and per step the area and volume of the pores filled (hydraulic radius R = mean t).
+    The remaining area starts as the slope of the line from the origin to the first point; the manual's screening
+    of outliers is not reproduced (the interpolation starts at the first point)."""
+    tf = thickness_curve(curve, params)
+    pts = sorted((tf(xi), ni) for xi, ni in zip(x, N) if 0 < xi < 1)
+    if len(pts) < 2:
+        raise ValueError('need at least 2 points')
+    t = [p[0] for p in pts]
+    v = [p[1] for p in pts]
+    f = akima(t, v)
+    grid = [t[0]]
+    while grid[-1] + step <= t[-1] + 1e-9:
+        grid.append(grid[-1] + step)
+    vs = [f(g) for g in grid]
+    rows = []
+    s_prev = max(0.0, v[0] * density_conversion * 1e-6 / (t[0] * 1e-10))   # the line from the origin
+    cum_a = cum_v = 0.0
+    for k in range(1, len(grid)):
+        s = (vs[k] - vs[k - 1]) * density_conversion * 1e-6 / ((grid[k] - grid[k - 1]) * 1e-10)
+        s = max(0.0, min(s, s_prev))
+        r = (grid[k] + grid[k - 1]) / 2
+        inc_a = s_prev - s
+        inc_v = inc_a * 1e4 * r * 1e-8
+        cum_a += inc_a
+        cum_v += inc_v
+        rows.append(dict(radius=r, area=inc_a, cum_area=cum_a, volume=inc_v, cum_volume=cum_v,
+                         dadr=inc_a / step, dvdr=inc_v / step, remaining=s))
+        s_prev = s
+    return dict(rows=rows, cum_area=cum_a, cum_volume=cum_v)
+
+
+# ------------------------------------------------------------------ alpha-s
+
+def alpha_s(x, N, curve='harkins-jura', params=None, lo=0.6, hi=1.0, reference=None,
+            density_conversion=N2_DENSITY_CONVERSION):
+    """Sing's alpha-s plot: N against alpha_s = n_ref(x)/n_ref(0.4).  The reference is a thickness curve
+    (alpha_s = t(x)/t(0.4)) or a table [(x, alpha_s)] (a non-porous reference sample, interpolated linearly).
+    Fit for lo <= alpha_s <= hi: external area from the slope (as a t-plot with t(0.4) as the scale),
+    micropore volume from the intercept."""
+    if reference:
+        ref = sorted(reference)
+
+        def a_of(xi):
+            for (x0, a0), (x1, a1) in zip(ref, ref[1:]):
+                if x0 <= xi <= x1:
+                    return a0 + (a1 - a0) * (xi - x0) / (x1 - x0)
+            return float('nan')
+        scale = None
+    else:
+        tf = thickness_curve(curve, params)
+        t04 = tf(0.4)
+
+        def a_of(xi):
+            return tf(xi) / t04
+        scale = t04
+    a = [a_of(xi) for xi in x]
+    sel = [k for k in range(len(x)) if a[k] == a[k] and lo <= a[k] <= hi]
+    f = linfit([a[k] for k in sel], [N[k] for k in sel])
+    f['alpha'] = a
+    f['used'] = sel
+    f['micropore_volume'] = f['intercept'] * density_conversion
+    f['external_area'] = f['slope'] / scale * 1e4 * density_conversion if scale else float('nan')
+    return f
+
 # ------------------------------------------------------------------ self-test on synthetic data
 
 def _selftest():
@@ -368,6 +546,22 @@ def _selftest():
     nd = [300, 300, 300, 120, 115, 110, 105, 100, 95, 90]
     r = bjh(xd, nd)
     assert r['rows'] and r['cum_volume'] > 0
+    # Dubinin-Radushkevich round trip: N = V0 10^(-B (log 1/x)^2)
+    xs2 = [0.001, 0.003, 0.01, 0.03, 0.05, 0.1]
+    nd2 = [100 * 10 ** (-0.12 * math.log10(1 / q) ** 2) for q in xs2]
+    d = dubinin(xs2, nd2)
+    assert abs(d['capacity'] - 100) < 1e-9 and abs(d['slope'] + 0.12) < 1e-12
+    da = dubinin(xs2, [100 * 10 ** (-0.2 * math.log10(1 / q) ** 1.5) for q in xs2], optimise=True, astakhov=True)
+    assert abs(da['exponent'] - 1.5) < 2e-4, da['exponent']
+    assert abs(gamma_poly(4 / 3) - math.gamma(4 / 3)) < 3e-7
+    # Akima reproduces a straight line; MP on a flat surface (no micropores) finds none
+    fa = akima([0, 1, 2, 3, 4], [1, 3, 5, 7, 9])
+    assert abs(fa(2.5) - 6) < 1e-12
+    xm = [0.05 + 0.025 * k for k in range(12)]
+    mp = mp_method(xm, [10 * t_harkins_jura(q) for q in xm])
+    assert mp['cum_volume'] < 1e-3, mp['cum_volume']
+    al = alpha_s(xt, nt, lo=0.0, hi=3.0)
+    assert abs(al['micropore_volume'] - 0.05) < 1e-12 and abs(al['external_area'] - tp['external_area']) < 1e-9
     print('selftest ok: BET SA %.3f m2/g, BJH %.4f cm3/g, %.1f m2/g, %d rows'
           % (b['sa'], r['cum_volume'], r['cum_area'], len(r['rows'])))
 

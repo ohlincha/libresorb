@@ -5,7 +5,7 @@
 ## Rules
 
 1. The instruments are shared. Don't start, skip or stop a degas or an analysis unless the operator asks.
-2. Version 0.1 is read-only on the real instruments: degas and analysis run only in the built-in simulator. The
+2. Version 0.2 is read-only on the real instruments: degas and analysis run only in the built-in simulator. The
    program refuses every command to the analyser and the degasser except status and version queries; don't try to
    work around it.
 3. The analyser's controller program and the users' sample files are private: never copy them into a repository,
@@ -37,7 +37,11 @@ LibreSorbCLI version
 | `t_plot` | `external_area_m2_g`, `micropore_area_m2_g`, `micropore_volume_cm3_g`, `points` |
 | `total_pore_volume` | `volume_cm3_g`, `x` |
 | `bjh` | `branch`, `volume_cm3_g`, `area_m2_g`, `average_diameter_nm` |
-| `settings` | the fit ranges and choices used: `bet_from`, `bet_to`, `t_curve`, `t_from_A`, `t_to_A`, `tpv_at`, `bjh_branch`, `bjh_curve`, `bjh_from_nm`, `bjh_to_nm` |
+| `alpha_s` | `external_area_m2_g`, `micropore_volume_cm3_g`, `r`, `points` |
+| `dubinin_radushkevich` | `micropore_volume_cm3_g`, `micropore_volume_err_cm3_g`, `area_m2_g`, `energy_kj_mol`, `capacity_cm3_g_stp`, `exponent`, `r`, `points` |
+| `dubinin_astakhov` | as above, plus `modal_width_nm`, `mean_width_nm`, `max_dv_dw_cm3_g_nm` |
+| `mp` | `micropore_volume_cm3_g`, `micropore_area_m2_g`, `remaining_area_m2_g` |
+| `settings` | the fit ranges and choices used: `bet_from`, `bet_to`, `t_curve`, `t_from_A`, `t_to_A`, `tpv_at`, `bjh_branch`, `bjh_curve`, `bjh_from_nm`, `bjh_to_nm`, `alpha_s_curve`, `alpha_s_from`, `alpha_s_to`, `dubinin`, `dubinin_from`, `dubinin_to`, `dubinin_beta`, `astakhov_optimise`, `astakhov_exponent`, `mp_curve`, `mp_to` |
 
 Conventions (as the analyser's own reports): N₂ cross-section 0.162 nm², molar volume 22 414 cm³ STP,
 liquid-density conversion 0.0015468, Kelvin adsorbate factor 9.53 Å; BJH on desorption includes the top

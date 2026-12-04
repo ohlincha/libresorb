@@ -216,7 +216,10 @@ AnalysisMethod AnalysisMethod::fullIsotherm() {
 QJsonObject ReportSettings::toJson() const {
     return {{"bet_from", betLo}, {"bet_to", betHi}, {"t_curve", tCurve}, {"t_from_A", tMin}, {"t_to_A", tMax},
             {"bjh_branch", bjhBranch}, {"bjh_curve", bjhCurve}, {"bjh_from_nm", bjhMinNm}, {"bjh_to_nm", bjhMaxNm},
-            {"tpv_at", tpvAt}};
+            {"tpv_at", tpvAt}, {"dubinin", dubKind}, {"dubinin_from", dubLo}, {"dubinin_to", dubHi},
+            {"astakhov_optimise", daOptimise}, {"astakhov_exponent", daExponent}, {"dubinin_beta", dubBeta},
+            {"mp_curve", mpCurve}, {"mp_to", mpHi}, {"alpha_s_curve", asCurve}, {"alpha_s_from", asLo},
+            {"alpha_s_to", asHi}};
 }
 
 ReportSettings ReportSettings::fromJson(const QJsonObject& o) {
@@ -231,6 +234,17 @@ ReportSettings ReportSettings::fromJson(const QJsonObject& o) {
     r.bjhMinNm = num(o, "bjh_from_nm", r.bjhMinNm);
     r.bjhMaxNm = num(o, "bjh_to_nm", r.bjhMaxNm);
     r.tpvAt = num(o, "tpv_at", r.tpvAt);
+    r.dubKind = o["dubinin"].toString(r.dubKind);
+    r.dubLo = num(o, "dubinin_from", r.dubLo);
+    r.dubHi = num(o, "dubinin_to", r.dubHi);
+    r.daOptimise = o["astakhov_optimise"].toBool(r.daOptimise);
+    r.daExponent = num(o, "astakhov_exponent", r.daExponent);
+    r.dubBeta = num(o, "dubinin_beta", r.dubBeta);
+    r.mpCurve = o["mp_curve"].toString(r.mpCurve);
+    r.mpHi = num(o, "mp_to", r.mpHi);
+    r.asCurve = o["alpha_s_curve"].toString(r.asCurve);
+    r.asLo = num(o, "alpha_s_from", r.asLo);
+    r.asHi = num(o, "alpha_s_to", r.asHi);
     return r;
 }
 

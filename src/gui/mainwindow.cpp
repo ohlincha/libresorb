@@ -94,6 +94,8 @@ QWidget* formRow(const QString& name, QWidget* w) {
     return r;
 }
 QString num(double v, int dec) { return std::isfinite(v) ? QString::number(v, 'f', dec) : QStringLiteral("–"); }
+// the Results tabs
+enum ResTab { TabIsotherm, TabBet, TabLangmuir, TabTplot, TabAlphaS, TabBjh, TabDubinin, TabMp, TabLog, TabCount };
 }  // namespace
 
 // ---------------------------------------------------------------- construction
@@ -783,35 +785,41 @@ QWidget* MainWindow::buildResults() {
     sl->setSpacing(2);
     m_resTabs = new QButtonGroup(this);
     int i = 0;
-    for (const char* t : {"Isotherm", "BET", "Langmuir", "t-plot", "BJH", "Log"}) {
+    for (const char* t : {"Isotherm", "BET", "Langmuir", "t-plot", "αs", "BJH", "Dubinin", "MP", "Log"}) {
         auto* b = new QPushButton(t);
         b->setProperty("seg", true);
+        b->setProperty("compact", true);
         b->setCheckable(true);
         b->setCursor(Qt::PointingHandCursor);
         m_resTabs->addButton(b, i++);
         sl->addWidget(b);
     }
-    m_resTabs->button(1)->setChecked(true);
+    m_resTabs->button(TabBet)->setChecked(true);
     connect(m_resTabs, &QButtonGroup::idClicked, this, [this](int) { refreshResult(); });
     top->addWidget(seg);
     top->addStretch();
+    kv->addLayout(top);
     m_resFit = label({}, "mono");
     m_resFit->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);   // never widens the window
     m_resFit->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    top->addWidget(m_resFit, 1);
-    kv->addLayout(top);
+    kv->addWidget(m_resFit);
     m_resStack = new QStackedWidget;
     m_resPlot = new XYPlot;
     m_resPlot->setPlaceholder("Choose a sample on the left.");
     connect(m_resPlot, &XYPlot::rangeEdited, this, [this](double lo, double hi) {
         const int tab = m_resTabs->checkedId();
-        if (tab == 1 || tab == 2) {
+        m_resLoading = true;
+        if (tab == TabBet || tab == TabLangmuir) {
             m_betLo->setValue(lo);
             m_betHi->setValue(hi);
-        } else if (tab == 3) {
+        } else if (tab == TabTplot) {
             m_tLo->setValue(lo);
             m_tHi->setValue(hi);
+        } else if (tab == TabAlphaS) {
+            m_asLo->setValue(lo);
+            m_asHi->setValue(hi);
         }
+        m_resLoading = false;
         saveReportSettings();
     });
     m_resStack->addWidget(m_resPlot);
@@ -841,40 +849,102 @@ QWidget* MainWindow::buildResults() {
     m_resTable->setStyleSheet("QTableWidget { font-size: 13px; }");
     rv->addWidget(m_resTable, 1);
     rv->addWidget(sectionLabel("Settings"));
+    // one page of settings per tab: only the plot shown
+    m_resSettings = new QStackedWidget;
+    QVBoxLayout* pv = nullptr;
+    auto page = [&] {
+        auto* w = new QWidget;
+        pv = new QVBoxLayout(w);
+        pv->setContentsMargins(0, 0, 0, 0);
+        pv->setSpacing(6);
+        m_resSettings->addWidget(w);
+    };
+    auto spin = [&](QDoubleSpinBox** sp, double lo, double hi, int dec) {
+        *sp = new QDoubleSpinBox;
+        (*sp)->setRange(lo, hi);
+        (*sp)->setDecimals(dec);
+        (*sp)->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        (*sp)->setKeyboardTracking(false);
+        connect(*sp, &QDoubleSpinBox::valueChanged, this, &MainWindow::saveReportSettings);
+        return *sp;
+    };
     auto range = [&](const QString& name, QDoubleSpinBox** a, QDoubleSpinBox** b, double lo, double hi, int dec) {
         auto* row = new QWidget;
         auto* rh = new QHBoxLayout(row);
         rh->setContentsMargins(0, 0, 0, 0);
         auto* l = label(name, "muted");
-        l->setFixedWidth(84);
+        l->setFixedWidth(118);
         rh->addWidget(l);
-        for (QDoubleSpinBox** s : {a, b}) {
-            *s = new QDoubleSpinBox;
-            (*s)->setRange(lo, hi);
-            (*s)->setDecimals(dec);
-            (*s)->setButtonSymbols(QAbstractSpinBox::NoButtons);
-            (*s)->setKeyboardTracking(false);
-            connect(*s, &QDoubleSpinBox::valueChanged, this, &MainWindow::saveReportSettings);
-            rh->addWidget(*s, 1);
-            if (s == a) rh->addWidget(label("to", "muted"));
-        }
-        rv->addWidget(row);
+        rh->addWidget(spin(a, lo, hi, dec), 1);
+        rh->addWidget(label("to", "muted"));
+        rh->addWidget(spin(b, lo, hi, dec), 1);
+        pv->addWidget(row);
     };
+    auto curves = [&](QComboBox** c) {
+        *c = new QComboBox;
+        (*c)->addItem("Harkins–Jura", "harkins-jura");
+        (*c)->addItem("Halsey", "halsey");
+        (*c)->addItem("Carbon black STSA", "stsa");
+        (*c)->addItem("Broekhoff–de Boer", "broekhoff-de-boer");
+        connect(*c, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+        return *c;
+    };
+    auto end = [&] { pv->addStretch(1); };
+    page();   // isotherm
+    pv->addWidget(formRow("Total pore volume at P/P0", spin(&m_tpvAt, 0.5, 0.999, 3)));
+    end();
+    page();   // BET
     range("BET P/P0", &m_betLo, &m_betHi, 0.001, 0.999, 3);
-    m_tCurve = new QComboBox;
-    m_tCurve->addItem("Harkins–Jura", "harkins-jura");
-    m_tCurve->addItem("Halsey", "halsey");
-    m_tCurve->addItem("Carbon black STSA", "stsa");
-    m_tCurve->addItem("Broekhoff–de Boer", "broekhoff-de-boer");
-    connect(m_tCurve, &QComboBox::activated, this, &MainWindow::saveReportSettings);
-    rv->addWidget(formRow("t curve", m_tCurve));
-    range("t range (Å)", &m_tLo, &m_tHi, 0.5, 50, 2);
+    end();
+    page();   // Langmuir
+    pv->addWidget(label("The BET points (P/P0 range on the BET tab).", "muted"));
+    end();
+    page();   // t-plot
+    pv->addWidget(formRow("Thickness curve", curves(&m_tCurve)));
+    range("Thickness (Å)", &m_tLo, &m_tHi, 0.5, 50, 2);
+    end();
+    page();   // alpha-s
+    pv->addWidget(formRow("Reference curve", curves(&m_asCurve)));
+    range("αs", &m_asLo, &m_asHi, 0.0, 5.0, 2);
+    end();
+    page();   // BJH
     m_bjhBranch = new QComboBox;
     m_bjhBranch->addItem("Desorption", "desorption");
     m_bjhBranch->addItem("Adsorption", "adsorption");
     connect(m_bjhBranch, &QComboBox::activated, this, &MainWindow::saveReportSettings);
-    rv->addWidget(formRow("BJH branch", m_bjhBranch));
-    range("BJH (nm)", &m_bjhLo, &m_bjhHi, 0.5, 1000, 1);
+    pv->addWidget(formRow("Branch", m_bjhBranch));
+    range("Diameter (nm)", &m_bjhLo, &m_bjhHi, 0.5, 1000, 1);
+    end();
+    page();   // Dubinin
+    m_dubKind = new QComboBox;
+    m_dubKind->addItem("Radushkevich", "radushkevich");
+    m_dubKind->addItem("Astakhov", "astakhov");
+    connect(m_dubKind, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    pv->addWidget(formRow("Equation", m_dubKind));
+    range("P/P0", &m_dubLo, &m_dubHi, 0.0, 0.999, 3);
+    {
+        auto* row = new QWidget;
+        auto* rh = new QHBoxLayout(row);
+        rh->setContentsMargins(0, 0, 0, 0);
+        auto* l = label("Exponent", "muted");
+        l->setFixedWidth(118);
+        rh->addWidget(l);
+        m_daOpt = new QCheckBox("Optimise");
+        m_daOpt->setToolTip("The exponent (1 to 6) with the smallest standard error of the intercept");
+        connect(m_daOpt, &QCheckBox::toggled, this, &MainWindow::saveReportSettings);
+        rh->addWidget(m_daOpt);
+        rh->addWidget(spin(&m_daExp, 0.5, 6, 4), 1);
+        pv->addWidget(row);
+    }
+    pv->addWidget(formRow("Affinity β", spin(&m_dubBeta, 0.01, 2, 3)));
+    end();
+    page();   // MP
+    pv->addWidget(formRow("Thickness curve", curves(&m_mpCurve)));
+    pv->addWidget(formRow("Points up to P/P0", spin(&m_mpHi, 0.05, 0.95, 2)));
+    end();
+    page();   // log
+    end();
+    rv->addWidget(m_resSettings);
     auto* ex = new QHBoxLayout;
     auto* csv = new QPushButton("Export CSV");
     auto* pdf = new QPushButton("Export PDF");
@@ -1288,6 +1358,18 @@ void MainWindow::selectResult(const QString& id, int tab) {
     m_bjhBranch->setCurrentIndex(std::max(0, m_bjhBranch->findData(s.report.bjhBranch)));
     m_bjhLo->setValue(s.report.bjhMinNm);
     m_bjhHi->setValue(s.report.bjhMaxNm);
+    m_tpvAt->setValue(s.report.tpvAt);
+    m_asCurve->setCurrentIndex(std::max(0, m_asCurve->findData(s.report.asCurve)));
+    m_asLo->setValue(s.report.asLo);
+    m_asHi->setValue(s.report.asHi);
+    m_dubKind->setCurrentIndex(std::max(0, m_dubKind->findData(s.report.dubKind)));
+    m_dubLo->setValue(s.report.dubLo);
+    m_dubHi->setValue(s.report.dubHi);
+    m_daOpt->setChecked(s.report.daOptimise);
+    m_daExp->setValue(s.report.daExponent);
+    m_dubBeta->setValue(s.report.dubBeta);
+    m_mpCurve->setCurrentIndex(std::max(0, m_mpCurve->findData(s.report.mpCurve)));
+    m_mpHi->setValue(s.report.mpHi);
     m_resLoading = false;
     refreshResult();
 }
@@ -1303,10 +1385,87 @@ void MainWindow::saveReportSettings() {
     r.bjhBranch = m_bjhBranch->currentData().toString();
     r.bjhMinNm = std::min(m_bjhLo->value(), m_bjhHi->value());
     r.bjhMaxNm = std::max(m_bjhLo->value(), m_bjhHi->value());
+    r.tpvAt = m_tpvAt->value();
+    r.asCurve = m_asCurve->currentData().toString();
+    r.asLo = std::min(m_asLo->value(), m_asHi->value());
+    r.asHi = std::max(m_asLo->value(), m_asHi->value());
+    r.dubKind = m_dubKind->currentData().toString();
+    r.dubLo = std::min(m_dubLo->value(), m_dubHi->value());
+    r.dubHi = std::max(m_dubLo->value(), m_dubHi->value());
+    r.daOptimise = m_daOpt->isChecked();
+    r.daExponent = m_daExp->value();
+    r.dubBeta = m_dubBeta->value();
+    r.mpCurve = m_mpCurve->currentData().toString();
+    r.mpHi = m_mpHi->value();
     QString e;
     Sample s = m_res;
     if (!m_session->saveSample(s, &e)) statusBar()->showMessage(e, 8000);
     refreshResult();
+}
+
+// the numbers for the right panel: the current tab's method first (Dubinin, MP, alpha-s), then the summary;
+// all: every method (the PDF report)
+QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const {
+    QVector<QPair<QString, QString>> out;
+    const Report& r = m_report;
+    auto row = [&](const QString& k, const QString& v) { out << qMakePair(k, v); };
+    auto unit = [](double v, int dec, const QString& u) { return std::isfinite(v) ? QStringLiteral("%1 %2").arg(v, 0, 'f', dec).arg(u) : QStringLiteral("–"); };
+    auto dubinin = [&](const calc::Dubinin& d, const QString& name) {
+        if (!d.ok) return row(name, "fewer than 2 points");
+        row(name + " micropore volume", QStringLiteral("%1 ± %2 cm³/g").arg(d.volume, 0, 'f', 4).arg(d.volumeErr, 0, 'f', 4));
+        row("Equivalent surface area", unit(d.area, 2, "m²/g"));
+        row("Characteristic energy", unit(d.energy, 3, "kJ/mol"));
+        row("Micropore capacity", unit(d.capacity, 2, "cm³/g STP"));
+        if (d.astakhov) {
+            row(QStringLiteral("Exponent%1").arg(m_res.report.daOptimise ? " (optimised)" : ""), QString::number(d.exponent, 'f', 4));
+            row("Mean pore width (Medek)", unit(d.meanWidthNm, 3, "nm"));
+            row("Modal pore width (Medek)", unit(d.modeWidthNm, 3, "nm"));
+            row("Max. dV/dW", unit(d.maxDvdD, 4, "cm³/g·nm"));
+        }
+        row("Points · r", QStringLiteral("%1 · %2").arg(d.fit.n).arg(std::abs(d.fit.r), 0, 'f', 5));
+    };
+    auto mp = [&] {
+        if (!r.mp.ok) return row("MP method", "fewer than 2 points");
+        row("MP micropore volume", unit(r.mp.cumVolume, 4, "cm³/g"));
+        row("MP micropore area", unit(r.mp.cumArea, 2, "m²/g"));
+        row("Remaining (external) area", unit(r.mp.rows.last().remaining, 2, "m²/g"));
+    };
+    auto alpha = [&] {
+        if (!r.alphaS.ok) return row("αs", "fewer than 2 points");
+        row("αs external area", unit(r.alphaS.externalArea, 2, "m²/g"));
+        row("αs micropore volume", unit(r.alphaS.microporeVolume, 5, "cm³/g"));
+    };
+    const bool astakhov = m_res.report.dubKind == "astakhov";
+    if (tab == TabDubinin) dubinin(astakhov ? r.da : r.dr, astakhov ? "DA" : "DR");
+    if (tab == TabMp) mp();
+    if (tab == TabAlphaS) alpha();
+    if (r.bet.ok) {
+        row("BET surface area", QStringLiteral("%1 ± %2 m²/g").arg(r.bet.area, 0, 'f', 2).arg(r.bet.areaErr, 0, 'f', 2));
+        row("BET C", num(r.bet.c, 1));
+    }
+    if (r.single.ok) row(QStringLiteral("Single point (%1)").arg(r.single.x, 0, 'f', 2), unit(r.single.area, 2, "m²/g"));
+    if (r.langmuir.ok) row("Langmuir surface area", unit(r.langmuir.area, 2, "m²/g"));
+    if (r.tplot.ok) {
+        row("t-plot external area", unit(r.tplot.externalArea, 2, "m²/g"));
+        row("t-plot micropore area", unit(r.tplot.microporeArea, 2, "m²/g"));
+        row("t-plot micropore volume", unit(r.tplot.microporeVolume, 5, "cm³/g"));
+    }
+    if (r.tpv.ok) row(QStringLiteral("Total pore volume (%1)").arg(r.tpv.x, 0, 'f', 3), unit(r.tpv.volume, 4, "cm³/g"));
+    if (std::isfinite(r.avgPoreWidthNm)) row("Pore width, 4V/A", unit(r.avgPoreWidthNm, 2, "nm"));
+    const QString br = m_res.report.bjhBranch == "adsorption" ? "ads." : "des.";
+    if (r.bjh.ok) {
+        row("BJH " + br + " pore volume", unit(r.bjh.cumVolume, 4, "cm³/g"));
+        row("BJH " + br + " pore area", unit(r.bjh.cumArea, 2, "m²/g"));
+        row("BJH " + br + " avg. diameter", unit(r.bjh.avgDiameter / 10, 2, "nm"));
+    }
+    if (all) {
+        alpha();
+        dubinin(r.dr, "DR");
+        dubinin(r.da, "DA");
+        mp();
+    }
+    row("Points", QStringLiteral("%1 ads. · %2 des.").arg(r.adsX.size()).arg(r.desX.size()));
+    return out;
 }
 
 void MainWindow::refreshResult() {
@@ -1317,7 +1476,8 @@ void MainWindow::refreshResult() {
     }
     const Theme& th = Theme::current();
     const int tab = m_resTabs->checkedId();
-    m_resStack->setCurrentIndex(tab == 5 ? 1 : 0);
+    m_resStack->setCurrentIndex(tab == TabLog ? 1 : 0);
+    m_resSettings->setCurrentIndex(tab);
     m_resPlot->clear();
     m_resPlot->clearXLimits();
     m_resPlot->setLogX(false);
@@ -1332,41 +1492,24 @@ void MainWindow::refreshResult() {
     m_report = computeReport(m_res);
     const Report& r = m_report;
     m_resHead->setText(QStringLiteral("%1 · %2 g").arg(m_res.name, num(m_res.mass(), 4)));
-    auto row = [&](const QString& k, const QString& v, bool accent = false) {
+    for (const auto& kv : resultRows(tab, false)) {
         const int i = m_resTable->rowCount();
         m_resTable->insertRow(i);
-        m_resTable->setItem(i, 0, new QTableWidgetItem(k));
-        auto* it = new QTableWidgetItem(v);
+        m_resTable->setItem(i, 0, new QTableWidgetItem(kv.first));
+        auto* it = new QTableWidgetItem(kv.second);
         it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        if (accent) it->setForeground(th.accentHover);
+        if (i == 0) it->setForeground(th.accentHover);
         m_resTable->setItem(i, 1, it);
-    };
-    if (r.bet.ok) {
-        row("BET surface area", QStringLiteral("%1 ± %2 m²/g").arg(r.bet.area, 0, 'f', 2).arg(r.bet.areaErr, 0, 'f', 2), true);
-        row("BET C", num(r.bet.c, 1));
     }
-    if (r.single.ok) row(QStringLiteral("Single point (%1)").arg(r.single.x, 0, 'f', 2), QStringLiteral("%1 m²/g").arg(r.single.area, 0, 'f', 2));
-    if (r.langmuir.ok) row("Langmuir surface area", QStringLiteral("%1 m²/g").arg(r.langmuir.area, 0, 'f', 2));
-    if (r.tplot.ok) {
-        row("t-plot external area", QStringLiteral("%1 m²/g").arg(r.tplot.externalArea, 0, 'f', 2));
-        row("t-plot micropore area", std::isfinite(r.tplot.microporeArea) ? QStringLiteral("%1 m²/g").arg(r.tplot.microporeArea, 0, 'f', 2) : QStringLiteral("–"));
-        row("Micropore volume", QStringLiteral("%1 cm³/g").arg(r.tplot.microporeVolume, 0, 'f', 5));
-    }
-    if (r.tpv.ok) row(QStringLiteral("Total pore volume (%1)").arg(r.tpv.x, 0, 'f', 3), QStringLiteral("%1 cm³/g").arg(r.tpv.volume, 0, 'f', 4));
-    if (std::isfinite(r.avgPoreWidthNm)) row("Pore width, 4V/A", QStringLiteral("%1 nm").arg(r.avgPoreWidthNm, 0, 'f', 2));
-    const QString br = m_res.report.bjhBranch == "adsorption" ? "ads." : "des.";
-    if (r.bjh.ok) {
-        row("BJH " + br + " pore volume", QStringLiteral("%1 cm³/g").arg(r.bjh.cumVolume, 0, 'f', 4));
-        row("BJH " + br + " pore area", QStringLiteral("%1 m²/g").arg(r.bjh.cumArea, 0, 'f', 2));
-        row("BJH " + br + " avg. diameter", QStringLiteral("%1 nm").arg(r.bjh.avgDiameter / 10, 0, 'f', 2));
-    }
-    row("Points", QStringLiteral("%1 ads. · %2 des.").arg(r.adsX.size()).arg(r.desX.size()));
+    m_daExp->setEnabled(!m_daOpt->isChecked());
+    m_daOpt->setEnabled(m_dubKind->currentData() == "astakhov");
+    if (m_dubKind->currentData() != "astakhov") m_daExp->setEnabled(false);
     // the plot
     XYPlot::Series a, d;
     a.color = th.accent;
     d.color = th.blue;
     switch (tab) {
-    case 0: {
+    case TabIsotherm: {
         a.label = "adsorption";
         d.label = "desorption";
         for (int i = 0; i < r.adsX.size(); ++i) a.pts << QPointF(r.adsX[i], r.adsN[i]);
@@ -1376,10 +1519,10 @@ void MainWindow::refreshResult() {
         m_resPlot->setSeries(d.pts.isEmpty() ? QVector<XYPlot::Series>{a} : QVector<XYPlot::Series>{a, d});
         break;
     }
-    case 1:
-    case 2: {
+    case TabBet:
+    case TabLangmuir: {
         // all adsorption points up to 0.5 transformed; the fitted ones bright
-        const bool bet = tab == 1;
+        const bool bet = tab == TabBet;
         a.line = false;
         for (int i = 0; i < r.adsX.size(); ++i) {
             if (r.adsX[i] > (bet ? 0.5 : 0.6)) continue;
@@ -1408,7 +1551,7 @@ void MainWindow::refreshResult() {
         m_resPlot->setNote(bet ? QStringLiteral("drag the edges to change the range") : QString());
         break;
     }
-    case 3: {
+    case TabTplot: {
         a.line = false;
         for (int i = 0; i < r.adsX.size() && i < r.tplot.t.size(); ++i) {
             if (!std::isfinite(r.tplot.t[i]) || r.adsX[i] > 0.9) continue;
@@ -1425,7 +1568,54 @@ void MainWindow::refreshResult() {
         m_resPlot->setNote("drag the edges to change the range");
         break;
     }
-    case 4: {
+    case TabAlphaS: {
+        a.line = false;
+        for (int i = 0; i < r.adsX.size() && i < r.alphaS.alpha.size(); ++i) {
+            if (!std::isfinite(r.alphaS.alpha[i]) || r.adsX[i] > 0.9) continue;
+            a.pts << QPointF(r.alphaS.alpha[i], r.adsN[i]);
+            a.faded << !r.alphaS.used.contains(i);
+        }
+        m_resPlot->setLabels("αs = t / t(0.4)", "Quantity adsorbed (cm³/g STP)");
+        m_resPlot->setSeries({a});
+        m_resPlot->setBand(m_res.report.asLo, m_res.report.asHi, true);
+        if (r.alphaS.ok) {
+            m_resPlot->setFitLine(r.alphaS.fit.slope, r.alphaS.fit.intercept, 0, m_res.report.asHi * 1.3);
+            m_resFit->setText(QStringLiteral("%1 reference · %2 points · r %3").arg(m_asCurve->currentText()).arg(r.alphaS.fit.n).arg(r.alphaS.fit.r, 0, 'f', 5));
+        }
+        m_resPlot->setNote("drag the edges to change the range");
+        break;
+    }
+    case TabDubinin: {
+        const calc::Dubinin& dd = m_res.report.dubKind == "astakhov" ? r.da : r.dr;
+        // the adsorption points below P/P0 0.5 on the same axes; the fitted ones bright
+        a.line = false;
+        for (int i = 0; i < r.adsX.size(); ++i) {
+            if (r.adsX[i] <= 0 || r.adsX[i] > 0.5 || r.adsN[i] <= 0) continue;
+            a.pts << QPointF(std::pow(std::log10(1 / r.adsX[i]), dd.exponent), std::log10(r.adsN[i]));
+            a.faded << !r.dubIdx.contains(i);
+        }
+        m_resPlot->setYFromZero(false);
+        m_resPlot->setLabels(dd.exponent == 2 ? QStringLiteral("log²(P0/P)") : QStringLiteral("log(P0/P)^%1").arg(dd.exponent, 0, 'f', 3),
+                             "log Q (cm³/g STP)");
+        m_resPlot->setPlaceholder("No Dubinin result: at least two adsorption points in the P/P0 range are needed.");
+        m_resPlot->setSeries({a});
+        if (dd.ok && !dd.lp.isEmpty()) {
+            const auto [lo, hi] = std::minmax_element(dd.lp.begin(), dd.lp.end());
+            m_resPlot->setFitLine(dd.fit.slope, dd.fit.intercept, std::min(0.0, *lo), *hi);
+            m_resFit->setText(QStringLiteral("%1 · %2 points · r %3").arg(m_dubKind->currentText()).arg(dd.fit.n).arg(std::abs(dd.fit.r), 0, 'f', 5));
+        }
+        break;
+    }
+    case TabMp: {
+        a.label = "dV/dR";
+        for (const calc::MpRow& m : r.mp.rows) a.pts << QPointF(m.radius, 1000.0 * m.dVdR);
+        m_resPlot->setLabels("Hydraulic radius (Å)", "dV/dR (mm³/g·Å)");
+        m_resPlot->setPlaceholder("No MP result: at least two adsorption points are needed.");
+        m_resPlot->setSeries({a});
+        if (r.mp.ok) m_resFit->setText(QStringLiteral("%1 · %2 steps of 0.2 Å").arg(m_mpCurve->currentText()).arg(r.mp.rows.size()));
+        break;
+    }
+    case TabBjh: {
         a.label = "dV/dlog(D)";
         for (const calc::BjhRow& b : r.bjh.rows) a.pts << QPointF(b.dAvg / 10, b.dVdlogD);
         std::sort(a.pts.begin(), a.pts.end(), [](const QPointF& p, const QPointF& q) { return p.x() < q.x(); });
@@ -1436,7 +1626,7 @@ void MainWindow::refreshResult() {
         if (r.bjh.ok) m_resFit->setText(QStringLiteral("%1 · %2 intervals").arg(m_bjhBranch->currentText()).arg(r.bjh.rows.size()));
         break;
     }
-    case 5: {
+    case TabLog: {
         QStringList lines;
         lines << QStringLiteral("Sample %1 (%2), %3").arg(m_res.name, m_res.id, m_res.owner);
         if (!m_res.source.isEmpty()) lines << "Imported from " + m_res.source;
@@ -1570,14 +1760,18 @@ void MainWindow::exportPdf() {
         y += 30;
     }
     y += 10;
-    for (int i = 0; i < m_resTable->rowCount(); ++i) {
-        p.drawText(0, y, m_resTable->item(i, 0)->text());
-        p.drawText(QRect(0, y - 24, w / 2 + 300, 30), Qt::AlignRight, m_resTable->item(i, 1)->text());
+    for (const auto& kv : resultRows(-1, true)) {
+        if (y > pdf.height() - 60) {
+            pdf.newPage();
+            y = 40;
+        }
+        p.drawText(0, y, kv.first);
+        p.drawText(QRect(0, y - 24, w / 2 + 300, 30), Qt::AlignRight, kv.second);
         y += 28;
     }
     y += 20;
     const int keep = m_resTabs->checkedId();
-    for (int tab : {0, 1, 4}) {
+    for (int tab : {TabIsotherm, TabBet, TabBjh}) {
         m_resTabs->button(tab)->setChecked(true);
         refreshResult();
         const Theme saved = Theme::current();
@@ -1605,7 +1799,7 @@ void MainWindow::reportProblem() {
 void MainWindow::about() {
     QMessageBox::about(this, "About LibreSorb",
                        QStringLiteral("<h3>LibreSorb %1</h3><p>Gas sorption: degas on the SmartPrep, isotherms on the TriStar 3000, "
-                                      "BET, Langmuir, t-plot, total pore volume and BJH.</p>"
+                                      "BET, Langmuir, t-plot, αs, total pore volume, BJH, Dubinin–Radushkevich, Dubinin–Astakhov and MP.</p>"
                                       "<p>C. André Ohlin, Umeå University</p>"
                                       "<p>Tested with: the built-in simulator. Not yet tested on the instruments; connected to "
                                       "the instruments it only reads their state.</p>"
