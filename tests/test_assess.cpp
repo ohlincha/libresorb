@@ -64,6 +64,34 @@ private slots:
         QCOMPARE(k.hysteresis, QString("H2a"));
     }
 
+    void sbaWithTopRise() {   // SBA-15-like: H1 step at 0.72, plateau, then condensation between particles at 0.99
+        auto ads = [](double v) { return 100 * 100 * v / (1 + 100 * v) + 200 * v + 250 * sig((v - 0.72) / 0.012) + 60 * sig((v - 0.985) / 0.004); };
+        QVector<double> x = grid(0.02, 0.99, 60), n, dx, dn;
+        for (double v : x) n << ads(v);
+        for (double v = 0.985; v > 0.05; v -= 0.02) {
+            dx << v;
+            dn << std::max(ads(v), ads(v) - 250 * sig((v - 0.72) / 0.012) + 250 * sig((v - 0.66) / 0.01));
+        }
+        const Closure cl = closure(x, n, dx, dn, "N2", 77.3);
+        const Classification k = classify(x, n, dx, dn, cl, 100);
+        QCOMPARE(k.type, QString("IVa"));
+        QCOMPARE(k.hysteresis, QString("H1"));
+    }
+
+    void mcmStep() {   // MCM-41-like: reversible step near 0.3, then a textural rise at high pressure
+        QVector<double> x = grid(0.02, 0.99, 60), n;
+        for (double v : x) n << 80 * 100 * v / (1 + 100 * v) + 60 * v + 80 * sig((v - 0.32) / 0.03) + 80 * std::pow(v, 12);
+        const Classification k = classify(x, n, x, n, closure(x, n, x, n), 60);
+        QCOMPARE(k.type, QString("IVb"));
+    }
+
+    void noisyTypeII() {   // a low-area BET curve with 1 % scatter stays Type II
+        QVector<double> x = grid(0.05, 0.99, 45), n;
+        int i = 0;
+        for (double v : x) n << 0.35 * 50 * v / ((1 - v) * (1 - v + 50 * v)) * (1 + 0.01 * ((i++ * 7919) % 5 - 2) / 2.0);
+        QCOMPARE(classify(x, n, {}, {}, closure(x, n, {}, {}), 50).type, QString("II"));
+    }
+
     void tubeAreaAdvice() {   // too little surface in the tube: the assessment says so and gives a mass
         Sample s;
         s.massBefore = 0.1;

@@ -198,27 +198,60 @@ Classification classify(const QVector<double>& ax, const QVector<double>& an, co
         k.notes << "The adsorption branch needs at least 5 points up to P/P0 0.8 for a classification.";
         return k;
     }
-    const double xtop = ads.x.last(), ntop = ads.n.last();
-    if (ntop <= 0) return k;
-    const double n01 = at(ads, 0.1), n03 = at(ads, 0.3), n08 = at(ads, 0.8), n09 = at(ads, 0.9);
+    // the plateau is judged from P/P0 0.90 to 0.95: above 0.95 condensation between particles often adds a rise
+    const double xtop = ads.x.last(), x95 = std::min(0.95, xtop);
+    const double ntop = at(ads, x95), nlast = ads.n.last();
+    if (!(ntop > 0)) {
+        k.notes << "The quantity adsorbed does not rise above zero: no classification.";
+        return k;
+    }
+    const double n01 = at(ads, 0.1), n03 = at(ads, 0.3), n09 = at(ads, x95 - 0.05);
     const double f01 = n01 / ntop;
-    const double rise = (ntop - n08) / ntop, rise9 = (ntop - n09) / ntop;
-    const bool plateau = rise < 0.10 && rise9 < 0.05;
-    const bool levels = rise < 0.15;
+    const double rise = (ntop - n09) / ntop;
+    const bool plateau = rise < 0.04;
+    const bool levels = rise < 0.07;
     const double r13 = n01 / n03;
     const bool convex = (std::isfinite(r13) && r13 < 0.30) || (betC > 0 && betC < 2.5);
     const double loop = cl.maxGap / ntop;
     const bool loopSig = cl.hysteresis;
-    double base = (n03 - n01) / 0.2, steep = 0;
-    for (int i = 1; i < ads.x.size(); ++i)
-        if (ads.x[i - 1] >= 0.35 && ads.x[i] <= 0.97 && ads.x[i] > ads.x[i - 1])
-            steep = std::max(steep, (ads.n[i] - ads.n[i - 1]) / (ads.x[i] - ads.x[i - 1]));
-    const double stepRatio = base > 0 ? steep / base : 0;
+    // a pore-filling step: a steep stretch (P/P0 0.15–0.6) followed by clearly flatter slopes up to 0.85, at least
+    // 10 % of the uptake. A Type II isotherm only gets steeper with pressure.
+    bool step = false;
+    double stepX = NAN;
+    {
+        QVector<double> s, x0, x1, dN;
+        for (int i = 1; i < ads.x.size(); ++i)
+            if (ads.x[i - 1] >= 0.15 && ads.x[i] <= 0.85 && ads.x[i] - ads.x[i - 1] > 0.005) {
+                s << (ads.n[i] - ads.n[i - 1]) / (ads.x[i] - ads.x[i - 1]);
+                x0 << ads.x[i - 1];
+                x1 << ads.x[i];
+                dN << ads.n[i] - ads.n[i - 1];
+            }
+        int im = -1;
+        for (int i = 0; i < s.size(); ++i)
+            if (0.5 * (x0[i] + x1[i]) <= 0.6 && (im < 0 || s[i] > s[im])) im = i;
+        if (im >= 0) {
+            // the steep stretch around the steepest interval, its mean slope, and the median slope after it
+            int a = im, b = im;
+            while (a > 0 && s[a - 1] > 0.5 * s[im]) --a;
+            while (b + 1 < s.size() && s[b + 1] > 0.5 * s[im]) ++b;
+            const double height = std::accumulate(dN.begin() + a, dN.begin() + b + 1, 0.0);
+            const double mean = height / (x1[b] - x0[a]);
+            QVector<double> rest(s.begin() + b + 1, s.end());
+            std::sort(rest.begin(), rest.end());
+            const double after = rest.size() >= 3 ? rest[rest.size() / 2] : NAN;
+            step = std::isfinite(after) && mean > 2.0 * std::max(after, 0.0) && height >= 0.10 * ntop;
+            stepX = 0.5 * (x0[im] + x1[im]);
+        }
+    }
     k.tentative = ads.x.size() < 10 || ads.x.first() > 0.1 || xtop < 0.95;
 
     if (std::isfinite(f01)) k.notes << "Uptake up to P/P0 0.1: " + pct(f01) + " of the total.";
     else k.notes << "No point below P/P0 0.1: the low-pressure uptake is not known.";
-    k.notes << QStringLiteral("Rise from P/P0 0.8 to %1: %2.").arg(xtop, 0, 'f', 3).arg(pct(rise));
+    k.notes << QStringLiteral("Rise from P/P0 %1 to %2: %3%4.").arg(x95 - 0.05, 0, 'f', 2).arg(x95, 0, 'f', 2).arg(pct(rise))
+                   .arg(plateau ? " (a plateau)" : "");
+    if (xtop > 0.97 && (nlast - ntop) / ntop > 0.05)
+        k.notes << QStringLiteral("Rise above P/P0 0.95: %1, condensation between particles.").arg(pct((nlast - ntop) / ntop));
     if (std::isfinite(betC)) k.notes << "BET C: " + QString::number(betC, 'f', 1) + ".";
     if (!cl.desorption) k.notes << "No desorption branch: the hysteresis is not known.";
     else if (!loopSig) k.notes << "Adsorption and desorption agree: no hysteresis loop.";
@@ -233,12 +266,13 @@ Classification classify(const QVector<double>& ax, const QVector<double>& an, co
         if (std::isfinite(n005) && n05 > 0) k.type = n005 / n05 >= 0.9 ? "Ia" : "Ib";
     } else if (convex) {
         k.type = loopSig && levels ? "V" : "III";
+    } else if (step) {   // capillary condensation: with hysteresis around the step IVa, reversible IVb
+        k.type = loopSig && !cl.open && cl.closeX <= stepX + 0.1 ? "IVa" : "IVb";
+        k.notes << QStringLiteral("A pore-filling step near P/P0 %1.").arg(stepX, 0, 'f', 2);
     } else if (f01known && f01 >= 0.4 && !plateau) {
         k.type = "I + II";
     } else if (levels && loopSig) {
         k.type = "IVa";
-    } else if (plateau && stepRatio > 4 && !loopSig) {
-        k.type = "IVb";
     } else {
         k.type = "II";
     }
