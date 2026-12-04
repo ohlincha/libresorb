@@ -197,7 +197,10 @@ void MainWindow::buildMenus() {
     sample->addAction("Analyse a sample", this, [this] { showView(1); });
     sample->addAction("Results", this, [this] { showView(2); });
     QMenu* inst = menuBar()->addMenu("&Instrument");
-    inst->addAction("Connect to the instruments", this, &MainWindow::connectFromSettings);
+    inst->addAction("Connect to the instruments", this, [this] {
+        connectFromSettings();
+        if (!m_connectError.isEmpty()) QMessageBox::warning(this, "Connect", m_connectError);
+    });
     inst->addAction("Use the simulator", this, &MainWindow::connectSimulator);
     QMenu* speed = inst->addMenu("Simulator speed");
     for (int s : {1, 10, 60, 600}) {
@@ -959,7 +962,7 @@ void MainWindow::refreshHeader() {
     } else {
         m_status1->clear();
     }
-    m_status2->setText(m_session->simulated() ? QStringLiteral("Simulator, %1× speed").arg(m_session->simSpeed()) : QString());
+    m_status2->setText(m_session->simulated() ? QStringLiteral("Simulator, %1× speed").arg(m_session->simSpeed()) : QString(m_connectError).replace(QChar('\n'), " · "));
     m_status3->setText("Data saved after each point · " + QDir::toNativeSeparators(m_session->dataRoot()));
 }
 
@@ -1703,8 +1706,8 @@ void MainWindow::connectFromSettings() {
     const QString a = m_settings->value("instruments/tristar").toString(), d = m_settings->value("instruments/smartprep").toString();
     if (a.isEmpty() && d.isEmpty()) return connectSimulator();
     QString e;
-    if (!m_session->connectInstruments(a, d, &e) || !e.isEmpty())
-        QMessageBox::warning(this, "Connect", e.isEmpty() ? QStringLiteral("Not connected.") : e);
+    if (!m_session->connectInstruments(a, d, &e) && e.isEmpty()) e = QStringLiteral("Not connected.");
+    m_connectError = e;   // shown in the status bar; a dialog only when asked from the menu
     refresh();
 }
 
