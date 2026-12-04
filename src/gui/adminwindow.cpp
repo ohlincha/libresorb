@@ -550,12 +550,12 @@ QWidget* AdminWindow::buildSettings() {
         reload();
     });
     f->addRow("Data folder", dr);
-    // serial ports: empty is the built-in simulator
+    // serial ports: with neither set, the built-in simulator runs
     auto portBox = [this](const QString& key, const QString& tip) {
         auto* c = new QComboBox;
         c->setMinimumWidth(300);
         c->setToolTip(tip);
-        c->addItem("Simulator", QString());
+        c->addItem("None", QString());
         for (const QSerialPortInfo& p : QSerialPortInfo::availablePorts())
             c->addItem(p.description().isEmpty() ? p.portName() : p.portName() + " — " + p.description(), p.portName());
         const QString cur = m_settings->value(key).toString();
@@ -567,8 +567,8 @@ QWidget* AdminWindow::buildSettings() {
         });
         return c;
     };
-    f->addRow("Analyser serial port", portBox("instruments/tristar", "The TriStar 3000's serial port; Simulator for the built-in one"));
-    f->addRow("Degasser serial port", portBox("instruments/smartprep", "The SmartPrep's serial port; Simulator for the built-in one"));
+    f->addRow("Analyser serial port", portBox("instruments/tristar", "The TriStar 3000's serial port"));
+    f->addRow("Degasser serial port", portBox("instruments/smartprep", "The SmartPrep's serial port"));
     // auto sign-out
     auto* idle = new QComboBox;
     idle->setMaximumWidth(260);
@@ -617,7 +617,7 @@ QWidget* AdminWindow::buildSettings() {
     pr->addStretch(1);
     f->addRow("Administrator password", pr);
     outer->addLayout(f);
-    auto* note = new QLabel("Users, samples, methods, the usage log and the password are kept in the data folder. A changed serial port is used when this window closes, if no run is going.");
+    auto* note = new QLabel("Users, samples, methods, the usage log and the password are kept in the data folder. With no serial port set, the built-in simulator runs. A changed serial port is used when this window closes, if no run is going.");
     note->setProperty("role", "muted");
     note->setWordWrap(true);
     outer->addSpacing(10);

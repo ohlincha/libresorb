@@ -96,6 +96,7 @@ private:
     QTimer* m_timer = nullptr;
     qint64 m_lastInput = 0;
     bool m_signedIn = false;
+    QString m_connectError;   // the last connection's problem, if any
 
     // header
     Dot *m_tsDot = nullptr, *m_spDot = nullptr;
