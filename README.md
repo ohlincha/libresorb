@@ -18,6 +18,14 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   Medek pore-size distribution) match the analyser's reports (the 16 in the archive with a Dubinin result). The
   MP method and the αs plot follow the analyser's manual and the literature; the archive has no report with a
   result for them, so they are not checked against the analyser.
+- **Assessment (0.3):** every sample gets a plain reading of its isotherm with advice: the IUPAC 2015 isotherm and
+  hysteresis type and what they indicate; which results suit it and which mean little (e.g. BJH on a non-porous or
+  macroporous sample); the ISO 9277 consistency criteria for the BET range, with the longest range that meets
+  them; a loop that closes at the cavitation limit (P/P0 ≈ 0.42 for N2), whose BJH desorption peak near 4 nm is an
+  artefact; too little surface in the tube for N2; and what to change in the next measurement. On the Isotherm tab
+  and in the PDF, CSV and JSON. The thresholds are heuristics, listed in `engine/README.md`.
+- **KJS (0.3):** BJH with the Kruk–Jaroniec–Sayari correction (Kelvin radius + t + 0.3 nm, KJS thickness curve)
+  for silicas, on the adsorption branch.
 - **Real instruments: read-only, and untested on the hardware.** With serial ports set (Administration ▸
   Settings), the program reads the analyser's and the degasser's status. Starting a degas or an analysis on the
   real instruments is switched off in this version, until the first tests on the instruments.
@@ -42,6 +50,8 @@ Three views, switched in the top bar. Nothing in the window needs scrolling at 1
 ![Degas: six stations, planned and measured temperature](docs/screenshots/degas.png)
 
 ![Results: BET with its fit range](docs/screenshots/results-bet.png)
+
+![Results: the assessment of an isotherm, with advice](docs/screenshots/results-assessment.png)
 
 ![Results: Dubinin–Radushkevich plot](docs/screenshots/results-dubinin.png)
 

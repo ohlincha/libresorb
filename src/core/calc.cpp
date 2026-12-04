@@ -87,6 +87,7 @@ CurveParams defaultParams(Curve c) {
     case Curve::HarkinsJura: return {13.99, 0.034, 0.5};
     case Curve::Stsa: return {0.88, 6.45, 2.98};
     case Curve::BroekhoffDeBoer: return {-16.11, 0.1682, -0.1137};
+    case Curve::Kjs: return {60.65, 0.03071, 0.3968};
     }
     return {0, 0, 0};
 }
@@ -94,7 +95,8 @@ CurveParams defaultParams(Curve c) {
 double thickness(Curve c, double x, const CurveParams& p) {
     switch (c) {
     case Curve::Halsey: return p.p1 * std::pow(p.p2 / std::log(x), p.p3);
-    case Curve::HarkinsJura: return std::pow(p.p1 / (p.p2 - std::log10(x)), p.p3);
+    case Curve::HarkinsJura:
+    case Curve::Kjs: return std::pow(p.p1 / (p.p2 - std::log10(x)), p.p3);
     case Curve::Stsa: return p.p1 * x * x + p.p2 * x + p.p3;
     case Curve::BroekhoffDeBoer: {
         // log10 x = p1/t² + p2 exp(p3 t), solved for t by bisection
@@ -119,6 +121,7 @@ QString curveName(Curve c) {
     case Curve::HarkinsJura: return "harkins-jura";
     case Curve::Stsa: return "stsa";
     case Curve::BroekhoffDeBoer: return "broekhoff-de-boer";
+    case Curve::Kjs: return "kjs";
     }
     return {};
 }
@@ -128,6 +131,7 @@ Curve curveFromName(const QString& name) {
     if (n.startsWith("halsey")) return Curve::Halsey;
     if (n.startsWith("stsa") || n.startsWith("carbon")) return Curve::Stsa;
     if (n.startsWith("broek")) return Curve::BroekhoffDeBoer;
+    if (n.startsWith("kjs")) return Curve::Kjs;
     return Curve::HarkinsJura;
 }
 
@@ -198,7 +202,7 @@ void selectDecreasing(const QVector<double>& x, const QVector<double>& n, bool p
 }  // namespace
 
 Bjh bjh(QVector<double> x, QVector<double> n, Branch branch, Curve curve, double dmin, double dmax, double a, double f,
-        double density) {
+        double density, double radiusOffset) {
     Bjh res;
     if (branch == Branch::Adsorption) {
         std::reverse(x.begin(), x.end());
@@ -217,7 +221,7 @@ Bjh bjh(QVector<double> x, QVector<double> n, Branch branch, Curve curve, double
         tw << (pr[i] > 0 ? thickness(curve, pr[i]) : 0.0);
     }
     struct Group { double davg, lp; int k; };
-    QVector<double> rc{kelvinRadius(pr[0], a, f)};
+    QVector<double> rc{kelvinRadius(pr[0], a, f) + radiusOffset};
     QVector<Group> groups;
     for (int i = 0; i + 1 < pr.size(); ++i) {
         const double dv = vl[i] - vl[i + 1];
@@ -236,10 +240,10 @@ Bjh bjh(QVector<double> x, QVector<double> n, Branch branch, Curve curve, double
             dtw = dv * 1e8 / saw;
         } else if (pr[i + 1] > 0.0 && dv - vd > 0.0) {
             const double vc = dv - vd;
-            const double rk = kelvinRadius(pr[i], a, f);
-            rk1 = kelvinRadius(pr[i + 1], a, f);
+            const double rk = kelvinRadius(pr[i], a, f) + radiusOffset;
+            rk1 = kelvinRadius(pr[i + 1], a, f) + radiusOffset;
             const double davg = 2.0 * (rk + rk1) * rk * rk1 / (rk * rk + rk1 * rk1);
-            const double pavg = std::exp(-2.0 * a / ((1.0 + f) * davg));
+            const double pavg = std::exp(-a / ((1.0 + f) * (davg / 2.0 - radiusOffset)));
             const double dtd = thickness(curve, pavg) - tw[i + 1];
             const double csac = M_PI * (davg / 2.0 + dtd) * (davg / 2.0 + dtd) * 1e-16;
             ng = Group{davg + 2.0 * dtd, vc / csac, int(rc.size()) - 1};
