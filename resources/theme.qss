@@ -202,3 +202,7 @@ QDialog#methodSheet QLabel[role="section"] { font-size: 11px; }
 QComboBox#cellCombo { min-height: 0; max-height: 26px; border: 0; border-radius: 0; background: transparent; padding: 0 4px; }
 QComboBox#cellCombo::drop-down { width: 0; border: 0; }
 QPushButton[compact="true"] { padding: 0 6px; font-size: 14px; }
+QPushButton[seg="true"][advised="no"] { color: {{faint}}; }
+QLabel#advice { font-size: 13px; color: {{text}}; padding: 6px 8px; border-radius: 6px; background: {{panel2}}; }
+QLabel#advice[level="warn"] { background: {{accentFaint}}; border: 1px solid {{accentSoft}}; }
+QLabel#advice[level="no"] { color: {{muted}}; }

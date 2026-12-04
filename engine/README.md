@@ -44,6 +44,33 @@ report's exponent). The analyser prints n = 1.0000 when "optimise" is set; we op
 so the exponent and the DA values differ from those reports. MP and αs: no report in the archive has a result, so
 they are unchecked; MP leaves out the manual's screening of outlying steps.
 
+## Reading the isotherm (C++ only: src/core/assess.cpp; not in this Python reference yet)
+
+- **ISO 9277 / Rouquerol criteria** for a BET range: (1) C > 0; (2) N(1 − x) rises over the whole range (from the
+  first point up to its first maximum); (3) the P/P0 at which the isotherm reaches Nm lies inside the range; (4) that
+  P/P0 and 1/(√C + 1) differ by at most 20 %. Suggested range (as BETSI, Osterrieth et al. 2022): every run of at
+  least 3 consecutive points up to P/P0 0.35 meeting all four with r² ≥ 0.995; the one with the most points, then the
+  closest monolayer pressures. The assessment says "the area stands" if that range's area is within 3 % of the one
+  reported.
+- **Loop**: present if desorption exceeds adsorption (interpolated) by more than max(1.5 % of the top, 0.05 cm³/g)
+  at two or more points and by more than 3 % of the top somewhere. Closure: where the gap reaches zero below the
+  open run. Forced (cavitation) for N2 at 70–82 K if it closes at P/P0 0.38–0.50 and the gap falls from half its
+  height to zero within 0.06; for Ar at 82–92 K, 0.34–0.45.
+- **IUPAC type** (Thommes et al., Pure Appl. Chem. 87, 1051, 2015): f = N(0.1)/N(top); rise = (N(top) − N(0.8))/N(top);
+  plateau if rise < 0.10 and (N(top) − N(0.9))/N(top) < 0.05; convex if N(0.1)/N(0.3) < 0.30 or 0 < C < 2.5.
+  I if f ≥ 0.7, plateau and no loop (Ia if N(0.05)/N(0.5) ≥ 0.9, else Ib); III or V (with loop and levelling) if
+  convex; "I + II" if f ≥ 0.4 without plateau; IVa if levelling (rise < 0.15) with a loop; IVb with plateau, a step
+  (steepest slope above 0.35 more than 4× the 0.1–0.3 slope) and no loop; otherwise II. Loops: H3 (H4 if f ≥ 0.4)
+  without plateau; else H5 for two separate steep stretches on desorption; H1 if both branches are steep (20–80 %
+  of the loop within 0.12 / 0.15 in P/P0) and parallel; H2a/H2b if desorption is much steeper than adsorption, H2a
+  at the cavitation limit. "Tentative" with fewer than 10 adsorption points, none below 0.1, or no point above 0.95.
+- **Surface in the tube**: mass × BET area below 1 m² is flagged as too little for N2.
+- **Small loop at high pressure**: a loop under 15 % of the top closing above P/P0 0.8 is condensation in voids wider
+  than 2(r_Kelvin + t_Halsey) at the closure; BJH is then only an indication.
+- **KJS** (Kruk, Jaroniec, Sayari, Langmuir 13, 6267, 1997): pore radius = r_Kelvin + t + 0.3 nm, t(nm) =
+  0.1·[60.65/(0.03071 − log10 x)]^0.3968 (Jaroniec, Kruk, Olivier, Langmuir 15, 5410, 1999). The coefficients are
+  as commonly cited; to be checked against the papers.
+
 Not implemented yet: f-ratio (no formula pages), user thickness tables (.THK), BJH fixed pore-size tables (Akima interpolation, C-19…C-21)
 and smoothed differentials, the quantity-adsorbed calculation from raw dosing data (C-1…C-6; currently in
 `../tools/smp_read.py`, verified to 4 decimals; it belongs in the engine for the port).

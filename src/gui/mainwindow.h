@@ -86,6 +86,7 @@ private:
     void reportProblem();
     void about();
     void saveReportSettings();
+    void updateAdvice(int tab);
     QVector<QPair<QString, QString>> resultRows(int tab, bool all) const;   // the numbers in the right panel
     void checkIdle();
 
@@ -103,6 +104,9 @@ private:
     Dot *m_tsDot = nullptr, *m_spDot = nullptr;
     QLabel *m_tsState = nullptr, *m_spState = nullptr, *m_sim = nullptr;
     QPushButton* m_userChip = nullptr;
+    QComboBox* m_bjhModel = nullptr;
+    QLabel* m_resAdvice = nullptr;      // what the isotherm says about the method of the tab
+    QPushButton* m_isoRange = nullptr;  // BET: the ISO 9277 range
     QButtonGroup* m_viewGroup = nullptr;
     QLabel *m_status1 = nullptr, *m_status2 = nullptr, *m_status3 = nullptr;
 

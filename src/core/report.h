@@ -1,6 +1,7 @@
 #pragma once
 // All results of one sample from its points and its report settings: BET, single point, Langmuir, t-plot, total pore
 // volume, BJH. Recalculated whenever a setting changes; the raw data never change.
+#include "core/assess.h"
 #include "core/calc.h"
 #include "core/sample.h"
 
@@ -22,6 +23,14 @@ struct Report {
     calc::Mp mp;
     calc::AlphaS alphaS;
     double avgPoreWidthNm = NAN;   // 4V/A (BET)
+    calc::BetCheck betCheck;        // ISO 9277 criteria for the BET range, and the ranges meeting them
+    calc::Closure closure;          // the hysteresis loop and where it closes
+    calc::Classification iupac;     // isotherm and hysteresis type, methods suited
+    struct Advice {
+        bool warn = false;           // false: a finding; true: something to act on
+        QString text;
+    };
+    QVector<Advice> assessment;     // what the isotherm shows, which results to use, what to change next time
     bool hasData() const { return !adsX.isEmpty(); }
 };
 

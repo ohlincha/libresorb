@@ -15,7 +15,8 @@
 
 ```
 LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]
-LibreSorbCLI calc FILE [--bet LO HI] [--t-curve harkins-jura|halsey|broekhoff-de-boer|stsa] [--bjh adsorption|desorption]
+LibreSorbCLI calc FILE [--bet LO HI] [--t-curve harkins-jura|halsey|broekhoff-de-boer|stsa|kjs] [--bjh adsorption|desorption]
+                  [--bjh-model halsey|harkins-jura|kjs] [--mass G]
 LibreSorbCLI import FILE.SMP [--out FILE.json]
 LibreSorbCLI version
 ```
@@ -23,7 +24,8 @@ LibreSorbCLI version
 - `simulate`: a degas and an analysis in the simulator, in a few milliseconds; the sample is saved under
   `<data-root>/guest/samples/` (in a temporary folder, removed afterwards, if not given). Output: the report (below) and `file`.
 - `calc`: the report for a sample file: the analyser's `.smp`, LibreSorb's `.json`, or a text file of
-  `P/P0, quantity [, a|d]` (cm³/g STP; a falling P/P0 starts the desorption branch).
+  `P/P0, quantity [, a|d]` (cm³/g STP; a falling P/P0 starts the desorption branch; give `--mass` for the
+  surface-in-the-tube check).
 - `import`: an `.smp` file as LibreSorb's sample (JSON), printed or written to `--out`.
 
 ## The report
@@ -41,6 +43,10 @@ LibreSorbCLI version
 | `dubinin_radushkevich` | `micropore_volume_cm3_g`, `micropore_volume_err_cm3_g`, `area_m2_g`, `energy_kj_mol`, `capacity_cm3_g_stp`, `exponent`, `r`, `points` |
 | `dubinin_astakhov` | as above, plus `modal_width_nm`, `mean_width_nm`, `max_dv_dw_cm3_g_nm` |
 | `mp` | `micropore_volume_cm3_g`, `micropore_area_m2_g`, `remaining_area_m2_g` |
+| `assessment` | list of `{action, text}`: findings (`action` false) and what to do (`action` true) |
+| `iupac` | `type` (I, Ia, Ib, II, III, IVa, IVb, V, "I + II"), `hysteresis` (H1–H5, `none`, or empty without desorption), `reading`, `tentative`, `suited`, `not_suited`, `notes` |
+| `hysteresis_loop` | `present`, `closes_at`, `forced_closure` (cavitation limit), `open` (never closes) |
+| `bet_iso9277` | `criteria_met`, `criteria_failed` ("2, 4"), `ranges_meeting`, `suggested_from`, `suggested_to`, `suggested_area_m2_g`, `suggested_c`, `suggested_points` |
 | `settings` | the fit ranges and choices used: `bet_from`, `bet_to`, `t_curve`, `t_from_A`, `t_to_A`, `tpv_at`, `bjh_branch`, `bjh_curve`, `bjh_from_nm`, `bjh_to_nm`, `alpha_s_curve`, `alpha_s_from`, `alpha_s_to`, `dubinin`, `dubinin_from`, `dubinin_to`, `dubinin_beta`, `astakhov_optimise`, `astakhov_exponent`, `mp_curve`, `mp_to` |
 
 Conventions (as the analyser's own reports): N₂ cross-section 0.162 nm², molar volume 22 414 cm³ STP,

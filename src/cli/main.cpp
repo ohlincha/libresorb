@@ -1,6 +1,6 @@
 // LibreSorbCLI: the calculations, .SMP import and a simulated analysis from the command line. Output is JSON.
 //
-//   LibreSorbCLI calc FILE [--bet LO HI] [--t-curve NAME] [--bjh adsorption|desorption]
+//   LibreSorbCLI calc FILE [--bet LO HI] [--t-curve NAME] [--bjh adsorption|desorption] [--bjh-model halsey|harkins-jura|kjs] [--mass G]
 //        FILE: a sample (.json), a TriStar sample file (.SMP) or a CSV with columns P/P0, quantity (cm³/g STP)
 //              [, branch]; prints BET, Langmuir, t-plot, total pore volume and BJH
 //   LibreSorbCLI import FILE.SMP [--out SAMPLE.json]
@@ -45,7 +45,7 @@ static bool loadAny(const QString& path, Sample* s, QString* e) {
     }
     *s = Sample();
     s->name = QFileInfo(path).completeBaseName();
-    s->massBefore = 1.0;
+    s->massBefore = NAN;   // not in the file: --mass
     bool des = false;
     double last = 0;
     while (!f.atEnd()) {
@@ -85,6 +85,11 @@ int main(int argc, char** argv) {
         }
         s.report.tCurve = opt(a, "--t-curve", s.report.tCurve);
         s.report.bjhBranch = opt(a, "--bjh", s.report.bjhBranch);
+        s.report.bjhCurve = opt(a, "--bjh-model", s.report.bjhCurve);
+        if (a.contains("--mass")) {
+            s.massBefore = opt(a, "--mass").toDouble();
+            s.massDegassed = NAN;
+        }
         QJsonObject o = reportJson(s, computeReport(s));
         o["ok"] = true;
         return print(o);
@@ -124,7 +129,7 @@ int main(int argc, char** argv) {
         o["file"] = done.path;
         return print(o);
     }
-    std::fputs("usage: LibreSorbCLI calc FILE [--bet LO HI] [--t-curve NAME] [--bjh adsorption|desorption]\n"
+    std::fputs("usage: LibreSorbCLI calc FILE [--bet LO HI] [--t-curve NAME] [--bjh adsorption|desorption] [--bjh-model halsey|harkins-jura|kjs] [--mass G]\n"
                "       LibreSorbCLI import FILE.SMP [--out SAMPLE.json]\n"
                "       LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]\n"
                "       LibreSorbCLI version\n",

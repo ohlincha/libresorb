@@ -848,6 +848,12 @@ QWidget* MainWindow::buildResults() {
     m_resTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_resTable->setStyleSheet("QTableWidget { font-size: 13px; }");
     rv->addWidget(m_resTable, 1);
+    m_resAdvice = new QLabel;
+    m_resAdvice->setObjectName("advice");
+    m_resAdvice->setWordWrap(true);
+    m_resAdvice->hide();
+    m_resAdvice->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    rv->addWidget(m_resAdvice);
     rv->addWidget(sectionLabel("Settings"));
     // one page of settings per tab: only the plot shown
     m_resSettings = new QStackedWidget;
@@ -895,6 +901,19 @@ QWidget* MainWindow::buildResults() {
     end();
     page();   // BET
     range("BET P/P0", &m_betLo, &m_betHi, 0.001, 0.999, 3);
+    m_isoRange = new QPushButton("Use ISO 9277 range");
+    m_isoRange->setToolTip("The longest range up to P/P0 0.35 that meets the four consistency criteria (r² ≥ 0.995)");
+    connect(m_isoRange, &QPushButton::clicked, this, [this] {
+        const calc::BetCheck& b = m_report.betCheck;
+        if (b.best < 0) return;
+        const calc::BetRange& g = b.valid[b.best];
+        m_resLoading = true;
+        m_betLo->setValue(std::floor(g.lo * 1000.0) / 1000.0);
+        m_betHi->setValue(std::ceil(g.hi * 1000.0) / 1000.0);
+        m_resLoading = false;
+        saveReportSettings();
+    });
+    pv->addWidget(m_isoRange);
     end();
     page();   // Langmuir
     pv->addWidget(label("The BET points (P/P0 range on the BET tab).", "muted"));
@@ -913,6 +932,13 @@ QWidget* MainWindow::buildResults() {
     m_bjhBranch->addItem("Adsorption", "adsorption");
     connect(m_bjhBranch, &QComboBox::activated, this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Branch", m_bjhBranch));
+    m_bjhModel = new QComboBox;
+    m_bjhModel->addItem("BJH, Halsey", "halsey");
+    m_bjhModel->addItem("BJH, Harkins–Jura", "harkins-jura");
+    m_bjhModel->addItem("KJS (silica)", "kjs");
+    m_bjhModel->setToolTip("KJS: Kelvin radius + t + 0.3 nm with the KJS thickness curve; calibrated on the adsorption branch");
+    connect(m_bjhModel, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    pv->addWidget(formRow("Model", m_bjhModel));
     range("Diameter (nm)", &m_bjhLo, &m_bjhHi, 0.5, 1000, 1);
     end();
     page();   // Dubinin
@@ -1356,6 +1382,7 @@ void MainWindow::selectResult(const QString& id, int tab) {
     m_tLo->setValue(s.report.tMin);
     m_tHi->setValue(s.report.tMax);
     m_bjhBranch->setCurrentIndex(std::max(0, m_bjhBranch->findData(s.report.bjhBranch)));
+    m_bjhModel->setCurrentIndex(std::max(0, m_bjhModel->findData(s.report.bjhCurve)));
     m_bjhLo->setValue(s.report.bjhMinNm);
     m_bjhHi->setValue(s.report.bjhMaxNm);
     m_tpvAt->setValue(s.report.tpvAt);
@@ -1383,6 +1410,7 @@ void MainWindow::saveReportSettings() {
     r.tMin = std::min(m_tLo->value(), m_tHi->value());
     r.tMax = std::max(m_tLo->value(), m_tHi->value());
     r.bjhBranch = m_bjhBranch->currentData().toString();
+    r.bjhCurve = m_bjhModel->currentData().toString();
     r.bjhMinNm = std::min(m_bjhLo->value(), m_bjhHi->value());
     r.bjhMaxNm = std::max(m_bjhLo->value(), m_bjhHi->value());
     r.tpvAt = m_tpvAt->value();
@@ -1405,6 +1433,67 @@ void MainWindow::saveReportSettings() {
 
 // the numbers for the right panel: the current tab's method first (Dubinin, MP, alpha-s), then the summary;
 // all: every method (the PDF report)
+// what the isotherm's type says about the tab's method; methods not suited to it are dimmed in the tab bar
+void MainWindow::updateAdvice(int tab) {
+    static const char* names[] = {"Isotherm", "BET", "Langmuir", "t-plot", "αs", "BJH", "Dubinin", "MP", "Log"};
+    const Report& r = m_report;
+    const calc::Classification& k = r.iupac;
+    for (int i = 0; i < TabCount; ++i) {
+        QAbstractButton* b = m_resTabs->button(i);
+        const bool no = k.notSuited.contains(names[i]);
+        b->setProperty("advised", no ? "no" : "");
+        b->setToolTip(no ? QStringLiteral("Not suited to this isotherm (%1)").arg(k.summary()) : QString());
+        b->style()->unpolish(b);
+        b->style()->polish(b);
+    }
+    QString text, level = "ok";
+    const QString name = tab >= 0 && tab < TabCount ? names[tab] : "";
+    m_resTable->setVisible(tab != TabIsotherm || r.assessment.isEmpty());
+    m_resAdvice->setTextFormat(tab == TabIsotherm ? Qt::RichText : Qt::PlainText);
+    if (tab == TabIsotherm) {
+        for (const Report::Advice& a : r.assessment)
+            text += QStringLiteral("<p style='margin:0 0 6px 0'>%1&nbsp;&nbsp;%2</p>")
+                        .arg(a.warn ? "→" : "•", a.text.toHtmlEscaped());
+        if (!text.isEmpty()) text = "<p style='margin:0 0 6px 0'><b>Assessment</b></p>" + text;
+    } else if (k.notSuited.contains(name)) {
+        text = QStringLiteral("Not suited to this isotherm (%1). See the assessment on the Isotherm tab.").arg(k.summary());
+        level = "no";
+    } else if (tab == TabBet && r.bet.ok) {
+        const calc::BetCheck& b = r.betCheck;
+        if (b.current.ok()) {
+            text = "ISO 9277 consistency criteria met.";
+        } else {
+            QStringList why;
+            if (!b.current.c1) why << "C is not positive";
+            if (!b.current.c2) why << QStringLiteral("N(1 − P/P0) rises only up to P/P0 %1").arg(b.riseEndX, 0, 'f', 3);
+            if (!b.current.c3) why << "the monolayer point lies outside the range";
+            if (!b.current.c4) why << "the monolayer pressures from C and from the isotherm differ by more than 20 %";
+            text = "ISO 9277 criteria not met: " + why.join("; ") + ".";
+            if (b.best >= 0) {
+                const calc::BetRange& g = b.valid[b.best];
+                text += QStringLiteral(" Meeting them: P/P0 %1–%2, %3 m²/g.").arg(g.lo, 0, 'f', 3).arg(g.hi, 0, 'f', 3).arg(g.area, 0, 'f', 2);
+            }
+            level = "warn";
+        }
+    } else if (tab == TabBjh && r.closure.forced && m_res.report.bjhBranch != "adsorption") {
+        text = QStringLiteral("The loop closes abruptly at P/P0 %1, the cavitation limit: the desorption peak near 4 nm is "
+                              "not a pore size. Use the adsorption branch.").arg(r.closure.closeX, 0, 'f', 2);
+        level = "warn";
+    } else if (tab == TabBjh && m_res.report.bjhCurve == "kjs" && m_res.report.bjhBranch != "adsorption") {
+        text = "KJS is calibrated on the adsorption branch.";
+        level = "warn";
+    }
+    m_isoRange->setEnabled(r.betCheck.best >= 0);
+    m_resAdvice->setText(text);
+    m_resAdvice->setProperty("level", level);
+    m_resAdvice->style()->unpolish(m_resAdvice);
+    m_resAdvice->style()->polish(m_resAdvice);
+    m_resAdvice->setVisible(!text.isEmpty());
+    if (auto* box = qobject_cast<QBoxLayout*>(m_resAdvice->parentWidget()->layout()))
+        box->setStretchFactor(m_resAdvice, m_resTable->isVisible() ? 0 : 1);   // the assessment takes the table's place
+    m_resAdvice->setToolTip(k.notes.join("\n"));
+}
+
 QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const {
     QVector<QPair<QString, QString>> out;
     const Report& r = m_report;
@@ -1436,6 +1525,18 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
         row("αs micropore volume", unit(r.alphaS.microporeVolume, 5, "cm³/g"));
     };
     const bool astakhov = m_res.report.dubKind == "astakhov";
+    auto iso9277 = [&] {
+        const calc::BetCheck& b = r.betCheck;
+        if (r.bet.ok) row("ISO 9277 criteria", b.current.ok() ? QStringLiteral("met") : "not met (" + b.current.failed() + ")");
+        if (b.best >= 0) {
+            const calc::BetRange& g = b.valid[b.best];
+            row("ISO 9277 range", QStringLiteral("%1–%2 · %3 m²/g").arg(g.lo, 0, 'f', 3).arg(g.hi, 0, 'f', 3).arg(g.area, 0, 'f', 2));
+        } else {
+            row("ISO 9277 range", "none found");
+        }
+    };
+    if ((tab == TabIsotherm || all) && !r.iupac.type.isEmpty()) row("Isotherm (IUPAC)", r.iupac.summary().remove("Type "));
+    if (tab == TabBet && !all) iso9277();
     if (tab == TabDubinin) dubinin(astakhov ? r.da : r.dr, astakhov ? "DA" : "DR");
     if (tab == TabMp) mp();
     if (tab == TabAlphaS) alpha();
@@ -1459,6 +1560,7 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
         row("BJH " + br + " avg. diameter", unit(r.bjh.avgDiameter / 10, 2, "nm"));
     }
     if (all) {
+        iso9277();
         alpha();
         dubinin(r.dr, "DR");
         dubinin(r.da, "DA");
@@ -1478,12 +1580,18 @@ void MainWindow::refreshResult() {
     const int tab = m_resTabs->checkedId();
     m_resStack->setCurrentIndex(tab == TabLog ? 1 : 0);
     m_resSettings->setCurrentIndex(tab);
+    for (int i = 0; i < m_resSettings->count(); ++i)   // the stack as tall as the page shown, not the tallest
+        m_resSettings->widget(i)->setSizePolicy(QSizePolicy::Preferred, i == tab ? QSizePolicy::Maximum : QSizePolicy::Ignored);
+    m_resSettings->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+    m_resSettings->updateGeometry();
     m_resPlot->clear();
     m_resPlot->clearXLimits();
     m_resPlot->setLogX(false);
     m_resPlot->setYFromZero(true);
     m_resFit->clear();
     m_resTable->setRowCount(0);
+    m_resAdvice->hide();
+    m_resTable->show();
     if (m_res.id.isEmpty()) {
         m_resHead->setText("No sample");
         m_resPlot->setPlaceholder(m_results->count() ? "Choose a sample on the left." : "No measured samples yet. Finished analyses and imported files appear here.");
@@ -1501,6 +1609,7 @@ void MainWindow::refreshResult() {
         if (i == 0) it->setForeground(th.accentHover);
         m_resTable->setItem(i, 1, it);
     }
+    updateAdvice(tab);
     m_daExp->setEnabled(!m_daOpt->isChecked());
     m_daOpt->setEnabled(m_dubKind->currentData() == "astakhov");
     if (m_dubKind->currentData() != "astakhov") m_daExp->setEnabled(false);
@@ -1760,6 +1869,26 @@ void MainWindow::exportPdf() {
         y += 30;
     }
     y += 10;
+    if (!m_report.assessment.isEmpty()) {
+        p.setFont(Theme::ui(20, QFont::DemiBold));
+        p.drawText(0, y, "Assessment");
+        y += 12;
+        p.setFont(Theme::ui(17));
+        for (const Report::Advice& a : m_report.assessment) {
+            const QString t = (a.warn ? QStringLiteral("→  ") : QStringLiteral("•  ")) + a.text;
+            const QRect br = p.boundingRect(QRect(20, y, w - 40, 2000), Qt::TextWordWrap, t);
+            if (y + br.height() > pdf.height() - 60) {
+                pdf.newPage();
+                y = 40;
+            }
+            p.drawText(QRect(20, y, w - 40, br.height()), Qt::TextWordWrap, t);
+            y += br.height() + 8;
+        }
+        p.setFont(Theme::ui(15));
+        p.drawText(0, y + 18, "•  finding    →  to act on");
+        y += 54;
+        p.setFont(Theme::ui(18));
+    }
     for (const auto& kv : resultRows(-1, true)) {
         if (y > pdf.height() - 60) {
             pdf.newPage();
@@ -1799,7 +1928,8 @@ void MainWindow::reportProblem() {
 void MainWindow::about() {
     QMessageBox::about(this, "About LibreSorb",
                        QStringLiteral("<h3>LibreSorb %1</h3><p>Gas sorption: degas on the SmartPrep, isotherms on the TriStar 3000, "
-                                      "BET, Langmuir, t-plot, αs, total pore volume, BJH, Dubinin–Radushkevich, Dubinin–Astakhov and MP.</p>"
+                                      "BET, Langmuir, t-plot, αs, total pore volume, BJH, KJS, Dubinin–Radushkevich, Dubinin–Astakhov and MP; "
+                                      "an assessment of each isotherm (IUPAC type, ISO 9277 BET criteria) with advice.</p>"
                                       "<p>C. André Ohlin, Umeå University</p>"
                                       "<p>Tested with: the built-in simulator. Not yet tested on the instruments; connected to "
                                       "the instruments it only reads their state.</p>"

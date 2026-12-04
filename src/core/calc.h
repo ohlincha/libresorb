@@ -48,7 +48,8 @@ struct Langmuir {
 Langmuir langmuir(const QVector<double>& p, const QVector<double>& n, double csa = kN2Csa);
 
 // thickness curves (ångström)
-enum class Curve { Halsey, HarkinsJura, Stsa, BroekhoffDeBoer };
+// Kjs: the silica reference of Jaroniec, Kruk, Olivier (Langmuir 15, 5410, 1999), Harkins–Jura form, used by KJS
+enum class Curve { Halsey, HarkinsJura, Stsa, BroekhoffDeBoer, Kjs };
 struct CurveParams { double p1, p2, p3; };
 CurveParams defaultParams(Curve c);
 double thickness(Curve c, double x, const CurveParams& p);
@@ -86,7 +87,10 @@ enum class Branch { Adsorption, Desorption };
 // x, N in the order collected (adsorption: rising; desorption: falling)
 Bjh bjh(QVector<double> x, QVector<double> n, Branch branch = Branch::Desorption, Curve curve = Curve::Halsey,
         double dmin = 17.0, double dmax = 3000.0, double a = kN2AdsorbateFactor, double f = 0.0,
-        double density = kN2Density);
+        double density = kN2Density, double radiusOffset = 0.0);
+// KJS (Kruk, Jaroniec, Sayari, Langmuir 13, 6267, 1997): pore radius = Kelvin radius + t + 0.3 nm, with the KJS
+// thickness curve; calibrated on the adsorption branch of MCM-41 silicas
+constexpr double kKjsOffset = 3.0;   // Å
 
 // Dubinin: log10 N = log10 V0 + S (log10(1/x))^n. Radushkevich: n = 2, area of a monolayer holding V0. Astakhov:
 // n entered or optimised (the smallest standard error of the intercept, 1 <= n <= 6, to 1e-4, as the manual
