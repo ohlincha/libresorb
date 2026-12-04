@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LibreSorb mock-ups</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* VOICE: a design review sheet, plain and exact, like the LibreUVVis layout page.
+   IDEA: a page of window mock-ups at the smallest lab screen (1536x830 points), one per situation, with notes.
+   PICTURE: the windows themselves, drawn to scale; the isotherm, the degas profile and the BET plot in them.
+   COLOUR and TYPE: the family look (dark app, amber accent, green ok, red stop, blue admin); Inter + JetBrains Mono.
+   LAYOUT: header, then numbered frames with a short note above each and the questions at the end. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f3f0,#16171a);--fg:light-dark(#1c1d20,#e8e6e1);--muted:light-dark(#5d6068,#9a9ea6);--line:light-dark(#d9d7d1,#2c2f35);--accent:light-dark(#b86e0c,#f2a43a);
+--sans:"Inter",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+--a-bg:#121316;--a-panel:#1a1c20;--a-raised:#23262b;--a-line:#2e3137;--a-fg:#e8e6e1;--a-muted:#8b8f97;--a-accent:#f2a43a;--a-ok:#4cc38a;--a-stop:#e0605a;--a-blue:#5b9cf0}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 var(--sans);overflow-x:clip;padding:32px max(16px,4vw) 64px}
+.wrap{max-width:1240px;margin:0 auto;display:grid;gap:44px}
+h1{font-size:clamp(1.6rem,3vw,2.2rem);line-height:1.1;margin:0 0 8px;text-wrap:balance}
+header p,header li{color:var(--muted);max-width:78ch}
+header ul{padding-left:1.2em;margin:6px 0 0}
+.opt{display:grid;gap:12px}
+.opt h2{margin:0;font-size:1.15rem}
+.opt p{margin:0;color:var(--muted);max-width:82ch;font-size:.97rem}
+.opt p b{color:var(--fg)}
+.win{container-type:inline-size;width:100%;aspect-ratio:1536/830;border-radius:10px;overflow:hidden;border:1px solid var(--line);box-shadow:0 10px 30px rgb(0 0 0/.18);background:var(--a-bg)}
+.app{width:100%;height:100%;display:grid;grid-template-rows:1.9cqw 2.6cqw 1fr 1.4cqw;color:var(--a-fg);font-family:var(--sans);font-size:.82cqw;position:relative}
+.menu{display:flex;gap:1.4cqw;padding:0 1cqw;align-items:center;font-size:.78cqw}
+.menu b{font-weight:500}
+.top{display:flex;align-items:center;gap:1.2cqw;padding:0 1cqw;border-bottom:1px solid var(--a-line);white-space:nowrap;overflow:hidden}
+.logo{font-weight:700;font-size:1cqw}.logo i{color:var(--a-accent);font-style:normal}
+.pill{border:1px solid var(--a-line);border-radius:99px;padding:.15cqw .7cqw;display:flex;gap:.45cqw;align-items:center}
+.dot{width:.5cqw;height:.5cqw;border-radius:50%;background:var(--a-ok)}.dot.am{background:var(--a-accent)}
+.m{color:var(--a-muted)}.sp{flex:1}
+.seg{display:flex;border:1px solid var(--a-line);border-radius:99px;overflow:hidden}
+.seg span{padding:.12cqw .8cqw;color:var(--a-muted)}.seg span.on{color:var(--a-accent);background:rgb(242 164 58/.12)}
+.sim{background:#3a2a0c;color:var(--a-accent);border-radius:.3cqw;padding:.05cqw .6cqw;font-weight:700;letter-spacing:.04em;font-size:.7cqw}
+.status{display:flex;gap:2cqw;align-items:center;padding:0 1cqw;font-size:.66cqw;color:var(--a-muted);border-top:1px solid var(--a-line)}
+.body{display:grid;grid-template-columns:17cqw 1fr 19cqw;min-height:0}
+.body.nor{grid-template-columns:17cqw 1fr}
+.panel{background:var(--a-panel);padding:.9cqw;display:flex;flex-direction:column;gap:.65cqw;min-height:0;overflow:hidden}
+.panel.l{border-right:1px solid var(--a-line)}.panel.r{border-left:1px solid var(--a-line)}
+.lbl{font-size:.62cqw;color:var(--a-muted);font-weight:600}
+.field{background:var(--a-raised);border:1px solid var(--a-line);border-radius:.35cqw;padding:.28cqw .55cqw;display:flex;justify-content:space-between;align-items:center;gap:.4cqw;white-space:nowrap}
+.field.big{font-size:1.05cqw;font-weight:600;padding:.42cqw .6cqw}
+.n{font-family:var(--mono);color:var(--a-muted);font-weight:400}
+.btn{border:1px solid var(--a-line);border-radius:.35cqw;padding:.28cqw .5cqw;text-align:center;background:var(--a-raised)}
+.btn.blue{border-color:var(--a-blue);color:var(--a-blue)}
+.runrow{display:grid;grid-template-columns:2fr 1fr;gap:.5cqw}
+.go{background:var(--a-accent);color:#1b1203;font-weight:700;font-size:1.05cqw;border-radius:.45cqw;padding:.55cqw;text-align:center}
+.go.off{background:var(--a-raised);color:var(--a-muted)}
+.stop{border:2px solid var(--a-stop);color:#ff8a80;font-weight:700;font-size:.95cqw;border-radius:.45cqw;padding:.45cqw;text-align:center}
+.stop.off{border-color:var(--a-line);color:var(--a-muted)}
+.row{display:grid;grid-template-columns:6.2cqw 1fr;align-items:center;gap:.4cqw}
+.group{display:grid;gap:.42cqw;padding-top:.55cqw;border-top:1px solid var(--a-line)}
+.small{font-size:.68cqw;color:var(--a-muted)}
+.coll{display:flex;justify-content:space-between;color:var(--a-muted);font-size:.72cqw;padding:.3cqw 0;border-top:1px solid var(--a-line)}
+.port{background:var(--a-raised);border:1px solid var(--a-line);border-radius:.45cqw;padding:.5cqw .6cqw;display:grid;gap:.25cqw}
+.port.sel{border-color:var(--a-accent)}
+.port .h{display:flex;justify-content:space-between;align-items:baseline}
+.port .h b{font-size:.9cqw}
+.badge{font-size:.6cqw;padding:.05cqw .45cqw;border-radius:99px;background:rgb(76 195 138/.15);color:var(--a-ok);white-space:nowrap}
+.badge.now{background:rgb(242 164 58/.15);color:var(--a-accent)}.badge.wait{background:var(--a-line);color:var(--a-muted)}
+.prog{height:.32cqw;background:var(--a-line);border-radius:99px;overflow:hidden}.prog i{display:block;height:100%;background:var(--a-accent)}
+.centre{display:grid;padding:.8cqw 1cqw;gap:.6cqw;min-height:0}
+.card{background:#16181c;border:1px solid var(--a-line);border-radius:.6cqw;padding:.6cqw .8cqw;display:grid;grid-template-rows:auto 1fr;min-height:0}
+.ptitle{display:flex;justify-content:space-between;align-items:baseline;gap:1cqw}
+.ptitle b{font-size:.95cqw}.ptitle .v{font-family:var(--mono);color:var(--a-muted);font-size:.7cqw}.ptitle .v em{color:var(--a-accent);font-style:normal}
+.ctabs{display:flex;gap:1.2cqw;font-size:.8cqw}.ctabs span{color:var(--a-muted);padding-bottom:.15cqw}.ctabs span.on{color:var(--a-fg);border-bottom:.15cqw solid var(--a-accent)}
+.card svg{width:100%;height:100%;display:block}
+.tbl{width:100%;border-collapse:collapse;font-size:.72cqw}
+.tbl td,.tbl th{padding:.18cqw .4cqw;border-bottom:1px solid var(--a-line);text-align:right;white-space:nowrap}
+.tbl th{color:var(--a-muted);font-weight:500}.tbl td:first-child,.tbl th:first-child{text-align:left}
+.tbl em{color:var(--a-accent);font-style:normal}
+.steps{display:grid;gap:.2cqw;font-size:.72cqw}
+.steps div{display:grid;grid-template-columns:1cqw 1fr auto;gap:.4cqw;align-items:center}
+.steps .ok{color:var(--a-ok)}.steps .now{color:var(--a-accent)}.steps .w{color:var(--a-muted)}
+.dlg{position:absolute;inset:0;background:rgb(0 0 0/.55);display:grid;place-items:center}
+.dlg .box{width:44cqw;background:var(--a-panel);border:1px solid var(--a-line);border-radius:.7cqw;padding:1.2cqw;display:grid;gap:.7cqw}
+.users{display:grid;grid-template-columns:repeat(3,1fr);gap:.4cqw}
+.users span{background:var(--a-raised);border:1px solid var(--a-line);border-radius:.35cqw;padding:.35cqw .5cqw}
+.users span.on{border-color:var(--a-accent);color:var(--a-accent)}
+.mini{display:grid;grid-template-columns:repeat(3,1fr);gap:.5cqw}
+.mini div{background:var(--a-raised);border-radius:.4cqw;padding:.35cqw .5cqw}
+.mini b{display:block;font-family:var(--mono);font-size:1cqw}
+.qs{border-top:1px solid var(--line);padding-top:20px}
+.qs ol{padding-left:1.3em;max-width:82ch}.qs li{margin-bottom:8px}
+@media(max-width:600px){body{padding:20px 12px}}
+</style></head><body>
+<div class="wrap">
+<header>
+  <h1>LibreSorb: mock-ups for approval</h1>
+  <p>Gas sorption program for the TriStar 3000 and the SmartPrep degasser, in the LibreUVVis/LibreIR family. Drawn at the smallest lab screen (1536×830 points). The window never scrolls. The right panel holds what you need to start or stop; the left panel is collapsible. Sample values are made up.</p>
+  <ul>
+    <li><b>Degas and analysis are separate.</b> A sample has a degas record and an analysis. They are linked, but each has its own method. Analysis settings stay editable until the analysis starts, so a mistake there never means degassing again.</li>
+    <li><b>Three views:</b> Degas (six SmartPrep stations), Analysis (three ports), Results (calculations and reports). Switch with the tabs in the top bar.</li>
+    <li>Sign-in, usage log, per-user folders and methods, and the admin mode all work as in LibreIR. Simulator banner when no instrument is connected.</li>
+  </ul>
+</header>
+
+<section class="opt"><h2>1. Sign in</h2>
+<p>Pick your name from the list, with type-to-search. No password. Admin mode is behind a password; admin options are hidden from users. This is the same dialog as LibreIR's.</p>
+<div class="win"><div class="app">
+  <div class="menu"><b>File</b><b>Sample</b><b>Instrument</b><b>Methods</b><b>Help</b></div>
+  <div class="top"><span class="logo"><i>◔</i> LibreSorb</span><span class="pill"><span class="dot"></span><b>TriStar 3000</b><span class="m">idle</span></span><span class="pill"><span class="dot"></span><b>SmartPrep</b><span class="m">6 stations · idle</span></span><span class="sp"></span><span class="seg"><span>Degas</span><span class="on">Analysis</span><span>Results</span></span></div>
+  <div class="body"><div class="panel l"></div><div class="centre"></div><div class="panel r"></div></div>
+  <div class="status"><span>Not signed in</span></div>
+  <div class="dlg"><div class="box">
+    <b style="font-size:1.1cqw">Sign in</b>
+    <div class="field">Search names…<span class="n">⌕</span></div>
+    <div class="users"><span>A. Andersson</span><span class="on">B. Berg</span><span>C. Chen</span><span>D. Diaz</span><span>E. Ek</span><span>F. Fischer</span><span>G. Gupta</span><span>H. Holm</span><span>Guest</span></div>
+    <div class="runrow" style="grid-template-columns:1fr auto auto"><span class="small">Last user: E. Ek, today 09:12–11:40</span><div class="btn blue">Admin…</div><div class="go" style="font-size:.85cqw;padding:.35cqw 1.4cqw">Sign in</div></div>
+  </div></div>
+</div></div></section>
+
+<section class="opt"><h2>2. Degas: six stations, each with its own method</h2>
+<p>Left: the six SmartPrep stations with sample, stage and time left. Middle: the selected station's temperature against time, planned and actual. Right: <b>sample and degas method</b> (up to 5 stages: ramp rate, soak temperature, soak time) with Start and Stop for that station. When degas finishes, the sample is marked <b>Degassed</b>; it can then go on any free analysis port.</p>
+<div class="win"><div class="app">
+  <div class="menu"><b>File</b><b>Sample</b><b>Instrument</b><b>Methods</b><b>Help</b></div>
+  <div class="top"><span class="logo"><i>◔</i> LibreSorb</span><span class="pill"><span class="dot"></span><b>TriStar 3000</b><span class="m">port 1 analysing</span></span><span class="pill"><span class="dot am"></span><b>SmartPrep</b><span class="m">2 stations heating</span></span><span class="sp"></span><span><span class="m">Signed in</span> B. Berg ▾</span><span class="seg"><span class="on">Degas</span><span>Analysis</span><span>Results</span></span></div>
+  <div class="body">
+    <div class="panel l">
+      <div class="lbl">Stations</div>
+      <div class="port sel"><div class="h"><b>1 · pulp-sep-A</b><span class="badge now">Soak 1 of 1</span></div><span class="small">120 °C · 74 min left</span><div class="prog"><i style="width:48%"></i></div></div>
+      <div class="port"><div class="h"><b>2 · pulp-sep-B</b><span class="badge now">Ramp</span></div><span class="small">63 °C → 120 °C</span><div class="prog"><i style="width:12%"></i></div></div>
+      <div class="port"><div class="h"><b>3 · hemp-07</b><span class="badge">Degassed</span></div><span class="small">finished 08:55 · cooled</span></div>
+      <div class="port"><div class="h"><b>4</b><span class="badge wait">Free</span></div></div>
+      <div class="port"><div class="h"><b>5</b><span class="badge wait">Free</span></div></div>
+      <div class="port"><div class="h"><b>6</b><span class="badge wait">Free</span></div></div>
+    </div>
+    <div class="centre"><div class="card"><div class="ptitle"><b>Station 1 · pulp-sep-A</b><span class="v">now <em>119.8 °C</em> · set 120 °C · soak 46 of 120 min</span></div>
+      <svg viewBox="0 0 1000 520" preserveAspectRatio="none" aria-label="degas temperature profile">
+        <g stroke="#262930"><line x1="60" y1="40" x2="980" y2="40"/><line x1="60" y1="160" x2="980" y2="160"/><line x1="60" y1="280" x2="980" y2="280"/><line x1="60" y1="400" x2="980" y2="400"/><line x1="60" y1="460" x2="980" y2="460"/></g>
+        <path d="M60,440 L250,100 L760,100 L900,430" fill="none" stroke="#8b8f97" stroke-dasharray="6 6" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        <path d="M60,440 C120,350 190,220 245,112 C262,96 280,101 300,100 L470,100" fill="none" stroke="#f2a43a" stroke-width="2.6" vector-effect="non-scaling-stroke"/>
+        <circle cx="470" cy="100" r="6" fill="#f2a43a"/>
+        <g fill="#8b8f97" font-family="JetBrains Mono,monospace" font-size="15"><text x="60" y="490">0</text><text x="240" y="490">10 min</text><text x="740" y="490">130 min</text><text x="900" y="490">cool</text><text x="8" y="105">120 °C</text><text x="18" y="445">25</text></g>
+        <text x="560" y="85" fill="#8b8f97" font-family="Inter" font-size="16">planned</text><text x="330" y="85" fill="#f2a43a" font-family="Inter" font-size="16">measured</text>
+      </svg></div></div>
+    <div class="panel r">
+      <div class="lbl">Sample</div>
+      <div class="field big">pulp-sep-A <span class="n">2612-014</span></div>
+      <div class="row"><span class="m">Mass (empty)</span><div class="field">tube 21.4307 g</div></div>
+      <div class="runrow"><div class="go off">▶ Start degas</div><div class="stop">■ Stop</div></div>
+      <div class="group"><div class="lbl">Degas method</div>
+        <div class="field">Paper separators 120 °C ▾</div>
+        <table class="tbl"><tr><th>Stage</th><th>Ramp</th><th>Soak</th><th>Time</th></tr><tr><td>1</td><td>10 °C/min</td><td>120 °C</td><td>120 min</td></tr></table>
+        <div class="small">+ Add stage (up to 5) · cool-down follows the last stage</div>
+      </div>
+      <div class="group"><div class="lbl">After degas</div>
+        <div class="row"><span class="m">Then analyse</span><div class="field">Ask when degassed ▾</div></div>
+      </div>
+      <div class="coll"><span>Station details</span><span>▸</span></div>
+    </div>
+  </div>
+  <div class="status"><span>Station 1 soaking</span><span>Station 2 ramping</span><span>Manifold 0.01 mmHg · 25.0 °C</span></div>
+</div></div></section>
+
+<section class="opt"><h2>3. Analysis: three ports, live isotherm</h2>
+<p>Left: the three ports, each with sample, step and point count. Middle: the selected port's isotherm as it is measured, with the current step underneath. Right: the selected port's <b>sample, mass after degas, analysis method</b>, Start, Skip step and Stop. The degas record is shown read-only; the analysis method can still be changed. Mass is entered after degas (degassed mass), with the empty-tube mass carried over.</p>
+<div class="win"><div class="app">
+  <div class="menu"><b>File</b><b>Sample</b><b>Instrument</b><b>Methods</b><b>Help</b></div>
+  <div class="top"><span class="logo"><i>◔</i> LibreSorb</span><span class="pill"><span class="dot am"></span><b>TriStar 3000</b><span class="m">port 1 analysing</span></span><span class="pill"><span class="dot am"></span><b>SmartPrep</b><span class="m">2 stations heating</span></span><span class="sp"></span><span><span class="m">Signed in</span> B. Berg ▾</span><span class="seg"><span>Degas</span><span class="on">Analysis</span><span>Results</span></span></div>
+  <div class="body">
+    <div class="panel l">
+      <div class="lbl">Ports</div>
+      <div class="port sel"><div class="h"><b>1 · hemp-07</b><span class="badge now">Point 31 of 77</span></div><span class="small">Equilibrating at P/P0 0.45 · 3 h 10 min left</span><div class="prog"><i style="width:40%"></i></div></div>
+      <div class="port"><div class="h"><b>2</b><span class="badge wait">Free</span></div><span class="small">Choose a degassed sample</span></div>
+      <div class="port"><div class="h"><b>3</b><span class="badge wait">Free</span></div><span class="small">Choose a degassed sample</span></div>
+      <div class="group"><div class="lbl">Dewar</div><div class="small">LN2 dewar raised · P0 756.8 mmHg (09:40) · next P0 11:40</div></div>
+      <div class="group"><div class="lbl">Instrument</div><div class="mini"><div><span class="small">Manifold</span><b>352.1</b></div><div><span class="small">Port 1</span><b>341.9</b></div><div><span class="small">Temp.</span><b>27.3</b></div></div><div class="small">mmHg, °C · schematic in Instrument ▸ Schematic</div></div>
+    </div>
+    <div class="centre" style="grid-template-rows:1fr auto">
+      <div class="card"><div class="ptitle"><span class="ctabs"><span class="on">Isotherm</span><span>Pressure vs time</span><span>BET (so far)</span></span><span class="v">last point P/P0 <em>0.4517</em> · 4.912 cm³/g STP</span></div>
+      <svg viewBox="0 0 1000 470" preserveAspectRatio="none" aria-label="isotherm being measured">
+        <g stroke="#262930"><line x1="60" y1="30" x2="980" y2="30"/><line x1="60" y1="140" x2="980" y2="140"/><line x1="60" y1="250" x2="980" y2="250"/><line x1="60" y1="360" x2="980" y2="360"/><line x1="60" y1="420" x2="980" y2="420"/></g>
+        <path d="M60,420 C70,330 90,300 120,292 C200,280 320,268 430,252" fill="none" stroke="#f2a43a" stroke-width="2.4" vector-effect="non-scaling-stroke"/>
+        <g fill="#f2a43a"><circle cx="78" cy="340" r="4"/><circle cx="96" cy="305" r="4"/><circle cx="120" cy="292" r="4"/><circle cx="160" cy="286" r="4"/><circle cx="200" cy="281" r="4"/><circle cx="250" cy="276" r="4"/><circle cx="300" cy="271" r="4"/><circle cx="350" cy="264" r="4"/><circle cx="400" cy="257" r="4"/><circle cx="430" cy="252" r="5"/></g>
+        <path d="M430,252 C600,230 760,190 860,120 C900,90 940,50 970,32" fill="none" stroke="#3a3d44" stroke-dasharray="5 6" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        <g fill="#8b8f97" font-family="JetBrains Mono,monospace" font-size="15"><text x="60" y="450">0</text><text x="420" y="450">0.4</text><text x="780" y="450">0.8</text><text x="930" y="450">P/P0</text><text x="4" y="36">cm³/g</text><text x="30" y="424">0</text></g>
+      </svg></div>
+      <div class="steps">
+        <div><span class="ok">✓</span><span>Evacuation (to 30 mmHg at 5 mmHg/s, 6 min)</span><span class="m">09:12</span></div>
+        <div><span class="ok">✓</span><span>Free space measured: warm 7.65 cm³, cold 23.65 cm³</span><span class="m">09:31</span></div>
+        <div><span class="now">●</span><span>Adsorption: dosing to P/P0 0.45, equilibrating (5 s interval)</span><span class="m">point 31 of 77</span></div>
+        <div><span class="w">○</span><span>Desorption 0.995 → 0.05, then close valves</span><span class="m"></span></div>
+      </div>
+    </div>
+    <div class="panel r">
+      <div class="lbl">Port 1 sample</div>
+      <div class="field big">hemp-07 <span class="n">2612-011</span></div>
+      <div class="row"><span class="m">Degassed mass</span><div class="field">0.1503 g</div></div>
+      <div class="row"><span class="m">Degas</span><div class="field">120 °C, 120 min · St. 3 ✓</div></div>
+      <div class="runrow"><div class="go off">▶ Start</div><div class="stop">■ Stop</div></div>
+      <div class="btn">Skip step</div>
+      <div class="group"><div class="lbl">Analysis method</div>
+        <div class="field">N2 77-point ads/des ▾</div>
+        <div class="row"><span class="m">Adsorptive</span><div class="field">N2 at 77.3 K ▾</div></div>
+        <div class="row"><span class="m">Free space</span><div class="field">Measure (He) ▾</div></div>
+        <div class="row"><span class="m">P0</span><div class="field">Measure every 120 min ▾</div></div>
+        <div class="row"><span class="m">Points</span><div class="field">0.05 → 0.995 → 0.05 (77) ✎</div></div>
+      </div>
+      <div class="coll"><span>All method settings</span><span>▸</span></div>
+      <div class="small">Report after analysis: summary + isotherm (PDF to user folder)</div>
+    </div>
+  </div>
+  <div class="status"><span>Port 1: equilibrating, 6 s</span><span>Manifold 352.1 mmHg · 27.3 °C</span><span>Data saved after each point</span></div>
+</div></div></section>
+
+<section class="opt"><h2>4. Analysis method editor: every setting on one sheet</h2>
+<p>Opened with "All method settings" or Methods ▸ Analysis methods. Four columns with no tabs to hunt through. The pressure table scrolls inside its own box. Insert buttons add the usual point sets. A <b>per-point role</b> (BET, t-plot, BJH, total pore volume) replaces the old calculation-assignment columns. Methods are saved in your folder; admins can publish lab-wide defaults.</p>
+<div class="win"><div class="app" style="grid-template-rows:1.9cqw 2.6cqw 1fr 1.4cqw">
+  <div class="menu"><b>File</b><b>Sample</b><b>Instrument</b><b>Methods</b><b>Help</b></div>
+  <div class="top"><span class="logo"><i>◔</i> LibreSorb</span><span class="m">Analysis method</span><b>N2 77-point ads/des</b><span class="m">· B. Berg's folder</span><span class="sp"></span><div class="btn">Save as…</div><div class="btn">Revert</div><div class="go" style="font-size:.8cqw;padding:.25cqw 1.2cqw">Save</div></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1.25fr;gap:.9cqw;padding:.9cqw;min-height:0">
+    <div class="panel" style="border-radius:.5cqw"><div class="lbl">Evacuation</div>
+      <div class="row"><span class="m">Rate</span><div class="field">5.0 mmHg/s</div></div><div class="row"><span class="m">Unrestricted from</span><div class="field">5.0 mmHg</div></div><div class="row"><span class="m">Time</span><div class="field">0.10 h</div></div><div class="row"><span class="m">Fast evacuation</span><div class="field">Off ▾</div></div><div class="row"><span class="m">Leak test</span><div class="field">Off · 120 s</div></div>
+      <div class="group"><div class="lbl">Free space</div><div class="row"><span class="m">Method</span><div class="field">Measure (He) ▾</div></div><div class="row"><span class="m">Lower dewar</span><div class="field">No ▾</div></div><div class="row"><span class="m">Evac. after He</span><div class="field">0.10 h</div></div><div class="row"><span class="m">Outgas test</span><div class="field">Off · 180 s</div></div></div></div>
+    <div class="panel" style="border-radius:.5cqw"><div class="lbl">P0 and bath</div>
+      <div class="row"><span class="m">P0</span><div class="field">Measure in P0 tube ▾</div></div><div class="row"><span class="m">Interval</span><div class="field">120 min</div></div><div class="row"><span class="m">Initial P0</span><div class="field">760.00 mmHg</div></div><div class="row"><span class="m">Bath</span><div class="field">77.300 K</div></div>
+      <div class="group"><div class="lbl">Equilibration</div><div class="row"><span class="m">Interval</span><div class="field">5 s</div></div><div class="row"><span class="m">Min. delay ≥0.995</span><div class="field">600 s</div></div></div>
+      <div class="group"><div class="lbl">Dosing</div><div class="row"><span class="m">Abs. tolerance</span><div class="field">5.000 mmHg</div></div><div class="row"><span class="m">Rel. tolerance</span><div class="field">5.0 %</div></div><div class="row"><span class="m">First dose</span><div class="field">Off</div></div><div class="row"><span class="m">Max. increment</span><div class="field">Off</div></div></div></div>
+    <div class="panel" style="border-radius:.5cqw"><div class="lbl">Adsorptive</div>
+      <div class="row"><span class="m">Gas</span><div class="field">Nitrogen (N2) ▾</div></div><div class="row"><span class="m">Cross-section</span><div class="field">0.162 nm²</div></div><div class="row"><span class="m">Non-ideality</span><div class="field">6.20e-5 /mmHg</div></div><div class="row"><span class="m">Density factor</span><div class="field">0.0015468</div></div>
+      <div class="group"><div class="lbl">Sample tube</div><div class="row"><span class="m">Tube</span><div class="field">3/8 in, rod, jacket ▾</div></div></div>
+      <div class="group"><div class="lbl">Reports after analysis</div><div class="small">Summary · Isotherm · BET · t-plot · BJH desorption</div><div class="btn">Report settings…</div></div></div>
+    <div class="panel" style="border-radius:.5cqw"><div class="lbl">Pressure points (77)</div>
+      <div style="display:flex;gap:.3cqw;flex-wrap:wrap"><div class="btn">+ Surface area</div><div class="btn">+ BJH</div><div class="btn">+ Range…</div><div class="btn">Clear</div></div>
+      <div style="overflow:hidden;border:1px solid var(--a-line);border-radius:.35cqw">
+      <table class="tbl"><tr><th>#</th><th>P/P0</th><th>Roles</th></tr>
+        <tr><td>1</td><td>0.050</td><td><em>BET</em> · t</td></tr><tr><td>2</td><td>0.075</td><td><em>BET</em> · t</td></tr><tr><td>3</td><td>0.100</td><td><em>BET</em> · t</td></tr><tr><td>4</td><td>0.150</td><td><em>BET</em> · t</td></tr><tr><td>5</td><td>0.200</td><td><em>BET</em> · t</td></tr><tr><td>6</td><td>0.250</td><td><em>BET</em> · t</td></tr><tr><td>7</td><td>0.300</td><td><em>BET</em> · t</td></tr><tr><td>…</td><td></td><td></td></tr><tr><td>39</td><td>0.995</td><td>TPV</td></tr><tr><td>40</td><td>0.970</td><td>BJH</td></tr><tr><td>41</td><td>0.950</td><td>BJH</td></tr></table></div>
+      <div class="small">Adsorption up to 0.995, then desorption down. Checked as you type.</div></div>
+  </div>
+  <div class="status"><span>Saved 10:02</span><span>Used by 3 samples not yet analysed</span></div>
+</div></div></section>
+
+<section class="opt"><h2>5. Results: calculations and report</h2>
+<p>Pick a finished sample on the left (yours first; search all). Middle: one plot at a time (isotherm, BET, t-plot, BJH dV/dlogD) with the fitted range marked. You can drag the BET or t-plot range on the plot. Right: the numbers, with their settings next to them. Changing a setting recalculates at once; the raw data never change. Export PDF/CSV, or import old .SMP files (degas and analysis are split on import).</p>
+<div class="win"><div class="app">
+  <div class="menu"><b>File</b><b>Sample</b><b>Instrument</b><b>Methods</b><b>Help</b></div>
+  <div class="top"><span class="logo"><i>◔</i> LibreSorb</span><span class="pill"><span class="dot am"></span><b>TriStar 3000</b><span class="m">port 1 analysing</span></span><span class="sp"></span><span><span class="m">Signed in</span> B. Berg ▾</span><span class="seg"><span>Degas</span><span>Analysis</span><span class="on">Results</span></span></div>
+  <div class="body">
+    <div class="panel l">
+      <div class="field">Search samples…<span class="n">⌕</span></div>
+      <div class="lbl">My samples</div>
+      <div class="port sel"><div class="h"><b>pulp-sep-C</b><span class="badge">Complete</span></div><span class="small">2612-009 · yesterday</span></div>
+      <div class="port"><div class="h"><b>pulp-sep-B (old)</b><span class="badge">Complete</span></div><span class="small">2611-102 · 28 Nov</span></div>
+      <div class="port"><div class="h"><b>kraft-ref</b><span class="badge">Imported</span></div><span class="small">old-0042.SMP · 2019</span></div>
+      <div class="group"><div class="btn">Overlay up to 8…</div><div class="btn">Import .SMP files…</div></div>
+    </div>
+    <div class="centre"><div class="card"><div class="ptitle"><span class="ctabs"><span>Isotherm</span><span class="on">BET</span><span>t-plot</span><span>BJH</span><span>Log</span></span><span class="v">fit 0.05–0.30 · r <em>0.99993</em></span></div>
+      <svg viewBox="0 0 1000 520" preserveAspectRatio="none" aria-label="BET plot">
+        <g stroke="#262930"><line x1="60" y1="30" x2="980" y2="30"/><line x1="60" y1="150" x2="980" y2="150"/><line x1="60" y1="270" x2="980" y2="270"/><line x1="60" y1="390" x2="980" y2="390"/><line x1="60" y1="470" x2="980" y2="470"/></g>
+        <rect x="160" y="30" width="520" height="440" fill="#f2a43a" opacity=".07"/><line x1="160" y1="30" x2="160" y2="470" stroke="#f2a43a" stroke-width="2" vector-effect="non-scaling-stroke"/><line x1="680" y1="30" x2="680" y2="470" stroke="#f2a43a" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        <line x1="80" y1="430" x2="900" y2="70" stroke="#5b9cf0" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        <g fill="#f2a43a"><circle cx="160" cy="386" r="6"/><circle cx="264" cy="341" r="6"/><circle cx="368" cy="296" r="6"/><circle cx="472" cy="250" r="6"/><circle cx="576" cy="205" r="6"/><circle cx="680" cy="160" r="6"/></g>
+        <g fill="#5d6068"><circle cx="784" cy="102" r="5"/><circle cx="870" cy="52" r="5"/></g>
+        <g fill="#8b8f97" font-family="JetBrains Mono,monospace" font-size="15"><text x="60" y="500">0</text><text x="150" y="500">0.05</text><text x="660" y="500">0.30</text><text x="920" y="500">P/P0</text><text x="4" y="36">1/[Q(P0/P−1)]</text></g>
+        <text x="176" y="56" fill="#f2a43a" font-family="Inter" font-size="16">drag the edges to change the range</text>
+      </svg></div></div>
+    <div class="panel r">
+      <div class="lbl">pulp-sep-C · 0.1210 g</div>
+      <table class="tbl">
+        <tr><td>BET surface area</td><td><em>18.42</em> ± 0.07 m²/g</td></tr>
+        <tr><td>BET C</td><td>96.3</td></tr>
+        <tr><td>Single point (0.30)</td><td>17.95 m²/g</td></tr>
+        <tr><td>Langmuir</td><td>25.71 m²/g</td></tr>
+        <tr><td>t-plot micropore area</td><td>1.12 m²/g</td></tr>
+        <tr><td>t-plot external area</td><td>17.30 m²/g</td></tr>
+        <tr><td>Micropore volume</td><td>0.00049 cm³/g</td></tr>
+        <tr><td>BJH des. pore volume</td><td>0.0611 cm³/g</td></tr>
+        <tr><td>BJH des. avg. diameter</td><td>12.8 nm</td></tr>
+        <tr><td>Total pore vol. (0.995)</td><td>0.0644 cm³/g</td></tr>
+      </table>
+      <div class="group"><div class="lbl">Settings</div>
+        <div class="row"><span class="m">BET range</span><div class="field">0.05–0.30 (6 pts)</div></div>
+        <div class="row"><span class="m">t curve</span><div class="field">Harkins–Jura, 3.5–5.0 Å ▾</div></div>
+        <div class="row"><span class="m">BJH</span><div class="field">Desorption, 1.7–300 nm ▾</div></div>
+      </div>
+      <div class="runrow" style="grid-template-columns:1fr 1fr"><div class="btn">Export PDF</div><div class="btn">Export CSV</div></div>
+      <div class="coll"><span>All report settings</span><span>▸</span></div>
+    </div>
+  </div>
+  <div class="status"><span>Calculated from 77 points</span><span>Degas: station 2, 120 °C 120 min</span></div>
+</div></div></section>
+
+<section class="qs">
+  <h2 style="margin-top:0">Decisions (defaults, can change later)</h2>
+  <ol>
+    <li><b>Shared instrument:</b> sign-in pick-list, usage log, per-user folders and methods, admin password, auto sign-out, as in LibreIR.</li>
+    <li><b>Degas to analysis:</b> a degassed sample can go on any free port; a port can optionally be planned when degas starts.</li>
+    <li><b>Mass:</b> entered before degas; optional re-weigh after degas, and the degassed mass is used when given.</li>
+    <li><b>Fit ranges:</b> typed; dragging on the plot only changes the typed values, which are saved with the report.</li>
+    <li><b>Names:</b> TriStar 3000 and SmartPrep on screen.</li>
+  </ol>
+</section>
+</div>
+</body></html>
