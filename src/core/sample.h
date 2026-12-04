@@ -88,6 +88,14 @@ struct ReportSettings {
     QString bjhCurve = "halsey";
     double bjhMinNm = 1.7, bjhMaxNm = 300.0;
     double tpvAt = 0.995;
+    QString dubKind = "radushkevich";   // or "astakhov"
+    double dubLo = 0.0, dubHi = 0.1;    // P/P0 of the adsorption points fitted
+    bool daOptimise = true;             // Astakhov exponent optimised, else daExponent
+    double daExponent = 2.0, dubBeta = 0.33;
+    QString mpCurve = "harkins-jura";
+    double mpHi = 0.5;                  // adsorption points up to this P/P0
+    QString asCurve = "harkins-jura";   // the alpha-s reference
+    double asLo = 0.6, asHi = 1.0;      // alpha-s range fitted
     QJsonObject toJson() const;
     static ReportSettings fromJson(const QJsonObject& o);
 };

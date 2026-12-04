@@ -73,6 +73,46 @@ private slots:
         QVERIFY2(bestD > 50 && bestD < 120, qPrintable(QString::number(bestD)));   // Kelvin + film at 0.8–0.7
     }
 
+    // the same synthetic micropore isotherm in the Python reference engine (engine/sorbcalc.py) gives these values
+    void micropores() {
+        const QVector<double> x{0.01, 0.03, 0.05, 0.075, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5};
+        const QVector<double> n{65.323773, 67.884999, 69.641811, 71.444929, 73.023745, 75.820285, 78.340677,
+                                80.695079, 82.936906, 85.096556, 87.193156, 89.239602, 91.245048};
+        auto near = [](double a, double b) { return std::abs(a - b) <= 1e-9 * std::max(1.0, std::abs(b)); };
+        const calc::Dubinin dr = calc::dubinin(x.mid(0, 5), n.mid(0, 5));
+        QVERIFY(dr.ok);
+        QVERIFY(near(dr.fit.slope, -0.015293914970953806));
+        QVERIFY(near(dr.fit.intercept, 1.8728662384236376));
+        QVERIFY(near(dr.energy, 23.899240611352642));
+        QVERIFY(near(dr.area, 324.84392442288424));
+        QVERIFY(near(dr.volumeErr, 0.0014569552115259903));
+        const calc::Dubinin da = calc::dubinin(x.mid(0, 5), n.mid(0, 5), true, 1.0);
+        QVERIFY(near(da.energy, 41.06287909024444));
+        QVERIFY(near(da.area, 370.58403696906805));
+        QVERIFY(near(da.meanWidthNm, 1.3488182206227266));
+        QVERIFY(near(da.modeWidthNm, 1.0943308085550774));
+        QVERIFY(near(da.maxDvdD, 0.12040158296539279));
+        QVERIFY(near(da.widthNm[2], 2.2746982331352945));
+        QVERIFY(near(da.dVdD[2], 0.021091862327668794));
+        const calc::Dubinin opt = calc::dubinin(x.mid(0, 5), n.mid(0, 5), true, 2.0, true);
+        QCOMPARE(opt.exponent, 2.683);
+        QVERIFY(std::abs(calc::gammaPoly(4.0 / 3) - std::tgamma(4.0 / 3)) < 3e-7);
+        const calc::Mp mp = calc::mpMethod(x, n);
+        QCOMPARE(int(mp.rows.size()), 19);
+        QVERIFY(near(mp.cumArea, 309.10268967212716));
+        QVERIFY(near(mp.cumVolume, 0.09250258836568512));
+        QVERIFY(near(mp.rows[3].radius, 3.322608007886142));
+        const calc::Mp mph = calc::mpMethod(x, n, calc::Curve::Halsey);
+        QVERIFY(near(mph.cumArea, 174.65798189435253));
+        QVERIFY(near(mph.cumVolume, 0.06766608153775869));
+        const calc::AlphaS as = calc::alphaS(x, n);
+        QCOMPARE(as.used, (QVector<int>{3, 4, 5, 6, 7, 8, 9, 10}));
+        QVERIFY(near(as.externalArea, 110.86402158595064));
+        QVERIFY(near(as.microporeVolume, 0.07239065811343513));
+        // Akima through a straight line is the line
+        QVERIFY(near(calc::akima({0, 1, 2, 3, 4}, {1, 3, 5, 7, 9}, {2.5})[0], 6.0));
+    }
+
     void reportFromSample() {
         Sample s;
         s.name = "synthetic";

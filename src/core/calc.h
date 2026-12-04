@@ -1,5 +1,6 @@
 #pragma once
-// Gas-sorption data reduction: BET, single-point BET, Langmuir, t-plot, total pore volume, BJH.
+// Gas-sorption data reduction: BET, single-point BET, Langmuir, t-plot, total pore volume, BJH, Dubinin
+// (Radushkevich, Astakhov with Medek's pore widths), the MP method and alpha-s.
 // The published methods, with the conventions of the classic static-volumetric instrument reports so the numbers
 // agree with them (constants 6.023e23 and 22414 cm³ STP, N2 cross-section 0.162 nm², density conversion 0.0015468).
 // A C++ port of engine/sorbcalc.py; the choices are documented in engine/README.md.
@@ -86,5 +87,50 @@ enum class Branch { Adsorption, Desorption };
 Bjh bjh(QVector<double> x, QVector<double> n, Branch branch = Branch::Desorption, Curve curve = Curve::Halsey,
         double dmin = 17.0, double dmax = 3000.0, double a = kN2AdsorbateFactor, double f = 0.0,
         double density = kN2Density);
+
+// Dubinin: log10 N = log10 V0 + S (log10(1/x))^n. Radushkevich: n = 2, area of a monolayer holding V0. Astakhov:
+// n entered or optimised (the smallest standard error of the intercept, 1 <= n <= 6, to 1e-4, as the manual
+// describes), Medek's area, mean and modal widths and dV/dD.
+constexpr double kGasConstantKJ = 0.0083144;   // kJ/(K mol), as in the manual
+constexpr double kMedekK = 2.95977;            // nm³ kJ/mol, as the instrument's reports use it
+struct Dubinin {
+    LinFit fit;
+    QVector<double> lp, lv;          // the fitted points: (log10(1/x))^n, log10 N
+    QVector<double> x;               // their P/P0
+    QVector<double> widthNm, dVdD;   // Astakhov: each point's equivalent width (nm) and dV/dD (cm³/g nm)
+    double exponent = 2, capacity = NAN, capacityErr = NAN, volume = NAN, volumeErr = NAN, energy = NAN, area = NAN;
+    double modeWidthNm = NAN, meanWidthNm = NAN, maxDvdD = NAN;
+    bool astakhov = false, ok = false;
+};
+Dubinin dubinin(const QVector<double>& x, const QVector<double>& n, bool astakhov = false, double exponent = 2.0,
+                bool optimise = false, double beta = 0.33, double bathK = 77.3, double csa = kN2Csa,
+                double density = kN2Density);
+double gammaPoly(double y);   // Γ(y), 1 <= y <= 2, by the manual's polynomial
+
+// Akima's piecewise cubic through (x, y) (x increasing), evaluated at `at`
+QVector<double> akima(const QVector<double>& x, const QVector<double>& y, const QVector<double>& at);
+
+// MP method (Mikhail, Brunauer, Bodor) as in the manual: N against t interpolated (Akima) every 0.2 Å; the
+// remaining area between consecutive points (from the origin's line through the first point; made to fall and
+// stay >= 0); per step the area and volume of the pores filled, at the hydraulic radius R = mean t.
+struct MpRow { double radius, area, cumArea, volume, cumVolume, dAdR, dVdR, remaining; };
+struct Mp {
+    QVector<MpRow> rows;
+    double cumArea = 0, cumVolume = 0;
+    bool ok = false;
+};
+Mp mpMethod(const QVector<double>& x, const QVector<double>& n, Curve curve = Curve::HarkinsJura, double step = 0.2,
+            double density = kN2Density);
+
+// alpha-s (Sing): N against αs = t(x)/t(0.4) of a reference curve, fitted for lo <= αs <= hi
+struct AlphaS {
+    LinFit fit;
+    QVector<double> alpha;
+    QVector<int> used;
+    double externalArea = NAN, microporeVolume = NAN;
+    bool ok = false;
+};
+AlphaS alphaS(const QVector<double>& x, const QVector<double>& n, Curve curve = Curve::HarkinsJura, double lo = 0.6,
+              double hi = 1.0, double density = kN2Density);
 
 }  // namespace sorb::calc

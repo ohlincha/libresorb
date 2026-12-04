@@ -14,6 +14,10 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
 - **Calculations: checked.** BET, single-point BET, Langmuir, t-plot (Harkins–Jura, Halsey, Broekhoff–de Boer,
   STSA carbon black), total pore volume and BJH (adsorption or desorption). They give the same numbers as the analyser's
   own reports on the lab's archive of samples, to the printed digits.
+- **Micropore methods (0.2): checked where possible.** Dubinin–Radushkevich and Dubinin–Astakhov (with the
+  Medek pore-size distribution) match the analyser's reports (the 16 in the archive with a Dubinin result). The
+  MP method and the αs plot follow the analyser's manual and the literature; the archive has no report with a
+  result for them, so they are not checked against the analyser.
 - **Real instruments: read-only, and untested on the hardware.** With serial ports set (Administration ▸
   Settings), the program reads the analyser's and the degasser's status. Starting a degas or an analysis on the
   real instruments is switched off in this version, until the first tests on the instruments.
@@ -31,13 +35,15 @@ Three views, switched in the top bar. Nothing in the window needs scrolling at 1
   analysis method with Start, Skip step and Stop. The whole method is on one sheet (*All method settings…*):
   evacuation, free space, P0, equilibration, dosing, adsorptive and the pressure table, with the points used for
   BET, t-plot, BJH and total pore volume.
-- **Results**: everyone's samples or your own, the isotherm, BET, Langmuir, t-plot and BJH plots, and the results
+- **Results**: everyone's samples or your own, the isotherm, BET, Langmuir, t-plot, αs, BJH, Dubinin and MP plots, and the results
   with their settings. Fit ranges are typed; dragging the edges on the plot changes the typed values. Export as CSV
   or PDF.
 
 ![Degas: six stations, planned and measured temperature](docs/screenshots/degas.png)
 
 ![Results: BET with its fit range](docs/screenshots/results-bet.png)
+
+![Results: Dubinin–Radushkevich plot](docs/screenshots/results-dubinin.png)
 
 ![The analysis method on one sheet](docs/screenshots/method.png)
 

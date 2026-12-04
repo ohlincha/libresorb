@@ -55,6 +55,21 @@ Report computeReport(const Sample& s) {
                           calc::curveFromName(o.bjhCurve), o.bjhMinNm * 10, o.bjhMaxNm * 10, s.method.gas.adsorbateFactor,
                           0.0, den);
     if (r.tpv.ok && r.bet.ok && r.bet.area > 0) r.avgPoreWidthNm = 4.0 * r.tpv.volume / r.bet.area * 1e3;
+    // micropores: Dubinin on the points in its range, MP up to its P/P0, alpha-s on all adsorption points
+    QVector<double> dx, dn, mx, mn;
+    for (int i = 0; i < r.adsX.size(); ++i) {
+        if (r.adsX[i] >= o.dubLo - 1e-9 && r.adsX[i] <= o.dubHi + 1e-9) {
+            r.dubIdx << i;
+            dx << r.adsX[i];
+            dn << r.adsN[i];
+        }
+        if (r.adsX[i] <= o.mpHi + 1e-9) mx << r.adsX[i], mn << r.adsN[i];
+    }
+    const double bath = s.method.gas.bathK;
+    r.dr = calc::dubinin(dx, dn, false, 2.0, false, o.dubBeta, bath, csa, den);
+    r.da = calc::dubinin(dx, dn, true, o.daExponent, o.daOptimise, o.dubBeta, bath, csa, den);
+    r.mp = calc::mpMethod(mx, mn, calc::curveFromName(o.mpCurve), 0.2, den);
+    r.alphaS = calc::alphaS(r.adsX, r.adsN, calc::curveFromName(o.asCurve), o.asLo, o.asHi, den);
     return r;
 }
 
@@ -77,6 +92,25 @@ QJsonObject reportJson(const Sample& s, const Report& r) {
     if (r.bjh.ok)
         o["bjh"] = QJsonObject{{"branch", s.report.bjhBranch}, {"volume_cm3_g", r.bjh.cumVolume},
                                {"area_m2_g", r.bjh.cumArea}, {"average_diameter_nm", jv(r.bjh.avgDiameter / 10)}};
+    auto dub = [](const calc::Dubinin& d) {
+        QJsonObject j{{"micropore_volume_cm3_g", jv(d.volume)}, {"micropore_volume_err_cm3_g", jv(d.volumeErr)},
+                      {"capacity_cm3_g_stp", jv(d.capacity)}, {"area_m2_g", jv(d.area)}, {"energy_kj_mol", jv(d.energy)},
+                      {"exponent", d.exponent}, {"r", jv(std::abs(d.fit.r))}, {"points", d.fit.n}};
+        if (d.astakhov) {
+            j["mean_width_nm"] = jv(d.meanWidthNm);
+            j["modal_width_nm"] = jv(d.modeWidthNm);
+            j["max_dv_dw_cm3_g_nm"] = jv(d.maxDvdD);
+        }
+        return j;
+    };
+    if (r.dr.ok) o["dubinin_radushkevich"] = dub(r.dr);
+    if (r.da.ok) o["dubinin_astakhov"] = dub(r.da);
+    if (r.mp.ok) o["mp"] = QJsonObject{{"micropore_volume_cm3_g", r.mp.cumVolume}, {"micropore_area_m2_g", r.mp.cumArea},
+                                       {"remaining_area_m2_g", r.mp.rows.last().remaining}};
+    if (r.alphaS.ok)
+        o["alpha_s"] = QJsonObject{{"external_area_m2_g", r.alphaS.externalArea},
+                                   {"micropore_volume_cm3_g", r.alphaS.microporeVolume}, {"points", r.alphaS.fit.n},
+                                   {"r", jv(r.alphaS.fit.r)}};
     return o;
 }
 
@@ -119,6 +153,26 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
         out += row("BJH " + s.report.bjhBranch + " pore area", r.bjh.cumArea, "m2/g");
         out += row("BJH " + s.report.bjhBranch + " average diameter (4V/A)", r.bjh.avgDiameter / 10, "nm");
     }
+    if (r.dr.ok) {
+        out += row("Dubinin-Radushkevich micropore volume", r.dr.volume, "cm3/g");
+        out += row("Dubinin-Radushkevich equivalent area", r.dr.area, "m2/g");
+        out += row("Dubinin-Radushkevich characteristic energy", r.dr.energy, "kJ/mol");
+    }
+    if (r.da.ok) {
+        out += row("Dubinin-Astakhov micropore volume", r.da.volume, "cm3/g");
+        out += row("Dubinin-Astakhov exponent", r.da.exponent, "");
+        out += row("Dubinin-Astakhov characteristic energy", r.da.energy, "kJ/mol");
+        out += row("Dubinin-Astakhov mean pore width", r.da.meanWidthNm, "nm");
+        out += row("Dubinin-Astakhov modal pore width", r.da.modeWidthNm, "nm");
+    }
+    if (r.mp.ok) {
+        out += row("MP micropore volume", r.mp.cumVolume, "cm3/g");
+        out += row("MP micropore area", r.mp.cumArea, "m2/g");
+    }
+    if (r.alphaS.ok) {
+        out += row("alpha-s external area", r.alphaS.externalArea, "m2/g");
+        out += row("alpha-s micropore volume", r.alphaS.microporeVolume, "cm3/g");
+    }
     out += "\n" + isothermCsv(s);
     if (r.bjh.ok) {
         out += "\nBJH pore diameter range (nm),average diameter (nm),pore volume (cm3/g),cumulative volume (cm3/g),"
@@ -133,6 +187,19 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
                        .arg(b.dVdlogD, 0, 'g', 5)
                        .arg(b.area, 0, 'g', 5)
                        .arg(b.cumArea, 0, 'g', 5)
+                       .toUtf8();
+    }
+    if (r.mp.ok) {
+        out += "\nMP hydraulic radius (A),pore area (m2/g),cumulative area (m2/g),pore volume (cm3/g),cumulative volume (cm3/g),"
+               "dV/dR (cm3/g A)\n";
+        for (const calc::MpRow& m : r.mp.rows)
+            out += QStringLiteral("%1,%2,%3,%4,%5,%6\n")
+                       .arg(m.radius, 0, 'f', 2)
+                       .arg(m.area, 0, 'g', 5)
+                       .arg(m.cumArea, 0, 'g', 5)
+                       .arg(m.volume, 0, 'g', 5)
+                       .arg(m.cumVolume, 0, 'g', 5)
+                       .arg(m.dVdR, 0, 'g', 5)
                        .toUtf8();
     }
     return out;
