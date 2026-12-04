@@ -12,7 +12,7 @@ Not entirely clear how to use (he doesn't know the original software either).
   - Results settings label "Total pore volume a…" (at P/P0)
 - [ ] Panel widths resizable (splitters).
 - [ ] Degas: show the remaining time.
-- [ ] Ship standard methods (lab defaults): e.g. degas (90 °C vacuum for cellulose/pulps, 150 °C, 300 °C for oxides/carbons) and analysis (BET 5-point, full N2 isotherm ads+des, micropore with low-pressure dosing, low-area/large-mass).
+- [ ] Ship standard methods: derive them from the users' files on beryllium (6214 .SMP via tools/smp_read.py: cluster the degas temperatures/times and the analysis settings: pressure tables, equilibration, adsorptive; take the common ones), plus what the group wants. Starting guess: degas (90 °C vacuum for cellulose/pulps, 150 °C, 300 °C for oxides/carbons) and analysis (BET 5-point, full N2 isotherm ads+des, micropore with low-pressure dosing, low-area/large-mass).
 - [ ] Ship example files to load (synthetic is fine), e.g. one per IUPAC type, plus a low-area pulp.
 - [ ] **Can't connect/disconnect the instruments** (in simulator mode; check whether the controls are hidden/disabled there or broken, and make the state clear either way).
 - [ ] Make the workflow self-explanatory (first-run hints or clearer steps: sample → mass → degas → analysis).
