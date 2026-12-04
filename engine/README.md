@@ -71,9 +71,12 @@ they are unchecked; MP leaves out the manual's screening of outlying steps.
 - **Surface in the tube**: mass × BET area below 1 m² is flagged as too little for N2.
 - **Small loop at high pressure**: a loop under 15 % of the top closing above P/P0 0.8 is condensation in voids wider
   than 2(r_Kelvin + t_Halsey) at the closure; BJH is then only an indication.
-- **KJS** (Kruk, Jaroniec, Sayari, Langmuir 13, 6267, 1997): pore radius = r_Kelvin + t + 0.3 nm, t(nm) =
-  0.1·[60.65/(0.03071 − log10 x)]^0.3968 (Jaroniec, Kruk, Olivier, Langmuir 15, 5410, 1999). The coefficients are
-  as commonly cited; to be checked against the papers.
+- **KJS** (Kruk, Jaroniec, Sayari, Langmuir 13, 6267, 1997, doi:10.1021/la970776m; checked against the paper):
+  eq 9, pore radius = 2γV_L/(RT ln(p0/p)) + t + 0.3 nm (hemispherical meniscus, adsorption branch), γ = 8.88 mN/m,
+  V_L = 34.68 cm³/mol, R = 8.314 J/(mol K), giving 9.58 Å at 77.35 K (the analyser's BJH uses 9.53 Å); eq 5,
+  t(nm) = 0.1·[60.65/(0.03071 − log10 x)]^0.3968. Calibrated on MCM-41 for pore diameters of about 2–6.5 nm; the t
+  formula is accurate for P/P0 0.1–0.95 (Jaroniec, Kruk, Olivier, Langmuir 15, 5410, 1999, doi:10.1021/la990136e,
+  which tabulates the standard data for the whole range).
 
 Not implemented yet: f-ratio (no formula pages), user thickness tables (.THK), BJH fixed pore-size tables (Akima interpolation, C-19…C-21)
 and smoothed differentials, the quantity-adsorbed calculation from raw dosing data (C-1…C-6; currently in

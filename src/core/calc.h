@@ -48,7 +48,7 @@ struct Langmuir {
 Langmuir langmuir(const QVector<double>& p, const QVector<double>& n, double csa = kN2Csa);
 
 // thickness curves (ångström)
-// Kjs: the silica reference of Jaroniec, Kruk, Olivier (Langmuir 15, 5410, 1999), Harkins–Jura form, used by KJS
+// Kjs: t(nm) = 0.1 [60.65/(0.03071 − log10 x)]^0.3968, KJS 1997 eq 5 (Harkins–Jura form; macroporous silica)
 enum class Curve { Halsey, HarkinsJura, Stsa, BroekhoffDeBoer, Kjs };
 struct CurveParams { double p1, p2, p3; };
 CurveParams defaultParams(Curve c);
@@ -88,9 +88,12 @@ enum class Branch { Adsorption, Desorption };
 Bjh bjh(QVector<double> x, QVector<double> n, Branch branch = Branch::Desorption, Curve curve = Curve::Halsey,
         double dmin = 17.0, double dmax = 3000.0, double a = kN2AdsorbateFactor, double f = 0.0,
         double density = kN2Density, double radiusOffset = 0.0);
-// KJS (Kruk, Jaroniec, Sayari, Langmuir 13, 6267, 1997): pore radius = Kelvin radius + t + 0.3 nm, with the KJS
-// thickness curve; calibrated on the adsorption branch of MCM-41 silicas
+// KJS (Kruk, Jaroniec, Sayari, Langmuir 13, 6267, 1997, doi:10.1021/la970776m): eq 9, pore radius =
+// 2γV_L/(RT ln(p0/p)) + t + 0.3 nm (hemispherical meniscus, adsorption branch), with γ = 8.88 mN/m, V_L =
+// 34.68 cm³/mol; t from eq 5 (Curve::Kjs). Calibrated on MCM-41 silicas for pore diameters of about 2–6.5 nm;
+// the t formula is accurate for P/P0 0.1–0.95 (Jaroniec, Kruk, Olivier, Langmuir 15, 5410, 1999).
 constexpr double kKjsOffset = 3.0;   // Å
+inline double kjsKelvinFactor(double bathK) { return 2.0 * 8.88e-3 * 34.68e-6 / (8.314 * bathK) * 1e10; }   // Å
 
 // Dubinin: log10 N = log10 V0 + S (log10(1/x))^n. Radushkevich: n = 2, area of a monolayer holding V0. Astakhov:
 // n entered or optimised (the smallest standard error of the intercept, 1 <= n <= 6, to 1e-4, as the manual
