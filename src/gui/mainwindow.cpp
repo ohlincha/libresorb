@@ -1,7 +1,9 @@
 #include "gui/mainwindow.h"
 
+#include "core/compare.h"
 #include "core/material.h"
 #include "core/session.h"
+#include "core/smp.h"
 #include "core/simulator.h"
 #include "core/usage.h"
 #include "core/users.h"
@@ -22,6 +24,8 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QProgressDialog>
+#include <QDirIterator>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -121,7 +125,7 @@ QWidget* formRow(const QString& name, QWidget* w) {
 }
 QString num(double v, int dec) { return std::isfinite(v) ? QString::number(v, 'f', dec) : QStringLiteral("–"); }
 // the Results tabs
-enum ResTab { TabIsotherm, TabBet, TabLangmuir, TabTplot, TabAlphaS, TabBjh, TabDubinin, TabMp, TabNldft, TabLog, TabCount };
+enum ResTab { TabIsotherm, TabBet, TabLangmuir, TabTplot, TabAlphaS, TabBjh, TabDubinin, TabMp, TabNldft, TabFRatio, TabHeat, TabLog, TabCount };
 }  // namespace
 
 // ---------------------------------------------------------------- construction
@@ -207,6 +211,7 @@ void MainWindow::setTheme(const QString& name, bool save) {
 void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu("&File");
     file->addAction("Import sample files (.SMP)…", this, &MainWindow::importSmp);
+    file->addAction("Import a folder of sample files…", this, &MainWindow::importSmpFolder);
     file->addAction("Load example samples", this, &MainWindow::loadExamples);
     file->addAction("Export results (CSV)…", this, &MainWindow::exportCsv);
     file->addAction("Export report (PDF)…", this, &MainWindow::exportPdf);
@@ -868,6 +873,16 @@ QWidget* MainWindow::buildResults() {
     m_results->setObjectName("resultList");
     m_results->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_results->setTextElideMode(Qt::ElideRight);
+    m_results->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_results->setToolTip("Ctrl-click to compare up to 8 samples");
+    connect(m_results, &QListWidget::itemSelectionChanged, this, [this] {
+        QStringList ids;
+        for (int i = 0; i < m_results->count() && ids.size() < 8; ++i)
+            if (m_results->item(i)->isSelected()) ids << m_results->item(i)->data(Qt::UserRole).toString();
+        const bool changed = (ids.size() >= 2 ? ids : QStringList()) != m_compare;
+        m_compare = ids.size() >= 2 ? ids : QStringList();
+        if (changed && !m_res.id.isEmpty()) refreshResult();
+    });
     connect(m_results, &QListWidget::currentRowChanged, this, [this](int) {
         if (auto* it = m_results->currentItem()) selectResult(it->data(Qt::UserRole).toString());
     });
@@ -892,7 +907,7 @@ QWidget* MainWindow::buildResults() {
     sl->setSpacing(2);
     m_resTabs = new QButtonGroup(this);
     int i = 0;
-    for (const char* t : {"Isotherm", "BET", "Langmuir", "t-plot", "αs", "BJH", "Dubinin", "MP", "NLDFT", "Log"}) {
+    for (const char* t : {"Isotherm", "BET", "Langmuir", "t-plot", "αs", "BJH", "Dubinin", "MP", "NLDFT", "f-ratio", "Heat", "Log"}) {
         auto* b = new QPushButton(t);
         b->setProperty("seg", true);
         b->setProperty("compact", true);
@@ -1092,6 +1107,21 @@ QWidget* MainWindow::buildResults() {
     m_nldftBranch->addItem("Desorption", "desorption");
     connect(m_nldftBranch, &QComboBox::activated, this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Branch", m_nldftBranch));
+    end();
+    page();   // f-ratio
+    m_fRef = new ElideCombo;
+    m_fRef->setToolTip("A non-porous sample of the same chemistry: the ratio rises where the sample has micropores "
+                       "(low P/P0) or mesopores (capillary condensation).");
+    connect(m_fRef, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    pv->addWidget(formRow("Reference", m_fRef));
+    end();
+    page();   // heat of adsorption
+    {
+        auto* l = label("Select the isotherms of one sample at two or more temperatures together (Ctrl-click in the "
+                        "list), e.g. CO2 at 273 and 298 K.", "muted");
+        l->setWordWrap(true);
+        pv->addWidget(l);
+    }
     end();
     page();   // log
     end();
@@ -1466,6 +1496,14 @@ void MainWindow::openMethodEditor() {
 // ---------------------------------------------------------------- results
 
 void MainWindow::refreshResultsList() {
+    {   // the f-ratio references: every measured sample
+        QSignalBlocker fb(m_fRef);
+        m_fRef->clear();
+        m_fRef->addItem("None", QString());
+        for (const Sample& s : m_session->samples(true))
+            if (s.hasData()) m_fRef->addItem(QStringLiteral("%1 · %2").arg(s.name, s.id), s.id);
+        m_fRef->setCurrentIndex(std::max(0, m_fRef->findData(m_res.report.fRatioRef)));
+    }
     const QString keep = m_res.id;
     const QString q = m_search->text().trimmed();
     QSignalBlocker b(m_results);
@@ -1529,6 +1567,7 @@ void MainWindow::selectResult(const QString& id, int tab) {
     m_nldftKernel->setCurrentIndex(std::max(0, m_nldftKernel->findData(s.report.nldftKernel)));
     m_nldftBranch->setCurrentIndex(std::max(0, m_nldftBranch->findData(s.report.nldftBranch)));
     setMaterial(m_resMaterial, s.material);
+    m_fRef->setCurrentIndex(std::max(0, m_fRef->findData(s.report.fRatioRef)));
     m_resLoading = false;
     refreshResult();
 }
@@ -1559,6 +1598,7 @@ void MainWindow::saveReportSettings() {
     r.mpHi = m_mpHi->value();
     r.nldftKernel = m_nldftKernel->currentData().toString();
     r.nldftBranch = m_nldftBranch->currentData().toString();
+    r.fRatioRef = m_fRef->currentData().toString();
     m_res.material = m_resMaterial->currentData().toString();
     QString e;
     Sample s = m_res;
@@ -1570,7 +1610,7 @@ void MainWindow::saveReportSettings() {
 // all: every method (the PDF report)
 // what the isotherm's type says about the tab's method; methods not suited to it are dimmed in the tab bar
 void MainWindow::updateAdvice(int tab) {
-    static const char* names[] = {"Isotherm", "BET", "Langmuir", "t-plot", "αs", "BJH", "Dubinin", "MP", "NLDFT", "Log"};
+    static const char* names[] = {"Isotherm", "BET", "Langmuir", "t-plot", "αs", "BJH", "Dubinin", "MP", "NLDFT", "f-ratio", "Heat", "Log"};
     const Report& r = m_report;
     const calc::Classification& k = r.iupac;
     for (int i = 0; i < TabCount; ++i) {
@@ -1636,6 +1676,13 @@ void MainWindow::updateAdvice(int tab) {
                 text = QStringLiteral("Kernel chosen from the isotherm (%1): %2. Choose another if the material differs. ")
                            .arg(r.iupac.summary(), nldft::kernelTitle(kernel)) + text;
         }
+    } else if (tab == TabFRatio) {
+        text = "The isotherm divided by that of a non-porous reference of the same material. Above 1 at low P/P0: "
+               "micropores; a rise at the capillary condensation step: mesopores; flat: the same surface as the "
+               "reference, scaled by the area.";
+    } else if (tab == TabHeat) {
+        text = "Isosteric heat from the Clausius–Clapeyron equation at constant amount adsorbed: one sample, one gas, "
+               "two or more bath temperatures (e.g. CO2 at 273 and 298 K; N2 at 77 K alone cannot give it).";
     } else if (tab == TabBjh && m_res.report.bjhCurve == "kjs") {
         const bool des = m_res.report.bjhBranch != "adsorption";
         text = QStringLiteral("KJS is calibrated on the adsorption branch of MCM-41 silicas for pores of about 2–6.5 nm%1.")
@@ -1741,17 +1788,152 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
     return out;
 }
 
-const nldft::Result& MainWindow::nldftResult() {
-    const Point last = m_res.points.isEmpty() ? Point() : m_res.points.last();
-    const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6").arg(m_res.id, nldftKernelFor(m_res, m_report), m_res.report.nldftBranch)
-                            .arg(m_res.points.size()).arg(last.n, 0, 'g', 12).arg(m_res.mass(), 0, 'g', 12);
+const nldft::Result& MainWindow::nldftResult() { return nldftFor(m_res, m_report); }
+
+const nldft::Result& MainWindow::nldftFor(const Sample& s, const Report& r) {
+    const Point last = s.points.isEmpty() ? Point() : s.points.last();
+    const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6").arg(s.id, nldftKernelFor(s, r), s.report.nldftBranch)
+                            .arg(s.points.size()).arg(last.n, 0, 'g', 12).arg(s.mass(), 0, 'g', 12);
     auto it = m_nldftCache.find(key);
     if (it == m_nldftCache.end()) {
         QApplication::setOverrideCursor(Qt::WaitCursor);
-        it = m_nldftCache.insert(key, computeNldft(m_res, m_report));
+        it = m_nldftCache.insert(key, computeNldft(s, r));
         QApplication::restoreOverrideCursor();
     }
     return it.value();
+}
+
+QVector<Sample> MainWindow::compareSamples() const {
+    QVector<Sample> out;
+    for (const QString& id : m_compare) {
+        Sample s;
+        if (id == m_res.id) out << m_res;   // with the settings being edited
+        else if (m_session->findSample(id, &s) && s.hasData()) out << s;
+    }
+    return out;
+}
+
+bool MainWindow::loadRef() {
+    const QString id = m_res.report.fRatioRef;
+    if (id.isEmpty()) return false;
+    if (m_ref.id != id && !m_session->findSample(id, &m_ref)) return false;
+    return m_ref.hasData();
+}
+
+// several samples on one plot (up to 8, as in the vendor software), and one line each in the table
+void MainWindow::drawCompare(int tab) {
+    const Theme& th = Theme::current();
+    const QVector<Sample> list = compareSamples();
+    QVector<XYPlot::Series> ser;
+    QVector<QPair<QString, QString>> rows;
+    const bool ref = loadRef();
+    const Report refRep = ref ? computeReport(m_ref) : Report();
+    // the heat of adsorption: all selected isotherms together
+    if (tab == TabHeat) {
+        QVector<double> temps;
+        QVector<QVector<double>> p, n;
+        QStringList gases;
+        for (const Sample& s : list) {
+            const Report r = computeReport(s);
+            temps << s.method.gas.bathK;
+            p << r.adsP;
+            n << r.adsN;
+            if (!gases.contains(s.method.gas.formula)) gases << s.method.gas.formula;
+            rows << qMakePair(s.name, QStringLiteral("%1 · %2 K").arg(s.method.gas.formula).arg(s.method.gas.bathK, 0, 'f', 2));
+        }
+        const calc::IsostericHeat h = calc::isostericHeat(temps, p, n);
+        XYPlot::Series a;
+        a.color = th.accent;
+        a.label = "isosteric heat";
+        for (int i = 0; i < h.n.size(); ++i) a.pts << QPointF(h.n[i], h.q[i]);
+        m_resPlot->setYFromZero(true);
+        m_resPlot->setLabels("Quantity adsorbed (cm³/g STP)", "Isosteric heat (kJ/mol)");
+        QString err = h.error;
+        if (gases.size() > 1) err = "The isotherms are of different gases (" + gases.join(", ") + "): the heat needs one gas.";
+        m_resPlot->setPlaceholder(err.isEmpty() ? QStringLiteral("No result.") : err);
+        m_resPlot->setSeries(h.ok && gases.size() == 1 ? QVector<XYPlot::Series>{a} : QVector<XYPlot::Series>{});
+        if (h.ok && gases.size() == 1) {
+            double lo = INFINITY, hi = -INFINITY, sum = 0;
+            for (double q : h.q) lo = std::min(lo, q), hi = std::max(hi, q), sum += q;
+            rows.prepend(qMakePair(QStringLiteral("Range"), QStringLiteral("%1–%2 kJ/mol").arg(lo, 0, 'f', 1).arg(hi, 0, 'f', 1)));
+            rows.prepend(qMakePair(QStringLiteral("Isosteric heat, mean"), QStringLiteral("%1 kJ/mol").arg(sum / h.q.size(), 0, 'f', 1)));
+            m_resFit->setText(QStringLiteral("Clausius–Clapeyron · %1 isotherms · %2 loadings").arg(list.size()).arg(h.n.size()));
+        }
+    } else {
+        for (int k = 0; k < list.size(); ++k) {
+            const Sample& s = list[k];
+            const Report r = s.id == m_res.id ? m_report : computeReport(s);
+            XYPlot::Series a, d;
+            a.color = d.color = th.series(k);
+            a.label = s.name.size() > 28 ? s.name.left(27) + "…" : s.name;
+            d.dashed = true;
+            QString value;
+            auto unit = [](double v, int dec, const QString& u) { return std::isfinite(v) ? QStringLiteral("%1 %2").arg(v, 0, 'f', dec).arg(u) : QStringLiteral("–"); };
+            switch (tab) {
+            case TabIsotherm:
+                for (int i = 0; i < r.adsX.size(); ++i) a.pts << QPointF(r.adsX[i], r.adsN[i]);
+                for (int i = 0; i < r.desX.size(); ++i) d.pts << QPointF(r.desX[i], r.desN[i]);
+                value = r.bet.ok ? unit(r.bet.area, 1, "m²/g") : QStringLiteral("–");
+                break;
+            case TabTplot:
+                a.line = false;
+                for (int i = 0; i < r.adsX.size() && i < r.tplot.t.size(); ++i)
+                    if (std::isfinite(r.tplot.t[i]) && r.adsX[i] <= 0.9) a.pts << QPointF(r.tplot.t[i], r.adsN[i]);
+                value = r.tplot.ok ? unit(r.tplot.microporeVolume, 4, "cm³/g") : QStringLiteral("–");
+                break;
+            case TabAlphaS:
+                a.line = false;
+                for (int i = 0; i < r.adsX.size() && i < r.alphaS.alpha.size(); ++i)
+                    if (std::isfinite(r.alphaS.alpha[i]) && r.adsX[i] <= 0.9) a.pts << QPointF(r.alphaS.alpha[i], r.adsN[i]);
+                value = r.alphaS.ok ? unit(r.alphaS.microporeVolume, 4, "cm³/g") : QStringLiteral("–");
+                break;
+            case TabBjh:
+                for (const calc::BjhRow& b : r.bjh.rows) a.pts << QPointF(b.dAvg / 10, b.dVdlogD);
+                std::sort(a.pts.begin(), a.pts.end(), [](const QPointF& p, const QPointF& q) { return p.x() < q.x(); });
+                value = r.bjh.ok ? unit(r.bjh.cumVolume, 4, "cm³/g") : QStringLiteral("–");
+                break;
+            case TabNldft: {
+                const nldft::Result& n = nldftFor(s, r);
+                a.markers = false;
+                for (int j = 0; j < n.w.size(); ++j) a.pts << QPointF(n.w[j], n.f[j]);
+                value = n.ok ? unit(n.volume, 4, "cm³/g") + " · " + unit(n.modeNm, 2, "nm") : QStringLiteral("–");
+                break;
+            }
+            case TabFRatio: {
+                if (!ref) break;
+                const calc::FRatio f = calc::fRatio(r.adsX, r.adsN, refRep.adsX, refRep.adsN);
+                for (int i = 0; i < f.x.size(); ++i) a.pts << QPointF(f.x[i], f.ratio[i]);
+                const double at = calc::interp(f.x, f.ratio, 0.1);
+                value = std::isfinite(at) ? QStringLiteral("%1 at 0.1").arg(at, 0, 'f', 2) : QStringLiteral("–");
+                break;
+            }
+            default:
+                break;
+            }
+            if (!a.pts.isEmpty()) ser << a;
+            if (!d.pts.isEmpty()) ser << d;
+            rows << qMakePair(s.name, value);
+        }
+        m_resPlot->clearFitLine();
+        m_resPlot->clearBand();
+        m_resPlot->setNote({});
+        m_resPlot->setSeries(ser);
+        static const QHash<int, QString> what{{TabIsotherm, "BET area"}, {TabTplot, "t-plot micropore volume"},
+                                              {TabAlphaS, "αs micropore volume"}, {TabBjh, "BJH pore volume"},
+                                              {TabNldft, "NLDFT pore volume · mode"}, {TabFRatio, "f-ratio at P/P0 0.1"}};
+        m_resFit->setText(QStringLiteral("%1 samples · %2").arg(list.size()).arg(what.value(tab)));
+    }
+    m_resHead->setText(QStringLiteral("Comparing %1 samples").arg(list.size()));
+    m_resTable->setRowCount(0);
+    m_resTable->show();
+    for (const auto& kv : rows) {
+        const int i = m_resTable->rowCount();
+        m_resTable->insertRow(i);
+        m_resTable->setItem(i, 0, new QTableWidgetItem(kv.first));
+        auto* it = new QTableWidgetItem(kv.second);
+        it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_resTable->setItem(i, 1, it);
+    }
 }
 
 void MainWindow::refreshResult() {
@@ -1935,6 +2117,28 @@ void MainWindow::refreshResult() {
                                   .arg(n.points).arg(n.lambda, 0, 'g', 2).arg(n.residual / std::sqrt(std::max(1, n.points)), 0, 'f', 2));
         break;
     }
+    case TabFRatio: {
+        m_resPlot->setLabels("Relative pressure P/P0", "f-ratio Q / Q(reference)");
+        if (!loadRef()) {
+            m_resPlot->setPlaceholder("Choose a non-porous reference sample of the same material (settings, right).");
+            break;
+        }
+        const Report rr = computeReport(m_ref);
+        const calc::FRatio f = calc::fRatio(r.adsX, r.adsN, rr.adsX, rr.adsN);
+        a.label = "f-ratio";
+        for (int i = 0; i < f.x.size(); ++i) a.pts << QPointF(f.x[i], f.ratio[i]);
+        m_resPlot->setXLimits(0, 1);
+        m_resPlot->setLabels("Relative pressure P/P0", "f-ratio Q / Q(reference)");
+        m_resPlot->setPlaceholder("The reference's isotherm does not overlap this one.");
+        m_resPlot->setSeries(f.ok ? QVector<XYPlot::Series>{a} : QVector<XYPlot::Series>{});
+        if (f.ok) m_resFit->setText(QStringLiteral("reference %1 · %2 points").arg(m_ref.name).arg(f.x.size()));
+        break;
+    }
+    case TabHeat:
+        m_resPlot->setLabels("Quantity adsorbed (cm³/g STP)", "Isosteric heat (kJ/mol)");
+        m_resPlot->setPlaceholder("Select the isotherms of one sample at two or more temperatures together (Ctrl-click "
+                                  "in the list on the left).");
+        break;
     case TabLog: {
         QStringList lines;
         lines << QStringLiteral("Sample %1 (%2), %3").arg(m_res.name, m_res.id, m_res.owner);
@@ -1948,6 +2152,14 @@ void MainWindow::refreshResult() {
         m_resLog->setPlainText(lines.join("\n"));
         break;
     }
+    }
+    if (m_compare.size() >= 2) {
+        if (QList<int>{TabIsotherm, TabTplot, TabAlphaS, TabBjh, TabNldft, TabFRatio, TabHeat}.contains(tab)) {
+            m_resAdvice->hide();
+            drawCompare(tab);
+        } else if (tab != TabLog) {
+            m_resPlot->setNote("comparison on Isotherm, t-plot, αs, BJH, NLDFT, f-ratio and Heat");
+        }
     }
 }
 
@@ -2029,24 +2241,69 @@ void MainWindow::importSmp() {
                                                             "TriStar sample files (*.smp *.SMP);;All files (*)");
     if (files.isEmpty()) return;
     m_settings->setValue("import/dir", QFileInfo(files.first()).absolutePath());
+    importFiles(files);
+}
+
+void MainWindow::importSmpFolder() {
+    const QString dir = QFileDialog::getExistingDirectory(this, "Import a folder of sample files", m_settings->value("import/dir").toString());
+    if (dir.isEmpty()) return;
+    m_settings->setValue("import/dir", dir);
+    QStringList files;
+    QDirIterator it(dir, {"*.smp", "*.SMP", "*.Smp"}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) files << it.next();
+    files.sort();
+    if (files.isEmpty()) {
+        QMessageBox::information(this, "Import", "No sample files (.SMP) in " + QDir::toNativeSeparators(dir) + ".");
+        return;
+    }
+    importFiles(files);
+}
+
+// imports the files; one already among the user's samples (same file name, name and data) is skipped
+void MainWindow::importFiles(const QStringList& files) {
+    auto key = [](const Sample& s) {
+        const double n = s.points.isEmpty() ? 0 : s.points.last().n;
+        return QStringLiteral("%1|%2|%3|%4").arg(s.source.toLower(), s.name).arg(s.points.size()).arg(n, 0, 'g', 10);
+    };
+    QSet<QString> have;
+    for (const Sample& s : m_session->samples(false)) have.insert(key(s));
     QStringList bad;
     QString last;
-    int ok = 0;
+    int ok = 0, same = 0, i = 0;
+    QProgressDialog progress("Importing sample files…", "Stop", 0, files.size(), this);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(800);
     for (const QString& f : files) {
-        Sample s;
+        progress.setValue(i++);
+        if (progress.wasCanceled()) break;
+        Sample probe;
         QString e;
+        if (!smp::read(f, &probe, &e)) {
+            bad << QFileInfo(f).fileName() + ": " + e;
+            continue;
+        }
+        if (have.contains(key(probe))) {
+            ++same;
+            continue;
+        }
+        Sample s;
         if (m_session->importSmp(f, &s, &e)) {
             ++ok;
             last = s.id;
+            have.insert(key(s));
         } else {
-            bad << e;
+            bad << QFileInfo(f).fileName() + ": " + e;
         }
     }
+    progress.setValue(files.size());
     showView(2);
     refreshResultsList();
     if (!last.isEmpty()) selectResult(last);
-    statusBar()->showMessage(QStringLiteral("%1 file%2 imported").arg(ok).arg(ok == 1 ? "" : "s"), 6000);
-    if (!bad.isEmpty()) QMessageBox::warning(this, "Import", "Not imported:\n" + bad.join("\n"));
+    statusBar()->showMessage(QStringLiteral("%1 file%2 imported%3").arg(ok).arg(ok == 1 ? "" : "s")
+                                 .arg(same ? QStringLiteral(", %1 already imported").arg(same) : QString()), 8000);
+    if (!bad.isEmpty())
+        QMessageBox::warning(this, "Import", QStringLiteral("%1 not imported:\n").arg(bad.size()) + bad.mid(0, 20).join("\n") +
+                                                 (bad.size() > 20 ? "\n…" : ""));
 }
 
 void MainWindow::keepUsedMethod(const QString& kind, const QString& name, const QJsonObject& m) {
