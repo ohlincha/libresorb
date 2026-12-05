@@ -37,7 +37,9 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRegularExpressionValidator>
 #include <QSettings>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -73,22 +75,32 @@ QString minutesText(double m) {
     const int t = int(std::round(m));
     return t >= 60 ? QStringLiteral("%1 h %2 min").arg(t / 60).arg(t % 60) : QStringLiteral("%1 min").arg(t);
 }
-QDoubleSpinBox* massSpin() {
-    auto* s = new QDoubleSpinBox;
-    s->setRange(0, 100);
-    s->setDecimals(4);
-    s->setSuffix(" g");
-    s->setSpecialValueText("not entered");
-    s->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    return s;
+// A mass in grams: a plain field (a spin box with "not entered" refused typed digits). Comma or point.
+QLineEdit* massEdit() {
+    auto* e = new QLineEdit;
+    e->setPlaceholderText("not weighed");
+    e->setValidator(new QRegularExpressionValidator(QRegularExpression(R"(\d{0,3}([.,]\d{0,5})?)"), e));
+    QObject::connect(e, &QLineEdit::textEdited, e, [e](QString t) {
+        if (!t.contains(',')) return;
+        const int c = e->cursorPosition();
+        e->setText(t.replace(',', '.'));
+        e->setCursorPosition(c);
+    });
+    return e;
 }
-double massValue(const QDoubleSpinBox* s) { return s->value() > 0 ? s->value() : NAN; }
+double massValue(const QLineEdit* e) {
+    bool ok = false;
+    const double v = e->text().toDouble(&ok);
+    return ok && v > 0 ? v : NAN;
+}
+void setMass(QLineEdit* e, double v) { e->setText(std::isfinite(v) && v > 0 ? QString::number(v, 'f', 4) : QString()); }
 QWidget* formRow(const QString& name, QWidget* w) {
     auto* r = new QWidget;
     auto* h = new QHBoxLayout(r);
     h->setContentsMargins(0, 0, 0, 0);
     auto* l = label(name, "muted");
     l->setFixedWidth(118);
+    l->setWordWrap(true);
     h->addWidget(l);
     h->addWidget(w, 1);
     return r;
@@ -199,11 +211,10 @@ void MainWindow::buildMenus() {
     sample->addAction("Analyse a sample", this, [this] { showView(1); });
     sample->addAction("Results", this, [this] { showView(2); });
     QMenu* inst = menuBar()->addMenu("&Instrument");
-    inst->addAction("Connect to the instruments", this, [this] {
-        connectFromSettings();
-        if (!m_connectError.isEmpty()) QMessageBox::warning(this, "Connect", m_connectError);
+    inst->addAction("Connect to the instruments", this, &MainWindow::connectAsked);
+    inst->addAction("Use the simulator", this, [this] {
+        if (confirmEndRuns("Use the simulator")) connectSimulator();
     });
-    inst->addAction("Use the simulator", this, &MainWindow::connectSimulator);
     QMenu* speed = inst->addMenu("Simulator speed");
     for (int s : {1, 10, 60, 600}) {
         QAction* a = speed->addAction(QStringLiteral("%1×").arg(s));
@@ -212,7 +223,12 @@ void MainWindow::buildMenus() {
             m_settings->setValue("sim/speed", s);
         });
     }
-    inst->addAction("Disconnect", this, [this] { m_session->disconnectInstruments(); });
+    inst->addAction("Disconnect", this, [this] {
+        if (confirmEndRuns("Disconnect")) {
+            m_session->disconnectInstruments();
+            refresh();
+        }
+    });
     QMenu* methods = menuBar()->addMenu("&Methods");
     methods->addAction("Analysis method of the selected port…", this, &MainWindow::openMethodEditor);
     methods->addAction("Open my methods folder", this, [this] {
@@ -240,8 +256,11 @@ QWidget* MainWindow::buildHeader() {
     l->addWidget(new LogoMark);
     l->addWidget(label("LibreSorb", "brand"));
     auto pill = [&](const QString& name, Dot** dot, QLabel** state) {
-        auto* p = new QFrame;
+        auto* p = new ClickFrame;
         p->setObjectName("pill");
+        p->setCursor(Qt::PointingHandCursor);
+        p->setToolTip("Connect, disconnect or use the simulator");
+        connect(p, &ClickFrame::clicked, this, [this, p] { instrumentMenu(p); });
         p->setFixedHeight(38);
         auto* pl = new QHBoxLayout(p);
         pl->setContentsMargins(14, 0, 14, 0);
@@ -302,8 +321,27 @@ static QFrame* sidePanel(const char* side, int width) {
     auto* f = new QFrame;
     f->setObjectName("sidePanel");
     f->setProperty("side", side);
-    f->setFixedWidth(width);
+    f->setMinimumWidth(width - 40);
+    f->setProperty("startWidth", width);
     return f;
+}
+
+// The three columns of a view in a splitter: the side panels can be dragged wider; the widths are remembered
+QSplitter* MainWindow::splitter(const QString& key) {
+    auto* sp = new QSplitter(Qt::Horizontal);
+    sp->setObjectName(key);
+    sp->setChildrenCollapsible(false);
+    sp->setHandleWidth(5);
+    connect(sp, &QSplitter::splitterMoved, this, [this, sp] { m_settings->setValue("gui/split/" + sp->objectName(), sp->saveState()); });
+    return sp;
+}
+
+void MainWindow::restoreSplit(QSplitter* sp) {
+    sp->setStretchFactor(0, 0);
+    sp->setStretchFactor(1, 1);
+    sp->setStretchFactor(2, 0);
+    if (!sp->restoreState(m_settings->value("gui/split/" + sp->objectName()).toByteArray()))
+        sp->setSizes({sp->widget(0)->property("startWidth").toInt(), 1000, sp->widget(2)->property("startWidth").toInt()});
 }
 
 static ClickFrame* unitCard(QLabel** title, QLabel** badge, QLabel** text, QProgressBar** prog) {
@@ -337,6 +375,8 @@ QWidget* MainWindow::buildDegas() {
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(0);
     // stations
+    auto* sp = splitter("degas");
+    h->addWidget(sp);
     auto* left = sidePanel("left", 270);
     auto* lv = new QVBoxLayout(left);
     lv->setContentsMargins(12, 12, 12, 12);
@@ -348,7 +388,7 @@ QWidget* MainWindow::buildDegas() {
         lv->addWidget(m_stCard[i]);
     }
     lv->addStretch();
-    h->addWidget(left);
+    sp->addWidget(left);
     // centre: temperature against time
     auto* centre = new QWidget;
     auto* cv = new QVBoxLayout(centre);
@@ -368,7 +408,7 @@ QWidget* MainWindow::buildDegas() {
     m_degasPlot->setPlaceholder("Choose a sample and a degas method, then Start degas.");
     kv->addWidget(m_degasPlot, 1);
     cv->addWidget(card);
-    h->addWidget(centre, 1);
+    sp->addWidget(centre);
     // right: the station's sample and method
     auto* right = sidePanel("right", 330);
     auto* rv = new QVBoxLayout(right);
@@ -381,24 +421,29 @@ QWidget* MainWindow::buildDegas() {
     fv->setContentsMargins(0, 0, 0, 0);
     fv->setSpacing(6);
     fv->addWidget(sectionLabel("Sample"));
-    m_dgSample = new QComboBox;
+    m_dgSample = new ElideCombo;
     fv->addWidget(m_dgSample);
     m_dgName = new QLineEdit;
     m_dgName->setPlaceholderText("Sample name");
     fv->addWidget(m_dgName);
-    m_dgMass = massSpin();
+    m_dgMass = massEdit();
     m_dgMass->setToolTip("Sample mass before degas. You can enter the degassed mass after degas.");
-    fv->addWidget(formRow("Mass", m_dgMass));
+    fv->addWidget(formRow("Mass (g)", m_dgMass));
     fv->addSpacing(4);
     fv->addWidget(sectionLabel("Degas method"));
-    m_dgMethod = new QComboBox;
+    m_dgMethod = new ElideCombo;
     fv->addWidget(m_dgMethod);
     m_dgStages = new QTableWidget(0, 3);
-    m_dgStages->setHorizontalHeaderLabels({"Soak (°C)", "Ramp (°C/min)", "Time (min)"});
+    m_dgStages->setHorizontalHeaderLabels({"Temp. (°C)", "Ramp (°C/min)", "Hold (min)"});
+    m_dgStages->horizontalHeaderItem(0)->setToolTip("Hold temperature of the stage, °C");
+    m_dgStages->horizontalHeaderItem(1)->setToolTip("Heating rate to the hold temperature, °C/min");
+    m_dgStages->horizontalHeaderItem(2)->setToolTip("Time held at the temperature, min");
     m_dgStages->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_dgStages->horizontalHeader()->setMinimumSectionSize(40);
+    m_dgStages->verticalHeader()->hide();
     m_dgStages->verticalHeader()->setDefaultSectionSize(26);
     m_dgStages->setFixedHeight(5 * 26 + 30);
-    m_dgStages->setToolTip("Up to five stages: ramp to the soak temperature at the ramp rate, then hold for the time. "
+    m_dgStages->setToolTip("Up to five stages: heat to the stage's temperature at the ramp rate, then hold it for the time. "
                            "Cooling follows the last stage.");
     fv->addWidget(m_dgStages);
     auto* sb = new QHBoxLayout;
@@ -451,10 +496,10 @@ QWidget* MainWindow::buildDegas() {
         Sample s;
         if (!id.isEmpty() && m_session->findSample(id, &s)) {
             m_dgName->setText(s.name);
-            m_dgMass->setValue(std::isnan(s.massBefore) ? 0 : s.massBefore);
+            setMass(m_dgMass, s.massBefore);
         } else {
             m_dgName->clear();
-            m_dgMass->setValue(0);
+            m_dgMass->clear();
         }
     });
     m_dgPlanned = new QComboBox;
@@ -476,6 +521,10 @@ QWidget* MainWindow::buildDegas() {
     m_dgRunSample = label({}, "title");
     m_dgRunSample->setWordWrap(true);
     runv->addWidget(m_dgRunSample);
+    m_dgRunLeft = new QLabel;
+    m_dgRunLeft->setObjectName("remaining");
+    m_dgRunLeft->setToolTip("Time left until the station has cooled down and the sample is ready");
+    runv->addWidget(m_dgRunLeft);
     m_dgRunInfo = label({}, "info");
     m_dgRunInfo->setWordWrap(true);
     runv->addWidget(m_dgRunInfo);
@@ -510,9 +559,9 @@ QWidget* MainWindow::buildDegas() {
     m_dgDoneInfo = label({}, "info");
     m_dgDoneInfo->setWordWrap(true);
     dv->addWidget(m_dgDoneInfo);
-    m_dgDoneMass = massSpin();
+    m_dgDoneMass = massEdit();
     m_dgDoneMass->setToolTip("Re-weighed after degas (optional): used for the results instead of the mass before degas.");
-    dv->addWidget(formRow("Degassed mass", m_dgDoneMass));
+    dv->addWidget(formRow("Degassed mass (g)", m_dgDoneMass));
     auto* saveMass = new QPushButton("Save mass");
     connect(saveMass, &QPushButton::clicked, this, [this] {
         Sample s;
@@ -556,7 +605,8 @@ QWidget* MainWindow::buildDegas() {
     });
     dv->addWidget(clear);
     m_degasPage->addWidget(done);
-    h->addWidget(right);
+    sp->addWidget(right);
+    restoreSplit(sp);
     return w;
 }
 
@@ -565,6 +615,8 @@ QWidget* MainWindow::buildAnalysis() {
     auto* h = new QHBoxLayout(w);
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(0);
+    auto* sp = splitter("analysis");
+    h->addWidget(sp);
     auto* left = sidePanel("left", 270);
     auto* lv = new QVBoxLayout(left);
     lv->setContentsMargins(12, 12, 12, 12);
@@ -587,7 +639,7 @@ QWidget* MainWindow::buildAnalysis() {
     m_manifold->setWordWrap(true);
     lv->addWidget(m_manifold);
     lv->addStretch();
-    h->addWidget(left);
+    sp->addWidget(left);
     auto* centre = new QWidget;
     auto* cv = new QVBoxLayout(centre);
     cv->setContentsMargins(14, 12, 14, 12);
@@ -614,7 +666,7 @@ QWidget* MainWindow::buildAnalysis() {
     m_steps->setFocusPolicy(Qt::NoFocus);
     m_steps->setSelectionMode(QAbstractItemView::NoSelection);
     cv->addWidget(m_steps);
-    h->addWidget(centre, 1);
+    sp->addWidget(centre);
     // right: the port's sample and method
     auto* right = sidePanel("right", 330);
     auto* rv = new QVBoxLayout(right);
@@ -626,19 +678,25 @@ QWidget* MainWindow::buildAnalysis() {
     fv->setContentsMargins(0, 0, 0, 0);
     fv->setSpacing(6);
     fv->addWidget(sectionLabel("Sample"));
-    m_anSample = new QComboBox;
+    m_anSample = new ElideCombo;
+    m_anSample->setToolTip("Degassed samples first. For a sample degassed elsewhere choose New sample and give its name.");
     fv->addWidget(m_anSample);
-    m_anMassBefore = massSpin();
-    fv->addWidget(formRow("Mass", m_anMassBefore));
-    m_anMassAfter = massSpin();
+    m_anName = new QLineEdit;
+    m_anName->setPlaceholderText("Sample name");
+    fv->addWidget(m_anName);
+    m_anMassBefore = massEdit();
+    m_anMassBefore->setToolTip("Sample mass (g), weighed before degas.");
+    fv->addWidget(formRow("Mass (g)", m_anMassBefore));
+    m_anMassAfter = massEdit();
     m_anMassAfter->setToolTip("Re-weighed after degas (optional): used for the results when given.");
-    fv->addWidget(formRow("Degassed mass", m_anMassAfter));
+    fv->addWidget(formRow("Degassed mass (g)", m_anMassAfter));
     m_anDegas = label({}, "muted");
     m_anDegas->setWordWrap(true);
     fv->addWidget(formRow("Degas", m_anDegas));
     fv->addSpacing(4);
     fv->addWidget(sectionLabel("Analysis method"));
-    m_anMethod = new QComboBox;
+    m_anMethod = new ElideCombo;
+    m_anMethod->setToolTip("The first entry is the method the sample will be analysed with; choose another to replace it.");
     fv->addWidget(m_anMethod);
     m_anGas = label({}, "muted");
     m_anFs = label({}, "muted");
@@ -658,24 +716,27 @@ QWidget* MainWindow::buildAnalysis() {
     fv->addWidget(m_anStart);
     m_anPage->addWidget(free);
     connect(m_anSample, &QComboBox::activated, this, [this](int) {
+        // the form shows the chosen sample, or an empty one for a new sample
         Sample s;
-        if (m_session->findSample(m_anSample->currentData().toString(), &s)) {
-            m_anMassBefore->setValue(std::isnan(s.massBefore) ? 0 : s.massBefore);
-            m_anMassAfter->setValue(std::isnan(s.massDegassed) ? 0 : s.massDegassed);
-            m_anDegas->setText(s.degasEnd.isValid() ? s.degas.summary() + QStringLiteral(" · station %1").arg(s.station)
-                                                    : QStringLiteral("not degassed here"));
-            m_anEdited = s.method;
-            m_anHaveEdited = true;
-            m_anMethod->setItemText(0, "Sample's method: " + s.method.name);
-            m_anMethod->setCurrentIndex(0);
-        }
+        const bool found = m_session->findSample(m_anSample->currentData().toString(), &s);
+        m_anName->setVisible(!found);
+        m_anName->clear();
+        setMass(m_anMassBefore, found ? s.massBefore : NAN);
+        setMass(m_anMassAfter, found ? s.massDegassed : NAN);
+        m_anDegas->setText(found && s.degasEnd.isValid() ? s.degas.summary() + QStringLiteral(" · station %1").arg(s.station)
+                                                         : QStringLiteral("not degassed here"));
+        m_anEdited = found ? s.method : AnalysisMethod::fullIsotherm();
+        m_anHaveEdited = true;
+        m_anMethod->setItemText(0, m_anEdited.name);
+        m_anMethod->setCurrentIndex(0);
         refreshAnalysisForm();
+        (found ? static_cast<QWidget*>(m_anMassBefore) : m_anName)->setFocus();
     });
     connect(m_anMethod, &QComboBox::activated, this, [this](int i) {
         if (i > 0) {
             m_anEdited = AnalysisMethod::fromJson(m_anMethod->itemData(i).toJsonObject());
             m_anHaveEdited = true;
-            m_anMethod->setItemText(0, "Sample's method: " + m_anEdited.name);
+            m_anMethod->setItemText(0, m_anEdited.name);
         }
         refreshAnalysisForm();
     });
@@ -736,7 +797,8 @@ QWidget* MainWindow::buildAnalysis() {
     });
     dv->addWidget(next);
     m_anPage->addWidget(done);
-    h->addWidget(right);
+    sp->addWidget(right);
+    restoreSplit(sp);
     return w;
 }
 
@@ -745,6 +807,8 @@ QWidget* MainWindow::buildResults() {
     auto* h = new QHBoxLayout(w);
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(0);
+    auto* sp = splitter("results");
+    h->addWidget(sp);
     auto* left = sidePanel("left", 270);
     auto* lv = new QVBoxLayout(left);
     lv->setContentsMargins(12, 12, 12, 12);
@@ -769,7 +833,7 @@ QWidget* MainWindow::buildResults() {
     imp->setToolTip("TriStar 3000 sample files (.SMP). Degas and analysis are kept apart on import.");
     connect(imp, &QPushButton::clicked, this, &MainWindow::importSmp);
     lv->addWidget(imp);
-    h->addWidget(left);
+    sp->addWidget(left);
     auto* centre = new QWidget;
     auto* cv = new QVBoxLayout(centre);
     cv->setContentsMargins(14, 12, 14, 12);
@@ -829,8 +893,8 @@ QWidget* MainWindow::buildResults() {
     m_resStack->addWidget(m_resLog);
     kv->addWidget(m_resStack, 1);
     cv->addWidget(card);
-    h->addWidget(centre, 1);
-    auto* right = sidePanel("right", 340);
+    sp->addWidget(centre);
+    auto* right = sidePanel("right", 380);
     auto* rv = new QVBoxLayout(right);
     rv->setContentsMargins(14, 12, 14, 12);
     rv->setSpacing(6);
@@ -980,7 +1044,8 @@ QWidget* MainWindow::buildResults() {
     ex->addWidget(csv);
     ex->addWidget(pdf);
     rv->addLayout(ex);
-    h->addWidget(right);
+    sp->addWidget(right);
+    restoreSplit(sp);
     return w;
 }
 
@@ -1103,7 +1168,7 @@ void MainWindow::refreshDegas() {
     const QString id = m_session->sampleOnStation(m_station + 1);
     const bool have = !id.isEmpty() && s.phase != StationPhase::Free && m_session->findSample(id, &smp);
     m_degasTitle->setText(have ? QStringLiteral("Station %1 · %2").arg(m_station + 1).arg(smp.name) : QStringLiteral("Station %1").arg(m_station + 1));
-    m_degasNow->setText(std::isfinite(s.temp) ? QStringLiteral("now %1 °C%2").arg(s.temp, 0, 'f', 1).arg(s.busy() ? QStringLiteral(" · set %1 °C").arg(s.setpoint, 0, 'f', 0) : QString()) : QString());
+    m_degasNow->setText(std::isfinite(s.temp) ? QStringLiteral("now %1 °C%2").arg(s.temp, 0, 'f', 1).arg(s.busy() ? QStringLiteral(" · set %1 °C").arg(s.setpoint, 0, 'f', 0) + (std::isfinite(s.minutesLeft) ? " · " + minutesText(s.minutesLeft) + " left" : QString()) : QString()) : QString());
     QVector<XYPlot::Series> series;
     if (have) {
         const Theme& th = Theme::current();
@@ -1143,10 +1208,15 @@ void MainWindow::refreshDegas() {
         if (s.phase == StationPhase::Soak) info += QStringLiteral("\nStage %1 of %2: soaking at %3 °C, %4 left").arg(s.stage).arg(s.stages).arg(s.setpoint, 0, 'f', 0).arg(minutesText(s.soakLeft));
         else if (s.phase == StationPhase::Ramp) info += QStringLiteral("\nStage %1 of %2: ramping to %3 °C").arg(s.stage).arg(s.stages).arg(s.setpoint, 0, 'f', 0);
         else if (s.phase == StationPhase::Cool) info += "\nCooling down";
-        info += QStringLiteral("\nStarted %1 · about %2 to go").arg(smp.degasStart.toString("HH:mm"), minutesText(s.minutesLeft));
+        info += QStringLiteral("\nStarted %1").arg(smp.degasStart.toString("HH:mm"));
         if (smp.plannedPort) info += QStringLiteral("\nThen analyse on port %1").arg(smp.plannedPort);
         if (std::isfinite(smp.massBefore)) info += QStringLiteral("\nMass %1 g").arg(smp.massBefore, 0, 'f', 4);
         m_dgRunSample->setText(smp.name + "  " + smp.id);
+        m_dgRunLeft->setText(std::isfinite(s.minutesLeft)
+                                 ? minutesText(s.minutesLeft) + " left" +
+                                       (m_session->simulated() ? QString()
+                                                               : "\nready at " + QDateTime::currentDateTime().addSecs(qint64(s.minutesLeft * 60)).toString("HH:mm"))
+                                 : QString());
         m_dgRunInfo->setText(info);
     }
 }
@@ -1163,7 +1233,7 @@ void MainWindow::refreshDegasForm() {
             if (s.status == Status::New || s.status == Status::Degassed)
                 m_dgSample->addItem(QStringLiteral("%1 · %2").arg(s.name, s.id), s.id);
         m_dgName->clear();
-        m_dgMass->setValue(0);
+        m_dgMass->clear();
         loadDegasMethods();
         if (m_dgMethod->count()) emit m_dgMethod->activated(0);
         m_dgPlanned->setCurrentIndex(0);
@@ -1174,7 +1244,7 @@ void MainWindow::refreshDegasForm() {
                                   .arg(smp.degas.summary(), smp.status == Status::Degassed ? "Degassed" : "Stopped",
                                        smp.degasStart.toString("HH:mm"), smp.degasEnd.toString("HH:mm"),
                                        smp.degasSkipped ? QStringLiteral(" (a stage was skipped)") : QString()));
-        m_dgDoneMass->setValue(std::isnan(smp.massDegassed) ? 0 : smp.massDegassed);
+        setMass(m_dgDoneMass, smp.massDegassed);
     }
 }
 
@@ -1278,10 +1348,9 @@ void MainWindow::refreshAnalysis() {
                     if (!candidate || degassed != (pass == 0)) continue;
                     m_anSample->addItem(QStringLiteral("%1 · %2").arg(s.name, degassed ? QStringLiteral("degassed") : statusText(s.status).toLower()), s.id);
                 }
-            m_anSample->addItem("New sample (not degassed here)…", QStringLiteral("new"));
+            m_anSample->addItem("New sample (degassed elsewhere)", QStringLiteral("new"));
             loadAnalysisMethods();
-            if (m_anSample->count() > 1) emit m_anSample->activated(0);
-            else refreshAnalysisForm();
+            emit m_anSample->activated(0);
         } else if (page == 2) {
             m_anDoneSample->setText(smp.name + "  " + smp.id);
             const Report r = computeReport(smp);
@@ -1305,7 +1374,7 @@ void MainWindow::refreshAnalysis() {
 
 void MainWindow::loadAnalysisMethods() {
     m_anMethod->clear();
-    m_anMethod->addItem("Sample's method", QJsonObject());
+    m_anMethod->addItem(AnalysisMethod::fullIsotherm().name, QJsonObject());
     m_anMethod->addItem(AnalysisMethod::fullIsotherm().name, AnalysisMethod::fullIsotherm().toJson());
     m_anMethod->addItem(AnalysisMethod::betSixPoint().name, AnalysisMethod::betSixPoint().toJson());
     for (const auto& n : listAnalysisMethods(m_session->dataRoot(), m_session->userSlug()))
@@ -1328,7 +1397,7 @@ void MainWindow::openMethodEditor() {
     m_anEdited = d.method();
     m_anHaveEdited = true;
     if (m_anMethod->count()) {
-        m_anMethod->setItemText(0, "Sample's method: " + m_anEdited.name + " (edited)");
+        m_anMethod->setItemText(0, m_anEdited.name + " (edited)");
         m_anMethod->setCurrentIndex(0);
     }
     loadAnalysisMethods();
@@ -1792,15 +1861,23 @@ void MainWindow::startAnalysis() {
     Sample s;
     const QString id = m_anSample->currentData().toString();
     if (id == "new" || id.isEmpty()) {
-        bool ok = false;
-        const QString name = QInputDialog::getText(this, "New sample", "Sample name", QLineEdit::Normal, {}, &ok).trimmed();
-        if (!ok || name.isEmpty()) return;
+        const QString name = m_anName->text().trimmed();
+        if (name.isEmpty()) {
+            QMessageBox::warning(this, "Analysis", "Give the sample a name.");
+            m_anName->setFocus();
+            return;
+        }
         s = m_session->newSample(name);
     } else if (!m_session->findSample(id, &s)) {
         return;
     }
     s.massBefore = massValue(m_anMassBefore);
     s.massDegassed = massValue(m_anMassAfter);
+    if (!(s.mass() > 0)) {
+        QMessageBox::warning(this, "Analysis", "Enter the sample mass in grams (e.g. 0.1500).");
+        m_anMassBefore->setFocus();
+        return;
+    }
     if (m_anHaveEdited) s.method = m_anEdited;
     QString e;
     if (!m_session->startAnalysis(s, m_port + 1, &e)) {
@@ -2036,6 +2113,55 @@ void MainWindow::connectFromSettings() {
     if (!m_session->connectInstruments(a, d, &e) && e.isEmpty()) e = QStringLiteral("Not connected.");
     m_connectError = e;   // shown in the status bar; a dialog only when asked from the menu
     refresh();
+}
+
+int MainWindow::runsInProgress() const {
+    int n = 0;
+    if (m_session->analyser())
+        for (const PortState& p : m_session->analyser()->state().ports) n += p.busy();
+    if (m_session->degasser())
+        for (const StationState& st : m_session->degasser()->state().stations) n += st.busy();
+    return n;
+}
+
+bool MainWindow::confirmEndRuns(const QString& what) {
+    const int n = runsInProgress();
+    if (!n) return true;
+    return QMessageBox::question(this, what, QStringLiteral("%1 run%2 in progress. %3 ends %4 here: %5 marked as stopped. Go on?")
+                                                 .arg(n).arg(n > 1 ? "s are" : " is", what, n > 1 ? "them" : "it", n > 1 ? "they are" : "it is"))
+           == QMessageBox::Yes;
+}
+
+void MainWindow::connectAsked() {
+    const bool ports = !setting("instruments/tristar").toString().isEmpty() || !setting("instruments/smartprep").toString().isEmpty();
+    if (!ports) {
+        QMessageBox::information(this, "Connect", "No serial ports are set for the instruments. The administrator sets them "
+                                                  "under Administration ▸ Settings.");
+        return;
+    }
+    if (!confirmEndRuns("Connect")) return;
+    connectFromSettings();
+    if (!m_connectError.isEmpty()) QMessageBox::warning(this, "Connect", m_connectError);
+}
+
+void MainWindow::instrumentMenu(QWidget* at) {
+    QMenu m(this);
+    m.addAction("Connect to the instruments", this, &MainWindow::connectAsked);
+    m.addAction(m_session->simulated() ? "Restart the simulator" : "Use the simulator", this, [this] {
+        if (confirmEndRuns("Use the simulator")) connectSimulator();
+    });
+    QAction* d = m.addAction("Disconnect", this, [this] {
+        if (confirmEndRuns("Disconnect")) {
+            m_session->disconnectInstruments();
+            refresh();
+        }
+    });
+    d->setEnabled(m_session->analyser() || m_session->degasser());
+    if (m_session->isAdmin()) {
+        m.addSeparator();
+        m.addAction("Serial ports…", this, [this] { openAdmin(3); });
+    }
+    m.exec(at->mapToGlobal(QPoint(0, at->height() + 4)));
 }
 
 void MainWindow::connectSimulator() {

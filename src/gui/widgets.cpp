@@ -3,6 +3,8 @@
 #include "gui/theme.h"
 
 #include <QMouseEvent>
+#include <QStyleOptionComboBox>
+#include <QStylePainter>
 #include <QPainter>
 #include <QPolygonF>
 #include <QPixmap>
@@ -69,3 +71,18 @@ void ClickFrame::mouseReleaseEvent(QMouseEvent* e) {
     QFrame::mouseReleaseEvent(e);
 }
 
+
+ElideCombo::ElideCombo(QWidget* parent) : QComboBox(parent) {
+    setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    setMinimumContentsLength(8);
+}
+
+void ElideCombo::paintEvent(QPaintEvent*) {
+    QStylePainter p(this);
+    QStyleOptionComboBox o;
+    initStyleOption(&o);
+    p.drawComplexControl(QStyle::CC_ComboBox, o);
+    const QRect r = style()->subControlRect(QStyle::CC_ComboBox, &o, QStyle::SC_ComboBoxEditField, this);
+    o.currentText = fontMetrics().elidedText(o.currentText, Qt::ElideRight, r.width());
+    p.drawControl(QStyle::CE_ComboBoxLabel, o);
+}

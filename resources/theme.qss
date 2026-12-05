@@ -17,7 +17,7 @@ QFrame#pill { background: {{panel2}}; border: 1px solid {{border2}}; border-radi
 QLabel#pillName { font-weight: 600; font-size: 14px; }
 QLabel#pillModel { color: {{muted}}; font-size: 14px; }
 
-QComboBox { min-height: 38px; background: {{panel2}}; border: 1px solid {{border2}}; border-radius: 10px;
+QComboBox { combobox-popup: 0; min-height: 38px; background: {{panel2}}; border: 1px solid {{border2}}; border-radius: 10px;
             padding: 0 10px; font-size: 14px; color: {{text}}; }
 QComboBox:hover, QComboBox:focus { border-color: {{accent}}; }
 QComboBox::drop-down { border: 0; width: 26px; }
@@ -206,3 +206,8 @@ QPushButton[seg="true"][advised="no"] { color: {{faint}}; }
 QLabel#advice { font-size: 13px; color: {{text}}; padding: 6px 8px; border-radius: 6px; background: {{panel2}}; }
 QLabel#advice[level="warn"] { background: {{accentFaint}}; border: 1px solid {{accentSoft}}; }
 QLabel#advice[level="no"] { color: {{muted}}; }
+QLabel#remaining { font-size: 24px; font-weight: 700; color: {{accent}}; padding: 4px 0; }
+QSplitter::handle { background: transparent; }
+QSplitter::handle:hover { background: {{accentSoft}}; }
+QFrame#pill:hover { border-color: {{accent}}; }
+QComboBox QAbstractItemView::item { min-height: 28px; padding: 0 6px; }
