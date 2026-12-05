@@ -1,5 +1,7 @@
 #include "core/report.h"
 
+#include "core/material.h"
+
 #include <QJsonArray>
 
 namespace sorb {
@@ -32,6 +34,40 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
     } else {
         info(k.summary() + ". " + k.reading);
     }
+    // 1b. what the material needs
+    const MaterialKind& m = material(s.material);
+    double degasMax = NAN;
+    if (s.degasEnd.isValid() || !s.source.isEmpty())   // degassed here, or the file records the degas
+        for (const DegasStage& st : s.degas.stages) degasMax = std::isnan(degasMax) ? st.temp : std::max(degasMax, st.temp);
+    if (std::isfinite(degasMax) && m.maxDegasC > 0 && degasMax > m.maxDegasC)
+    {
+        const QString why = m.id == "polymer"     ? QStringLiteral("polymers and resins soften")
+                            : m.id == "clay"      ? QStringLiteral("clays lose interlayer and structural water")
+                            : m.id == "cellulose" ? QStringLiteral("cellulose and lignin begin to change")
+                                                  : QStringLiteral("ferrihydrite and goethite transform");
+        warn(QStringLiteral("Degassed at %1 °C, but %2 above about %3 °C: the surface measured may not be the sample's. "
+                            "Next time degas at a lower temperature for longer.")
+                 .arg(f(degasMax, 0), why, f(m.maxDegasC, 0)));
+    }
+    if (std::isfinite(degasMax) && m.minDegasC > 0 && degasMax < m.minDegasC)
+        warn(QStringLiteral("Degassed at %1 °C: zeolites hold water up to about 300 °C, so the micropore volume and area "
+                            "are probably low. Degas at 300–350 °C.").arg(f(degasMax, 0)));
+    if (m.id == "carbon" && micro)
+        info("Carbons: N2 at 77 K fills pores below about 0.7 nm too slowly to measure; CO2 at 273 K measures them.");
+    else if (m.id == "zeolite")
+        info("Zeolites: N2 interacts with the cations and diffuses slowly at 77 K; argon at 87 K gives more reliable "
+             "micropore sizes. There is no zeolite NLDFT kernel here: the NLDFT sizes are indicative.");
+    else if (m.id == "mof")
+        info("Frameworks: the area depends on the activation (solvent exchange, temperature); report it with the result. "
+             "There is no framework NLDFT kernel here: use the micropore volume rather than NLDFT sizes.");
+    else if (m.id == "clay")
+        info("Clays: the platelets give slit-shaped pores between them (an H3 loop); BJH and the cylindrical kernel give "
+             "indicative sizes only. Interlayer space is not reached by N2.");
+    else if (m.id == "cellulose")
+        info("Cellulose: the area depends on how the sample was dried (air-dried fibres collapse; solvent exchange or "
+             "freeze-drying keep the surface); report the drying with the result.");
+    else if (m.id == "polymer" && r.closure.open)
+        info("Polymers can swell in N2: an open loop down to low pressure is then a property of the sample.");
     // 2. surface in the tube
     const double mass = s.mass();
     if (r.bet.ok && mass > 0 && r.bet.area > 0) {
@@ -209,10 +245,14 @@ static QJsonValue jv(double v) { return std::isnan(v) || std::isinf(v) ? QJsonVa
 QString nldftKernelFor(const Sample& s, const Report& r) {
     if (s.report.nldftKernel != "auto") return s.report.nldftKernel;
     const QString& h = r.iupac.hysteresis;
-    if (!h.isEmpty() && h != "none")
-        return s.report.nldftBranch == "desorption" ? "silica-cyl-eq" : "silica-cyl-ads";
-    const QString& t = r.iupac.type;
-    return t.startsWith("I") && !t.startsWith("II") && !t.startsWith("IV") ? "carbon-slit-eq" : "silica-cyl-eq";
+    const bool loop = !h.isEmpty() && h != "none", des = s.report.nldftBranch == "desorption";
+    QString family = material(s.material).kernelFamily;
+    if (family.isEmpty()) {
+        const QString& t = r.iupac.type;
+        family = !loop && t.startsWith("I") && !t.startsWith("II") && !t.startsWith("IV") ? "carbon" : "silica";
+    }
+    const QString geometry = family == "carbon" ? "carbon-slit-" : "silica-cyl-";
+    return geometry + (loop && !des ? "ads" : "eq");
 }
 
 nldft::Result computeNldft(const Sample& s, const Report& r) {
@@ -240,7 +280,7 @@ QJsonObject nldftJson(const nldft::Result& n) {
 }
 
 QJsonObject reportJson(const Sample& s, const Report& r) {
-    QJsonObject o{{"sample", s.name}, {"id", s.id}, {"mass_g", jv(s.mass())}, {"points", int(s.points.size())},
+    QJsonObject o{{"sample", s.name}, {"id", s.id}, {"mass_g", jv(s.mass())}, {"material", s.material}, {"points", int(s.points.size())},
                   {"settings", s.report.toJson()}};
     if (r.bet.ok)
         o["bet"] = QJsonObject{{"area_m2_g", r.bet.area}, {"area_err_m2_g", jv(r.bet.areaErr)}, {"c", jv(r.bet.c)},

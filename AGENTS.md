@@ -18,6 +18,7 @@ LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root 
 LibreSorbCLI calc FILE [--bet LO HI] [--t-curve harkins-jura|halsey|broekhoff-de-boer|stsa|kjs] [--bjh adsorption|desorption]
                   [--bjh-model halsey|harkins-jura|kjs] [--mass G]
                   [--nldft auto|carbon-slit-eq|carbon-slit-ads|silica-cyl-eq|silica-cyl-ads] [--nldft-branch adsorption|desorption]
+                  [--material carbon|silica|oxide|zeolite|mof|clay|iron-oxide|mineral|cellulose|polymer|other]
 LibreSorbCLI import FILE.SMP [--out FILE.json]
 LibreSorbCLI version
 ```
@@ -33,7 +34,7 @@ LibreSorbCLI version
 
 | Key | Contents |
 |---|---|
-| `sample`, `id`, `mass_g`, `points` | the sample's name, id, mass and number of points |
+| `sample`, `id`, `mass_g`, `material`, `points` | the sample's name, id, mass, material (empty: not specified) and number of points |
 | `bet` | `area_m2_g`, `area_err_m2_g`, `c`, `monolayer_cm3_g`, `r`, `points` |
 | `single_point` | `area_m2_g`, `x` |
 | `langmuir` | `area_m2_g`, `b_per_mmHg`, `r` |

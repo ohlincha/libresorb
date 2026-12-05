@@ -5,8 +5,21 @@
  "comment": "Capillary condensation in uniform cylindrical mesopores with a narrow H1 loop: BET and BJH both apply. Synthetic data (a model, not a measurement).",
  "source": "example",
  "status": "Imported",
+ "material": "silica",
  "mass": {
   "before_degas_g": 0.0498
+ },
+ "degas": {
+  "method": {
+   "name": "200 °C",
+   "stages": [
+    {
+     "temp_C": 200,
+     "ramp_C_min": 20,
+     "soak_min": 120
+    }
+   ]
+  }
  },
  "analysis": {
   "method": {

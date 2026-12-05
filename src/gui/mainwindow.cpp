@@ -1,5 +1,6 @@
 #include "gui/mainwindow.h"
 
+#include "core/material.h"
 #include "core/session.h"
 #include "core/simulator.h"
 #include "core/usage.h"
@@ -52,6 +53,18 @@
 #include <cmath>
 
 using namespace sorb;
+
+static QComboBox* materialCombo() {
+    auto* c = new ElideCombo;
+    for (const sorb::MaterialKind& m : sorb::materials()) c->addItem(m.title, m.id);
+    c->view()->setMinimumWidth(200);
+    c->setToolTip("Optional. Proposes a degas and an analysis method, chooses the NLDFT kernel, and adds what matters "
+                  "for the material to the assessment.");
+    return c;
+}
+
+static void setMaterial(QComboBox* c, const QString& id) { c->setCurrentIndex(std::max(0, c->findData(id))); }
+
 
 namespace {
 QLabel* label(const QString& t, const char* role = nullptr) {
@@ -428,6 +441,8 @@ QWidget* MainWindow::buildDegas() {
     m_dgName = new QLineEdit;
     m_dgName->setPlaceholderText("Sample name");
     fv->addWidget(m_dgName);
+    m_dgMaterial = materialCombo();
+    fv->addWidget(formRow("Material", m_dgMaterial));
     m_dgMass = massEdit();
     m_dgMass->setToolTip("Sample mass before degas. You can enter the degassed mass after degas.");
     fv->addWidget(formRow("Mass (g)", m_dgMass));
@@ -499,10 +514,20 @@ QWidget* MainWindow::buildDegas() {
         if (!id.isEmpty() && m_session->findSample(id, &s)) {
             m_dgName->setText(s.name);
             setMass(m_dgMass, s.massBefore);
+            setMaterial(m_dgMaterial, s.material);
         } else {
             m_dgName->clear();
             m_dgMass->clear();
+            setMaterial(m_dgMaterial, {});
         }
+    });
+    connect(m_dgMaterial, &QComboBox::activated, this, [this](int) {
+        // the material's usual degas, if the lab has it as a method
+        const int i = m_dgMethod->findText(material(m_dgMaterial->currentData().toString()).degasMethod);
+        if (i < 0 || material(m_dgMaterial->currentData().toString()).degasMethod.isEmpty()) return;
+        m_dgMethod->setCurrentIndex(i);
+        emit m_dgMethod->activated(i);
+        statusBar()->showMessage("Degas method proposed for the material: " + m_dgMethod->itemText(i), 6000);
     });
     m_dgPlanned = new QComboBox;
     m_dgPlanned->addItems({"Any free port", "Port 1", "Port 2", "Port 3"});
@@ -686,6 +711,8 @@ QWidget* MainWindow::buildAnalysis() {
     m_anName = new QLineEdit;
     m_anName->setPlaceholderText("Sample name");
     fv->addWidget(m_anName);
+    m_anMaterial = materialCombo();
+    fv->addWidget(formRow("Material", m_anMaterial));
     m_anMassBefore = massEdit();
     m_anMassBefore->setToolTip("Sample mass (g), weighed before degas.");
     fv->addWidget(formRow("Mass (g)", m_anMassBefore));
@@ -723,6 +750,7 @@ QWidget* MainWindow::buildAnalysis() {
         const bool found = m_session->findSample(m_anSample->currentData().toString(), &s);
         m_anName->setVisible(!found);
         m_anName->clear();
+        setMaterial(m_anMaterial, found ? s.material : QString());
         setMass(m_anMassBefore, found ? s.massBefore : NAN);
         setMass(m_anMassAfter, found ? s.massDegassed : NAN);
         m_anDegas->setText(found && s.degasEnd.isValid() ? s.degas.summary() + QStringLiteral(" · station %1").arg(s.station)
@@ -733,6 +761,19 @@ QWidget* MainWindow::buildAnalysis() {
         m_anMethod->setCurrentIndex(0);
         refreshAnalysisForm();
         (found ? static_cast<QWidget*>(m_anMassBefore) : m_anName)->setFocus();
+    });
+    connect(m_anMaterial, &QComboBox::activated, this, [this](int) {
+        // the analysis method that suits the material, from the standard ones
+        const QString want = material(m_anMaterial->currentData().toString()).analysisMethod;
+        for (const AnalysisMethod& m : AnalysisMethod::standards())
+            if (!want.isEmpty() && m.name == want) {
+                m_anEdited = m;
+                m_anHaveEdited = true;
+                m_anMethod->setItemText(0, m.name);
+                m_anMethod->setCurrentIndex(0);
+                refreshAnalysisForm();
+                statusBar()->showMessage("Analysis method proposed for the material: " + m.name, 6000);
+            }
     });
     connect(m_anMethod, &QComboBox::activated, this, [this](int i) {
         if (i > 0) {
@@ -1036,6 +1077,9 @@ QWidget* MainWindow::buildResults() {
     pv->addWidget(formRow("Points up to P/P0", spin(&m_mpHi, 0.05, 0.95, 2)));
     end();
     page();   // NLDFT
+    m_resMaterial = materialCombo();
+    connect(m_resMaterial, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    pv->addWidget(formRow("Material", m_resMaterial));
     m_nldftKernel = new ElideCombo;
     m_nldftKernel->addItem("Automatic (from the isotherm)", "auto");
     for (const QString& id : nldft::kernelIds()) m_nldftKernel->addItem(nldft::kernelTitle(id), id);
@@ -1429,7 +1473,8 @@ void MainWindow::refreshResultsList() {
     for (const Sample& s : m_session->samples(m_everyone->isChecked())) {
         if (!s.hasData()) continue;
         if (!q.isEmpty() && !s.name.contains(q, Qt::CaseInsensitive) && !s.id.contains(q) && !s.source.contains(q, Qt::CaseInsensitive) &&
-            !s.owner.contains(q, Qt::CaseInsensitive))
+            !s.owner.contains(q, Qt::CaseInsensitive) &&
+            !(!s.material.isEmpty() && material(s.material).title.contains(q, Qt::CaseInsensitive)))
             continue;
         const QString when = (s.end.isValid() ? s.end : s.start.isValid() ? s.start : s.created).toString("d MMM yyyy");
         auto* it = new QListWidgetItem(QStringLiteral("%1\n%2 · %3%4")
@@ -1483,6 +1528,7 @@ void MainWindow::selectResult(const QString& id, int tab) {
     m_mpHi->setValue(s.report.mpHi);
     m_nldftKernel->setCurrentIndex(std::max(0, m_nldftKernel->findData(s.report.nldftKernel)));
     m_nldftBranch->setCurrentIndex(std::max(0, m_nldftBranch->findData(s.report.nldftBranch)));
+    setMaterial(m_resMaterial, s.material);
     m_resLoading = false;
     refreshResult();
 }
@@ -1513,6 +1559,7 @@ void MainWindow::saveReportSettings() {
     r.mpHi = m_mpHi->value();
     r.nldftKernel = m_nldftKernel->currentData().toString();
     r.nldftBranch = m_nldftBranch->currentData().toString();
+    m_res.material = m_resMaterial->currentData().toString();
     QString e;
     Sample s = m_res;
     if (!m_session->saveSample(s, &e)) statusBar()->showMessage(e, 8000);
@@ -1736,7 +1783,8 @@ void MainWindow::refreshResult() {
     }
     m_report = computeReport(m_res);
     const Report& r = m_report;
-    m_resHead->setText(QStringLiteral("%1 · %2 g").arg(m_res.name, num(m_res.mass(), 4)));
+    m_resHead->setText(QStringLiteral("%1 · %2 g%3").arg(m_res.name, num(m_res.mass(), 4),
+                                                         m_res.material.isEmpty() ? QString() : " · " + material(m_res.material).title.section(',', 0, 0)));
     for (const auto& kv : resultRows(tab, false)) {
         const int i = m_resTable->rowCount();
         m_resTable->insertRow(i);
@@ -1910,6 +1958,7 @@ void MainWindow::startDegas() {
     const QString id = m_dgSample->currentData().toString();
     if (id.isEmpty() || !m_session->findSample(id, &s)) s = m_session->newSample(m_dgName->text());
     s.name = m_dgName->text().trimmed();
+    s.material = m_dgMaterial->currentData().toString();
     s.massBefore = massValue(m_dgMass);
     const DegasMethod chosen = DegasMethod::fromJson(m_dgMethod->currentData().toJsonObject());
     s.degas.stages.clear();
@@ -1958,6 +2007,7 @@ void MainWindow::startAnalysis() {
     }
     s.massBefore = massValue(m_anMassBefore);
     s.massDegassed = massValue(m_anMassAfter);
+    s.material = m_anMaterial->currentData().toString();
     if (!(s.mass() > 0)) {
         QMessageBox::warning(this, "Analysis", "Enter the sample mass in grams (e.g. 0.1500).");
         m_anMassBefore->setFocus();

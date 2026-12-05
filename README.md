@@ -4,11 +4,11 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Latest release: [0.5.1](https://github.com/ohlincha/libresorb/releases/latest)** (5 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.6.0](https://github.com/ohlincha/libresorb/releases/latest)** (5 December 2026): installers for Windows, macOS and Linux.
 
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
-## Status (0.5.1)
+## Status (0.6.0)
 
 - **Simulator: complete.** The built-in simulator runs everything, without an instrument: six degas stations
   (ramp, soak, cool down), three analysis ports (evacuation, free space, P0, the dosed points and desorption) and
@@ -42,6 +42,11 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   cross-validation (Results ▸ NLDFT; `calc --nldft KERNEL`). By default the kernel is chosen from the isotherm:
   silica cylinders when there is a hysteresis loop, carbon slits for type I. The kernels recover known distributions
   from their own isotherms but are not yet compared with published kernels or measured reference materials.
+- **Material (0.6):** optional, on the degas and analysis forms and in Results ▸ NLDFT: carbon, silica, oxide,
+  zeolite, MOF, clay, iron/Mn oxide, other mineral, cellulose, polymer. It proposes a degas and an analysis method,
+  chooses the NLDFT kernel family, and adds to the assessment what matters for the material (e.g. a degas too hot for
+  polymers, clays or iron oxides; CO2 for carbon ultramicropores; argon for zeolites). The list follows a survey of
+  the lab's 6167 archived analyses.
 
 ## The window
 

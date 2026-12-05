@@ -62,6 +62,9 @@ def dubinin(w0, e_kj, ext_area):     # type I: Dubinin–Radushkevich micropore 
     return f
 
 
+# material and degas (°C, °C/min, min) of each example
+MATERIAL = {'example-type-I-carbon': ('carbon', (200, 20, 120)), 'example-type-II-silica': ('silica', (200, 20, 120)), 'example-type-III-polymer': ('polymer', (60, 10, 150)), 'example-type-IVa-H1': ('silica', (200, 20, 120)), 'example-type-IVa-H2': ('silica', (200, 20, 120)), 'example-type-IVb-MCM': ('silica', (200, 20, 120)), 'example-pulp-low-area': ('cellulose', (110, 10, 180))}
+
 EXAMPLES = [
     ("example-type-I-carbon", "Type I: microporous carbon",
      "Micropores only: the uptake rises steeply below P/P0 0.01 and levels off. BET overstates the area; "
@@ -105,7 +108,10 @@ def main():
         sample = {
             "format": "libresorb-sample-1", "id": "", "name": name, "comment": comment + " Synthetic data (a model, "
             "not a measurement).", "source": "example", "status": "Imported",
+            "material": MATERIAL[slug][0],
             "mass": {"before_degas_g": mass},
+            "degas": {"method": {"name": "%d °C" % MATERIAL[slug][1][0], "stages": [
+                {"temp_C": MATERIAL[slug][1][0], "ramp_C_min": MATERIAL[slug][1][1], "soak_min": MATERIAL[slug][1][2]}]}},
             "analysis": {"method": {"name": "N2 isotherm (example)"}, "instrument": "example (synthetic)",
                          "points_columns": "P/P0, P mmHg, P0 mmHg, quantity cm3/g STP, time min, desorption",
                          "points": pts},

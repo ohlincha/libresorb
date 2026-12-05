@@ -236,7 +236,8 @@ QVector<DegasMethod> DegasMethod::standards() {
         return m;
     };
     return {one("120 °C, 2 h", 120, 10, 120), one("60 °C, 2.5 h (polymers, resins)", 60, 10, 150),
-            one("110 °C, 3 h", 110, 10, 180), one("200 °C, 2 h", 200, 20, 120), one("110 °C, 24 h", 110, 10, 1440)};
+            one("110 °C, 3 h", 110, 10, 180), one("200 °C, 2 h", 200, 20, 120), one("110 °C, 24 h", 110, 10, 1440),
+            one("30 °C, 24 h (iron oxides)", 30, 10, 1440)};
 }
 
 bool sameMethod(const QJsonObject& a, const QJsonObject& b) {
@@ -320,6 +321,7 @@ QJsonObject Sample::toJson() const {
             {"owner", owner},
             {"owner_folder", ownerSlug},
             {"comment", comment},
+            {"material", material},
             {"source", source},
             {"created", iso(created)},
             {"status", statusText(status)},
@@ -344,6 +346,7 @@ Sample Sample::fromJson(const QJsonObject& o) {
     s.owner = o["owner"].toString();
     s.ownerSlug = o["owner_folder"].toString();
     s.comment = o["comment"].toString();
+    s.material = o["material"].toString();
     s.source = o["source"].toString();
     s.created = fromIso(o["created"]);
     s.status = statusFromText(o["status"].toString());

@@ -1,5 +1,6 @@
 // The built-in simulator through the session: degas, then a whole analysis, saved after each point; the results
 // agree with the simulated material.
+#include "core/material.h"
 #include "core/report.h"
 #include "core/session.h"
 #include "core/simulator.h"
@@ -26,6 +27,20 @@ private slots:
         renamed.equilS = 10;
         QVERIFY(!sameMethod(renamed.toJson(), f.toJson()));
         QCOMPARE(DegasMethod::standards().first().stages.first().temp, 120.0);
+    }
+
+    void materialKinds() {   // every proposed method is a standard one; unknown ids fall back to "not specified"
+        QStringList degas, analysis;
+        for (const DegasMethod& m : DegasMethod::standards()) degas << m.name;
+        for (const AnalysisMethod& m : AnalysisMethod::standards()) analysis << m.name;
+        for (const MaterialKind& m : materials()) {
+            QVERIFY2(m.degasMethod.isEmpty() || degas.contains(m.degasMethod), qPrintable(m.id + ": " + m.degasMethod));
+            QVERIFY2(m.analysisMethod.isEmpty() || analysis.contains(m.analysisMethod), qPrintable(m.id + ": " + m.analysisMethod));
+        }
+        QVERIFY(sorb::material("no-such").id.isEmpty());
+        Sample s;
+        s.material = "carbon";
+        QCOMPARE(Sample::fromJson(s.toJson()).material, QString("carbon"));
     }
 
     void material() {

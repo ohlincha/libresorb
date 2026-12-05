@@ -5,8 +5,21 @@
  "comment": "Weak adsorbent–adsorbate interaction (BET C about 2): no clear monolayer, so the BET area is unreliable. Synthetic data (a model, not a measurement).",
  "source": "example",
  "status": "Imported",
+ "material": "polymer",
  "mass": {
   "before_degas_g": 0.503
+ },
+ "degas": {
+  "method": {
+   "name": "60 °C",
+   "stages": [
+    {
+     "temp_C": 60,
+     "ramp_C_min": 10,
+     "soak_min": 150
+    }
+   ]
+  }
  },
  "analysis": {
   "method": {

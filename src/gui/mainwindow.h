@@ -130,6 +130,7 @@ private:
     QStackedWidget* m_degasPage = nullptr;
     QComboBox *m_dgSample = nullptr, *m_dgMethod = nullptr, *m_dgPlanned = nullptr;
     QLineEdit* m_dgName = nullptr;
+    QComboBox *m_dgMaterial = nullptr, *m_anMaterial = nullptr, *m_resMaterial = nullptr;
     QLineEdit* m_dgMass = nullptr;
     QTableWidget* m_dgStages = nullptr;
     QLabel* m_dgRunLeft = nullptr;   // the remaining time, large

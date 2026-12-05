@@ -5,8 +5,21 @@
  "comment": "About 0.9 m²/g and 0.15 g in the tube, i.e. some 0.14 m² in all: below what N2 measures well (1–2 m² in the tube). The scatter is real for such samples: use more mass, or Kr. Synthetic data (a model, not a measurement).",
  "source": "example",
  "status": "Imported",
+ "material": "cellulose",
  "mass": {
   "before_degas_g": 0.1512
+ },
+ "degas": {
+  "method": {
+   "name": "110 °C",
+   "stages": [
+    {
+     "temp_C": 110,
+     "ramp_C_min": 10,
+     "soak_min": 180
+    }
+   ]
+  }
  },
  "analysis": {
   "method": {
