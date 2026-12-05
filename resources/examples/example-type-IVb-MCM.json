@@ -5,8 +5,21 @@
  "comment": "Pores below about 4 nm fill and empty reversibly: a step without a hysteresis loop. Synthetic data (a model, not a measurement).",
  "source": "example",
  "status": "Imported",
+ "material": "silica",
  "mass": {
   "before_degas_g": 0.035
+ },
+ "degas": {
+  "method": {
+   "name": "200 °C",
+   "stages": [
+    {
+     "temp_C": 200,
+     "ramp_C_min": 20,
+     "soak_min": 120
+    }
+   ]
+  }
  },
  "analysis": {
   "method": {

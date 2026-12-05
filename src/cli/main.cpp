@@ -4,6 +4,7 @@
 //        FILE: a sample (.json), a TriStar sample file (.SMP) or a CSV with columns P/P0, quantity (cm³/g STP)
 //              [, branch]; prints BET, Langmuir, t-plot, total pore volume and BJH
 //        [--nldft auto|carbon-slit-eq|carbon-slit-ads|silica-cyl-eq|silica-cyl-ads] [--nldft-branch adsorption|desorption]
+//        [--material carbon|silica|oxide|zeolite|mof|clay|iron-oxide|mineral|cellulose|polymer|other]
 //              adds the NLDFT pore-size distribution (also without --nldft when the isotherm suits it)
 //   LibreSorbCLI import FILE.SMP [--out SAMPLE.json]
 //   LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]
@@ -100,6 +101,7 @@ int main(int argc, char** argv) {
         }
         s.report.nldftKernel = opt(a, "--nldft", s.report.nldftKernel);
         s.report.nldftBranch = opt(a, "--nldft-branch", s.report.nldftBranch);
+        s.material = opt(a, "--material", s.material);
         const Report rep = computeReport(s);
         QJsonObject o = reportJson(s, rep);
         if (a.contains("--nldft") || rep.iupac.suited.contains("NLDFT")) o["nldft"] = nldftJson(computeNldft(s, rep));
@@ -142,6 +144,7 @@ int main(int argc, char** argv) {
         return print(o);
     }
     std::fputs("usage: LibreSorbCLI calc FILE [--bet LO HI] [--t-curve NAME] [--bjh adsorption|desorption] [--bjh-model halsey|harkins-jura|kjs] [--mass G]\n"
+               "                         [--nldft auto|KERNEL] [--nldft-branch adsorption|desorption] [--material ID]\n"
                "       LibreSorbCLI import FILE.SMP [--out SAMPLE.json]\n"
                "       LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]\n"
                "       LibreSorbCLI version\n",

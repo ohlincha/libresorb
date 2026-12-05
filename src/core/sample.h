@@ -126,6 +126,7 @@ Status statusFromText(const QString& s);
 
 struct Sample {
     QString id, name, owner, ownerSlug, comment, source;   // source: imported file name
+    QString material;         // material().id: "" not specified, "carbon", "silica", ...
     QDateTime created;
     Status status = Status::New;
     double tubeMass = NAN, massBefore = NAN, massDegassed = NAN;   // g

@@ -380,8 +380,16 @@ and its own t(x) from the 35 nm pore. m = 4k(0.995)/(ρ_l D).
   macroscopic Kelvin and Cohan values. At 4 nm they are 0.365 against 0.491 and 0.455 against 0.679. The gaps
   close for wide pores: at 24 nm, 0.905 against 0.915 and 0.945 against 0.954. Put the other way round, the
   Kelvin-based (BJH) analysis underestimates the size of a pore that condenses at a given x, by roughly
-  1–1.5 nm for pores of 4–12 nm. This is the known result of NLDFT for MCM-41-type silicas (Ravikovitch & Neimark), here
-  reproduced qualitatively; we did not compare with their tabulated values.
+  1–1.5 nm for pores of 4–12 nm. This is the known result of NLDFT for MCM-41-type silicas (Ravikovitch & Neimark).
+- **Comparison with Neimark & Ravikovitch, Micropor. Mesopor. Mater. 44–45 (2001) 697, Table 1 and Fig. 3**
+  (checked 2026-12-05): the fluid parameters (94.45 K, 0.3575 nm, d_HS 0.3575 nm, cut at 5σ), the wall
+  (ρ_S ε_sf/k = 22.53 K/Å² against our 15.3 nm⁻² × 147.3 K = 22.54 K/Å²; σ_sf 0.317 nm) and the diameter
+  convention (internal diameter = D − 0.276 nm) are theirs. Read off their Fig. 3 (by eye, about ±0.02), their
+  transitions lie 0.03–0.05 lower in P/P0 than ours: at 4 nm about 0.33 (equilibrium) and 0.42 (spinodal) against
+  our 0.365 and 0.455; at 6 nm 0.52 and 0.62 against 0.575 and 0.655; at 12 nm 0.76 and 0.85 against 0.795 and
+  0.865. The critical pore size (about 2 nm) agrees. Our kernel therefore gives pore sizes up to about 10 % smaller
+  than theirs at the same pressure; likely causes are the temperature (77.35 against 77.4 K), our P0 (the model's
+  own coexistence pressure) and the numerics of the spinodal. Not yet corrected.
 - **Mass balance:** m → 1 for wide pores, 1.002 at 35 nm. In narrow pores m is 1.04–1.09, smaller than in
   carbon slits.
 - **Monotonicity:** every column of both cylinder files increases with x (checked).

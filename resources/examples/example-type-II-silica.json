@@ -5,8 +5,21 @@
  "comment": "Unrestricted multilayer adsorption on a non-porous or macroporous solid: BET applies; BJH means little. Synthetic data (a model, not a measurement).",
  "source": "example",
  "status": "Imported",
+ "material": "silica",
  "mass": {
   "before_degas_g": 0.201
+ },
+ "degas": {
+  "method": {
+   "name": "200 °C",
+   "stages": [
+    {
+     "temp_C": 200,
+     "ramp_C_min": 20,
+     "soak_min": 120
+    }
+   ]
+  }
  },
  "analysis": {
   "method": {
