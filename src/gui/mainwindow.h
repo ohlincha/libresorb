@@ -89,6 +89,8 @@ private:
     void loadDegasMethods();
     void loadAnalysisMethods();
     void importSmp();
+    void importSmpFolder();
+    void importFiles(const QStringList& files);
     void loadExamples();
     void keepUsedMethod(const QString& kind, const QString& name, const QJsonObject& m);
     void exportCsv();
@@ -176,6 +178,13 @@ private:
     QComboBox *m_nldftKernel = nullptr, *m_nldftBranch = nullptr;
     QHash<QString, sorb::nldft::Result> m_nldftCache;   // per sample, kernel, branch and points
     const sorb::nldft::Result& nldftResult();
+    const sorb::nldft::Result& nldftFor(const sorb::Sample& s, const sorb::Report& r);
+    QStringList m_compare;                 // the samples selected together (2–8): overlays and the heat of adsorption
+    QVector<sorb::Sample> compareSamples() const;
+    void drawCompare(int tab);
+    QComboBox* m_fRef = nullptr;            // the f-ratio reference
+    sorb::Sample m_ref;                     // its data
+    bool loadRef();
     QStackedWidget* m_resSettings = nullptr;   // the settings of the plot shown
     sorb::Sample m_res;
     sorb::Report m_report;

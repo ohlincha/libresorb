@@ -102,6 +102,7 @@ struct ReportSettings {
     double asLo = 0.6, asHi = 1.0;      // alpha-s range fitted
     QString nldftKernel = "auto";            // see nldft::kernelIds(); "auto": from the isotherm (nldftKernelFor)
     QString nldftBranch = "adsorption";       // the isotherm branch inverted
+    QString fRatioRef;                  // id of the non-porous reference sample for the f-ratio
     QJsonObject toJson() const;
     static ReportSettings fromJson(const QJsonObject& o);
 };
