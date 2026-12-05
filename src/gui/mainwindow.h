@@ -88,6 +88,7 @@ private:
     void loadDegasMethods();
     void loadAnalysisMethods();
     void importSmp();
+    void loadExamples();
     void exportCsv();
     void exportPdf();
     void reportProblem();
