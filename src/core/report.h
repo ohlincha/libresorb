@@ -38,6 +38,10 @@ struct Report {
 Report computeReport(const Sample& s);
 // NLDFT pore-size distribution with the sample's kernel and branch (not part of computeReport: about a second)
 nldft::Result computeNldft(const Sample& s, const Report& r);
+// The kernel used: the sample's, or for "auto" one chosen from the isotherm. A hysteresis loop: silica cylinders
+// (adsorption-branch kernel on the adsorption branch, equilibrium on the desorption branch). No loop: carbon slits
+// for types I and I + II, silica cylinders (equilibrium) otherwise.
+QString nldftKernelFor(const Sample& s, const Report& r);
 QJsonObject reportJson(const Sample& s, const Report& r);   // for the command line and agents
 QJsonObject nldftJson(const nldft::Result& n);
 QByteArray isothermCsv(const Sample& s);
