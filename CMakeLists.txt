@@ -38,6 +38,9 @@ if(LIBRESORB_GUI)
   file(GLOB GUI_SOURCES CONFIGURE_DEPENDS src/gui/*.cpp src/gui/*.h)
   qt_add_executable(libresorb-gui WIN32 MACOSX_BUNDLE ${GUI_SOURCES})
   # the icon, the stylesheet, and the bundled fonts (Inter, JetBrains Mono: SIL Open Font License 1.1)
+  # synthetic example samples (File ▸ Load example samples), written by tools/make_examples.py
+  file(GLOB EXAMPLE_FILES CONFIGURE_DEPENDS resources/examples/*.json)
+  qt_add_resources(libresorb-gui examples PREFIX "/" BASE resources FILES ${EXAMPLE_FILES})
   qt_add_resources(libresorb-gui icon PREFIX "/" BASE resources FILES resources/icon.png resources/icon-small.png resources/theme.qss
                    resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
                    resources/fonts/Inter-Bold.ttf resources/fonts/JetBrainsMono-Regular.ttf

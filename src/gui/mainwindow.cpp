@@ -38,6 +38,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpressionValidator>
+#include <QSet>
 #include <QSettings>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -193,6 +194,7 @@ void MainWindow::setTheme(const QString& name, bool save) {
 void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu("&File");
     file->addAction("Import sample files (.SMP)…", this, &MainWindow::importSmp);
+    file->addAction("Load example samples", this, &MainWindow::loadExamples);
     file->addAction("Export results (CSV)…", this, &MainWindow::exportCsv);
     file->addAction("Export report (PDF)…", this, &MainWindow::exportPdf);
     file->addSeparator();
@@ -1911,6 +1913,34 @@ void MainWindow::importSmp() {
     if (!last.isEmpty()) selectResult(last);
     statusBar()->showMessage(QStringLiteral("%1 file%2 imported").arg(ok).arg(ok == 1 ? "" : "s"), 6000);
     if (!bad.isEmpty()) QMessageBox::warning(this, "Import", "Not imported:\n" + bad.join("\n"));
+}
+
+void MainWindow::loadExamples() {
+    // synthetic isotherms, one per IUPAC type and a low-area pulp, copied into the user's samples once
+    QSet<QString> have;
+    for (const Sample& s : m_session->samples())
+        if (s.source == "example") have << s.name;
+    const QDir dir(":/examples");
+    int n = 0;
+    QString first;
+    for (const QString& f : dir.entryList({"*.json"}, QDir::Files, QDir::Name)) {
+        QString e;
+        Sample s = Sample::fromJson(readJson(dir.filePath(f), &e));
+        if (s.points.isEmpty() || have.contains(s.name)) continue;
+        s.id.clear();
+        s.path.clear();
+        s.owner = m_session->userName().isEmpty() ? QStringLiteral("Guest") : m_session->userName();
+        s.ownerSlug = m_session->userSlug();
+        s.created = QDateTime::currentDateTime();
+        s.note("Example sample loaded: synthetic data, not a measurement");
+        if (m_session->saveSample(s, &e) && first.isEmpty()) first = s.id;
+        n += e.isEmpty();
+    }
+    showView(2);
+    refreshResultsList();
+    if (!first.isEmpty()) selectResult(first);
+    statusBar()->showMessage(n ? QStringLiteral("%1 example samples added to your samples").arg(n)
+                               : QStringLiteral("The example samples are already in your samples"), 6000);
 }
 
 void MainWindow::exportCsv() {
