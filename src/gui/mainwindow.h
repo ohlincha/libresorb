@@ -89,6 +89,7 @@ private:
     void loadAnalysisMethods();
     void importSmp();
     void loadExamples();
+    void keepUsedMethod(const QString& kind, const QString& name, const QJsonObject& m);
     void exportCsv();
     void exportPdf();
     void reportProblem();

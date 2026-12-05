@@ -185,11 +185,15 @@ void AnalysisMethod::addSurfaceAreaPoints(QVector<TablePoint>* t) {
 }
 
 void AnalysisMethod::addPoreSizePoints(QVector<TablePoint>* t) {
-    for (double x : {0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.93, 0.95, 0.97, 0.98, 0.99})
+    // the lab's standard table (90 % of 6167 archived analyses): adsorption to 0.995, desorption to 0.05
+    for (double x : {0.3198, 0.3583, 0.3969, 0.4354, 0.474, 0.5125, 0.551, 0.5896, 0.6281, 0.6667, 0.7052, 0.7245, 0.7438,
+                     0.763, 0.7823, 0.8016, 0.8208, 0.8401, 0.8594, 0.8786, 0.8979, 0.9172, 0.9365, 0.9413, 0.9461, 0.9509,
+                     0.9557, 0.9754})
         t->append({x, false, x <= 0.6 ? QStringList{"t", "BJH"} : QStringList{"BJH"}});
     t->append({0.995, false, {"TPV", "BJH"}});
-    for (double x : {0.99, 0.98, 0.97, 0.95, 0.93, 0.90, 0.85, 0.80, 0.75, 0.70, 0.65, 0.60, 0.55, 0.50, 0.45, 0.42,
-                     0.40, 0.35, 0.30, 0.25, 0.20, 0.15})
+    for (double x : {0.9852, 0.9754, 0.9655, 0.9557, 0.9461, 0.9365, 0.9172, 0.8979, 0.8786, 0.8594, 0.8401, 0.8208, 0.8016,
+                     0.7823, 0.763, 0.7438, 0.7245, 0.7052, 0.6859, 0.6667, 0.6281, 0.5896, 0.551, 0.5125, 0.474, 0.4354,
+                     0.3969, 0.3583, 0.3198, 0.2812, 0.2427, 0.2042, 0.1656, 0.1271, 0.0885, 0.05})
         t->append({x, true, {"BJH"}});
 }
 
@@ -197,7 +201,7 @@ AnalysisMethod AnalysisMethod::betSixPoint() {
     AnalysisMethod m;
     m.name = "N2 BET surface area";
     m.table.clear();
-    addSurfaceAreaPoints(&m.table);
+    for (int i = 0; i <= 10; ++i) m.table.append({0.05 + 0.025 * i, false, {"BET", "t"}});
     return m;
 }
 
@@ -205,10 +209,41 @@ AnalysisMethod AnalysisMethod::fullIsotherm() {
     AnalysisMethod m;
     m.name = "N2 isotherm, adsorption and desorption";
     m.table.clear();
-    m.table.append({0.01, false, {}});
-    addSurfaceAreaPoints(&m.table);
+    for (double x : {0.05, 0.0885, 0.1078, 0.1271, 0.1464, 0.1656, 0.1849, 0.2042, 0.2234, 0.2427, 0.262, 0.2812})
+        m.table.append({x, false, {"BET", "t"}});
     addPoreSizePoints(&m.table);
     return m;
+}
+
+AnalysisMethod AnalysisMethod::micropores() {
+    AnalysisMethod m = fullIsotherm();
+    m.name = "N2 micropores and isotherm (from P/P0 0.003)";
+    m.leakTest = true;
+    m.table.insert(0, {0.0315, false, {"t"}});
+    m.table.insert(0, {0.0129, false, {}});
+    m.table.insert(0, {0.0065, false, {}});
+    m.table.insert(0, {0.0032, false, {}});
+    return m;
+}
+
+QVector<AnalysisMethod> AnalysisMethod::standards() { return {fullIsotherm(), betSixPoint(), micropores()}; }
+
+QVector<DegasMethod> DegasMethod::standards() {
+    auto one = [](const QString& name, double temp, double rate, double soak) {
+        DegasMethod m;
+        m.name = name;
+        m.stages = {{temp, rate, soak}};
+        return m;
+    };
+    return {one("120 °C, 2 h", 120, 10, 120), one("60 °C, 2.5 h (polymers, resins)", 60, 10, 150),
+            one("110 °C, 3 h", 110, 10, 180), one("200 °C, 2 h", 200, 20, 120), one("110 °C, 24 h", 110, 10, 1440)};
+}
+
+bool sameMethod(const QJsonObject& a, const QJsonObject& b) {
+    QJsonObject x = a, y = b;
+    x.remove("name");
+    y.remove("name");
+    return x == y;
 }
 
 // ---------------------------------------------------------------- report settings

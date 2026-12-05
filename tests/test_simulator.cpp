@@ -13,6 +13,21 @@ using namespace sorb;
 class TestSimulator : public QObject {
     Q_OBJECT
 private slots:
+    void standardMethods() {   // the lab's tables (archive survey) are usable and recognised whatever their name
+        const AnalysisMethod f = AnalysisMethod::fullIsotherm();
+        QCOMPARE(f.adsorptionPoints(), 41);
+        QCOMPARE(f.desorptionPoints(), 36);
+        QCOMPARE(AnalysisMethod::betSixPoint().adsorptionPoints(), 11);
+        QCOMPARE(AnalysisMethod::micropores().adsorptionPoints(), 45);
+        for (const AnalysisMethod& m : AnalysisMethod::standards()) QVERIFY2(m.check().isEmpty(), qPrintable(m.name + ": " + m.check()));
+        AnalysisMethod renamed = f;
+        renamed.name = "mine";
+        QVERIFY(sameMethod(renamed.toJson(), f.toJson()));
+        renamed.equilS = 10;
+        QVERIFY(!sameMethod(renamed.toJson(), f.toJson()));
+        QCOMPARE(DegasMethod::standards().first().stages.first().temp, 120.0);
+    }
+
     void material() {
         const Material a = Material::fromName("hemp-07"), b = Material::fromName("hemp-07"), c = Material::fromName("kraft-ref");
         QCOMPARE(a.area, b.area);

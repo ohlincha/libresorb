@@ -25,6 +25,8 @@ struct DegasMethod {
     QString summary() const;   // "120 °C, 120 min" or "2 stages: 60 °C 150 min, 120 °C 45 min"
     QJsonObject toJson() const;
     static DegasMethod fromJson(const QJsonObject& o);
+    // the lab's most used degas programmes (survey of 6167 archived sample files, 2026-12-05)
+    static QVector<DegasMethod> standards();
 };
 
 struct Adsorptive {
@@ -73,8 +75,10 @@ struct AnalysisMethod {
     QString check() const;           // "" when the table is usable, else what is wrong
     QJsonObject toJson() const;
     static AnalysisMethod fromJson(const QJsonObject& o);
-    static AnalysisMethod betSixPoint();
-    static AnalysisMethod fullIsotherm();   // adsorption and desorption for BJH, 0.995 for total pore volume
+    static AnalysisMethod betSixPoint();    // BET only: 11 points 0.05–0.30
+    static AnalysisMethod fullIsotherm();   // the lab's standard table: 41 adsorption points 0.05–0.995, 36 desorption
+    static AnalysisMethod micropores();     // the standard table with low-pressure points from 0.0032
+    static QVector<AnalysisMethod> standards();
     static void addSurfaceAreaPoints(QVector<TablePoint>* t);
     static void addPoreSizePoints(QVector<TablePoint>* t);
 };
@@ -163,5 +167,7 @@ bool saveJson(const QString& path, const QJsonObject& o, QString* error);
 QJsonObject readJson(const QString& path, QString* error = nullptr);
 QVector<Named<DegasMethod>> listDegasMethods(const QString& dataRoot, const QString& slug);
 QVector<Named<AnalysisMethod>> listAnalysisMethods(const QString& dataRoot, const QString& slug);
+// Same settings, whatever the name
+bool sameMethod(const QJsonObject& a, const QJsonObject& b);
 
 }  // namespace sorb
