@@ -108,7 +108,7 @@ QWidget* formRow(const QString& name, QWidget* w) {
 }
 QString num(double v, int dec) { return std::isfinite(v) ? QString::number(v, 'f', dec) : QStringLiteral("–"); }
 // the Results tabs
-enum ResTab { TabIsotherm, TabBet, TabLangmuir, TabTplot, TabAlphaS, TabBjh, TabDubinin, TabMp, TabLog, TabCount };
+enum ResTab { TabIsotherm, TabBet, TabLangmuir, TabTplot, TabAlphaS, TabBjh, TabDubinin, TabMp, TabNldft, TabLog, TabCount };
 }  // namespace
 
 // ---------------------------------------------------------------- construction
@@ -851,7 +851,7 @@ QWidget* MainWindow::buildResults() {
     sl->setSpacing(2);
     m_resTabs = new QButtonGroup(this);
     int i = 0;
-    for (const char* t : {"Isotherm", "BET", "Langmuir", "t-plot", "αs", "BJH", "Dubinin", "MP", "Log"}) {
+    for (const char* t : {"Isotherm", "BET", "Langmuir", "t-plot", "αs", "BJH", "Dubinin", "MP", "NLDFT", "Log"}) {
         auto* b = new QPushButton(t);
         b->setProperty("seg", true);
         b->setProperty("compact", true);
@@ -1034,6 +1034,19 @@ QWidget* MainWindow::buildResults() {
     page();   // MP
     pv->addWidget(formRow("Thickness curve", curves(&m_mpCurve)));
     pv->addWidget(formRow("Points up to P/P0", spin(&m_mpHi, 0.05, 0.95, 2)));
+    end();
+    page();   // NLDFT
+    m_nldftKernel = new ElideCombo;
+    for (const QString& id : nldft::kernelIds()) m_nldftKernel->addItem(nldft::kernelTitle(id), id);
+    m_nldftKernel->setToolTip("N2 at 77 K. Equilibrium kernels go with the desorption branch (or with isotherms "
+                              "without hysteresis); adsorption-branch kernels with the adsorption branch.");
+    connect(m_nldftKernel, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    pv->addWidget(formRow("Kernel", m_nldftKernel));
+    m_nldftBranch = new QComboBox;
+    m_nldftBranch->addItem("Adsorption", "adsorption");
+    m_nldftBranch->addItem("Desorption", "desorption");
+    connect(m_nldftBranch, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    pv->addWidget(formRow("Branch", m_nldftBranch));
     end();
     page();   // log
     end();
@@ -1467,6 +1480,8 @@ void MainWindow::selectResult(const QString& id, int tab) {
     m_dubBeta->setValue(s.report.dubBeta);
     m_mpCurve->setCurrentIndex(std::max(0, m_mpCurve->findData(s.report.mpCurve)));
     m_mpHi->setValue(s.report.mpHi);
+    m_nldftKernel->setCurrentIndex(std::max(0, m_nldftKernel->findData(s.report.nldftKernel)));
+    m_nldftBranch->setCurrentIndex(std::max(0, m_nldftBranch->findData(s.report.nldftBranch)));
     m_resLoading = false;
     refreshResult();
 }
@@ -1495,6 +1510,8 @@ void MainWindow::saveReportSettings() {
     r.dubBeta = m_dubBeta->value();
     r.mpCurve = m_mpCurve->currentData().toString();
     r.mpHi = m_mpHi->value();
+    r.nldftKernel = m_nldftKernel->currentData().toString();
+    r.nldftBranch = m_nldftBranch->currentData().toString();
     QString e;
     Sample s = m_res;
     if (!m_session->saveSample(s, &e)) statusBar()->showMessage(e, 8000);
@@ -1505,7 +1522,7 @@ void MainWindow::saveReportSettings() {
 // all: every method (the PDF report)
 // what the isotherm's type says about the tab's method; methods not suited to it are dimmed in the tab bar
 void MainWindow::updateAdvice(int tab) {
-    static const char* names[] = {"Isotherm", "BET", "Langmuir", "t-plot", "αs", "BJH", "Dubinin", "MP", "Log"};
+    static const char* names[] = {"Isotherm", "BET", "Langmuir", "t-plot", "αs", "BJH", "Dubinin", "MP", "NLDFT", "Log"};
     const Report& r = m_report;
     const calc::Classification& k = r.iupac;
     for (int i = 0; i < TabCount; ++i) {
@@ -1549,6 +1566,24 @@ void MainWindow::updateAdvice(int tab) {
         text = QStringLiteral("The loop closes abruptly at P/P0 %1, the cavitation limit: the desorption peak near 4 nm is "
                               "not a pore size. Use the adsorption branch.").arg(r.closure.closeX, 0, 'f', 2);
         level = "warn";
+    } else if (tab == TabNldft) {
+        const bool des = m_res.report.nldftBranch == "desorption", adsKernel = m_res.report.nldftKernel.endsWith("-ads");
+        const bool loop = !r.iupac.hysteresis.isEmpty() && r.iupac.hysteresis != "none";
+        if (des && r.closure.forced) {
+            text = QStringLiteral("The loop closes at the cavitation limit (P/P0 %1): the desorption branch gives no pore size "
+                                  "there. Use the adsorption branch with an adsorption-branch kernel.").arg(r.closure.closeX, 0, 'f', 2);
+            level = "warn";
+        } else if (des && adsKernel) {
+            text = "The desorption branch goes with an equilibrium kernel.";
+            level = "warn";
+        } else if (!des && !adsKernel && loop) {
+            text = "With a hysteresis loop, the adsorption branch goes with an adsorption-branch kernel; the equilibrium "
+                   "kernel goes with the desorption branch.";
+            level = "warn";
+        } else {
+            text = "Kernels for smooth, homogeneous walls (N2, 77 K): layering steps can give artefacts near 1 nm. "
+                   "Smoothing chosen by generalised cross-validation.";
+        }
     } else if (tab == TabBjh && m_res.report.bjhCurve == "kjs") {
         const bool des = m_res.report.bjhBranch != "adsorption";
         text = QStringLiteral("KJS is calibrated on the adsorption branch of MCM-41 silicas for pores of about 2–6.5 nm%1.")
@@ -1612,6 +1647,18 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
     if (tab == TabDubinin) dubinin(astakhov ? r.da : r.dr, astakhov ? "DA" : "DR");
     if (tab == TabMp) mp();
     if (tab == TabAlphaS) alpha();
+    if (tab == TabNldft) {
+        const nldft::Result& n = const_cast<MainWindow*>(this)->nldftResult();
+        if (!n.ok) {
+            row("NLDFT", n.error.isEmpty() ? QStringLiteral("–") : n.error);
+        } else {
+            row("NLDFT pore volume", unit(n.volume, 4, "cm³/g"));
+            row("Micropores (below 2 nm)", unit(n.microVolume, 4, "cm³/g"));
+            row("Mesopores (2–50 nm)", unit(n.mesoVolume, 4, "cm³/g"));
+            row("Pore wall area", unit(n.area, 1, "m²/g"));
+            row("Mode", unit(n.modeNm, 2, "nm"));
+        }
+    }
     if (r.bet.ok) {
         row("BET surface area", QStringLiteral("%1 ± %2 m²/g").arg(r.bet.area, 0, 'f', 2).arg(r.bet.areaErr, 0, 'f', 2));
         row("BET C", num(r.bet.c, 1));
@@ -1640,6 +1687,19 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
     }
     row("Points", QStringLiteral("%1 ads. · %2 des.").arg(r.adsX.size()).arg(r.desX.size()));
     return out;
+}
+
+const nldft::Result& MainWindow::nldftResult() {
+    const Point last = m_res.points.isEmpty() ? Point() : m_res.points.last();
+    const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6").arg(m_res.id, m_res.report.nldftKernel, m_res.report.nldftBranch)
+                            .arg(m_res.points.size()).arg(last.n, 0, 'g', 12).arg(m_res.mass(), 0, 'g', 12);
+    auto it = m_nldftCache.find(key);
+    if (it == m_nldftCache.end()) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        it = m_nldftCache.insert(key, computeNldft(m_res, m_report));
+        QApplication::restoreOverrideCursor();
+    }
+    return it.value();
 }
 
 void MainWindow::refreshResult() {
@@ -1805,6 +1865,21 @@ void MainWindow::refreshResult() {
         m_resPlot->setPlaceholder("No BJH result: the branch needs at least three points with condensation.");
         m_resPlot->setSeries({a});
         if (r.bjh.ok) m_resFit->setText(QStringLiteral("%1 · %2 intervals").arg(m_bjhBranch->currentText()).arg(r.bjh.rows.size()));
+        break;
+    }
+    case TabNldft: {
+        const nldft::Result& n = nldftResult();
+        a.label = "dV/dlog(w)";
+        for (int j = 0; j < n.w.size(); ++j) a.pts << QPointF(n.w[j], n.f[j]);
+        a.markers = false;
+        m_resPlot->setLogX(true);
+        m_resPlot->setLabels(m_res.report.nldftKernel.startsWith("silica") ? "Pore diameter (nm)" : "Pore width (nm)", "dV/dlog(w) (cm³/g)");
+        m_resPlot->setPlaceholder(n.error.isEmpty() ? QStringLiteral("No NLDFT result.") : n.error);
+        m_resPlot->setSeries(n.ok ? QVector<XYPlot::Series>{a} : QVector<XYPlot::Series>{});
+        if (n.ok)
+            m_resFit->setText(QStringLiteral("%1 · %2 · %3 points · λ %4 · fit ±%5 cm³/g")
+                                  .arg(nldft::kernelTitle(n.kernel), m_nldftBranch->currentText().toLower())
+                                  .arg(n.points).arg(n.lambda, 0, 'g', 2).arg(n.residual / std::sqrt(std::max(1, n.points)), 0, 'f', 2));
         break;
     }
     case TabLog: {

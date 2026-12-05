@@ -254,7 +254,7 @@ QJsonObject ReportSettings::toJson() const {
             {"tpv_at", tpvAt}, {"dubinin", dubKind}, {"dubinin_from", dubLo}, {"dubinin_to", dubHi},
             {"astakhov_optimise", daOptimise}, {"astakhov_exponent", daExponent}, {"dubinin_beta", dubBeta},
             {"mp_curve", mpCurve}, {"mp_to", mpHi}, {"alpha_s_curve", asCurve}, {"alpha_s_from", asLo},
-            {"alpha_s_to", asHi}};
+            {"alpha_s_to", asHi}, {"nldft_kernel", nldftKernel}, {"nldft_branch", nldftBranch}};
 }
 
 ReportSettings ReportSettings::fromJson(const QJsonObject& o) {
@@ -280,6 +280,8 @@ ReportSettings ReportSettings::fromJson(const QJsonObject& o) {
     r.asCurve = o["alpha_s_curve"].toString(r.asCurve);
     r.asLo = num(o, "alpha_s_from", r.asLo);
     r.asHi = num(o, "alpha_s_to", r.asHi);
+    r.nldftKernel = o["nldft_kernel"].toString(r.nldftKernel);
+    r.nldftBranch = o["nldft_branch"].toString(r.nldftBranch);
     return r;
 }
 

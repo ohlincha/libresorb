@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreSorb VERSION 0.4.0 LANGUAGES CXX)
+project(LibreSorb VERSION 0.5.0 LANGUAGES CXX)
 
 # LibreSorb: gas sorption (TriStar 3000 analyser, SmartPrep degasser).
 # Layout:  src/core  library: calculations, samples and methods, .SMP import, the simulator, the serial drivers (Qt Core, SerialPort)
@@ -28,6 +28,9 @@ file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h)
 add_library(libresorb_core STATIC ${CORE_SOURCES})
 target_include_directories(libresorb_core PUBLIC src)
 target_link_libraries(libresorb_core PUBLIC Qt6::Core Qt6::Network Qt6::SerialPort)
+# NLDFT kernels (our own, tools/nldft): read at run time from the resources
+file(GLOB KERNEL_FILES CONFIGURE_DEPENDS resources/kernels/*.csv)
+qt_add_resources(libresorb_core kernels PREFIX "/" BASE resources FILES ${KERNEL_FILES})
 
 add_executable(libresorb-cli src/cli/main.cpp)
 target_link_libraries(libresorb-cli PRIVATE libresorb_core)

@@ -7,6 +7,7 @@
 #include "core/report.h"
 #include "core/sample.h"
 
+#include <QHash>
 #include <QMainWindow>
 #include <QPointer>
 
@@ -171,6 +172,9 @@ private:
     QDoubleSpinBox *m_tpvAt = nullptr, *m_asLo = nullptr, *m_asHi = nullptr, *m_dubLo = nullptr, *m_dubHi = nullptr,
                    *m_daExp = nullptr, *m_dubBeta = nullptr, *m_mpHi = nullptr;
     QCheckBox* m_daOpt = nullptr;
+    QComboBox *m_nldftKernel = nullptr, *m_nldftBranch = nullptr;
+    QHash<QString, sorb::nldft::Result> m_nldftCache;   // per sample, kernel, branch and points
+    const sorb::nldft::Result& nldftResult();
     QStackedWidget* m_resSettings = nullptr;   // the settings of the plot shown
     sorb::Sample m_res;
     sorb::Report m_report;

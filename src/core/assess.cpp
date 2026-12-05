@@ -356,24 +356,24 @@ Classification classify(const QVector<double>& ax, const QVector<double>& an, co
 
     const QString t = k.type;
     if (t.startsWith("I") && !t.startsWith("IV") && t != "II" && t != "III" && t != "I + II") {   // I, Ia, Ib
-        k.suited << "BET" << "t-plot" << "αs" << "Dubinin";
+        k.suited << "BET" << "t-plot" << "αs" << "Dubinin" << "NLDFT";
         k.notSuited << "BJH";
         k.notes << "BET: use a range that meets the ISO 9277 criteria (BET tab).";
     } else if (t == "I + II") {
-        k.suited << "BET" << "t-plot" << "αs" << "Dubinin";
+        k.suited << "BET" << "t-plot" << "αs" << "Dubinin" << "NLDFT";
         k.notSuited << "Langmuir";
         k.notes << "BET: use a range that meets the ISO 9277 criteria (BET tab).";
     } else if (t == "II") {
         k.suited << "BET" << "t-plot" << "αs";
         k.notSuited << "Langmuir" << "Dubinin" << "MP";
-        if (loopSig) k.suited << "BJH";   // condensation in mesopores or wide pores: the adsorption branch is usable
-        else k.notSuited << "BJH";
+        if (loopSig) k.suited << "BJH" << "NLDFT";   // condensation in mesopores or wide pores: the adsorption branch is usable
+        else k.notSuited << "BJH" << "NLDFT";
     } else if (t == "III") {
         k.suited << "t-plot";
-        k.notSuited << "BET" << "Langmuir" << "BJH" << "Dubinin" << "MP";
+        k.notSuited << "BET" << "Langmuir" << "BJH" << "Dubinin" << "MP" << "NLDFT";
         k.notes << "BET is not reliable with C below about 2.";
     } else if (t.startsWith("IV")) {
-        k.suited << "BET" << "BJH" << "t-plot" << "αs";
+        k.suited << "BET" << "BJH" << "NLDFT" << "t-plot" << "αs";
         k.notSuited << "Langmuir" << "Dubinin" << "MP";
     } else if (t == "V") {
         k.suited << "BJH";

@@ -17,6 +17,7 @@
 LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]
 LibreSorbCLI calc FILE [--bet LO HI] [--t-curve harkins-jura|halsey|broekhoff-de-boer|stsa|kjs] [--bjh adsorption|desorption]
                   [--bjh-model halsey|harkins-jura|kjs] [--mass G]
+                  [--nldft carbon-slit-eq|carbon-slit-ads|silica-cyl-eq|silica-cyl-ads] [--nldft-branch adsorption|desorption]
 LibreSorbCLI import FILE.SMP [--out FILE.json]
 LibreSorbCLI version
 ```
@@ -42,12 +43,13 @@ LibreSorbCLI version
 | `alpha_s` | `external_area_m2_g`, `micropore_volume_cm3_g`, `r`, `points` |
 | `dubinin_radushkevich` | `micropore_volume_cm3_g`, `micropore_volume_err_cm3_g`, `area_m2_g`, `energy_kj_mol`, `capacity_cm3_g_stp`, `exponent`, `r`, `points` |
 | `dubinin_astakhov` | as above, plus `modal_width_nm`, `mean_width_nm`, `max_dv_dw_cm3_g_nm` |
+| `nldft` | (with `--nldft`, or when the assessment lists NLDFT as suited) `kernel`, `kernel_title`, `pore_volume_cm3_g`, `micropore_volume_cm3_g` (below 2 nm), `mesopore_volume_cm3_g` (2–50 nm), `surface_area_m2_g`, `mode_nm`, `lambda`, `lambda_by_gcv`, `residual_cm3_g`, `points`, `distribution` (rows of `distribution_columns`) |
 | `mp` | `micropore_volume_cm3_g`, `micropore_area_m2_g`, `remaining_area_m2_g` |
 | `assessment` | list of `{action, text}`: findings (`action` false) and what to do (`action` true) |
 | `iupac` | `type` (I, Ia, Ib, II, III, IVa, IVb, V, "I + II"), `hysteresis` (H1–H5, `none`, or empty without desorption), `reading`, `tentative`, `suited`, `not_suited`, `notes` |
 | `hysteresis_loop` | `present`, `closes_at`, `forced_closure` (cavitation limit), `open` (never closes) |
 | `bet_iso9277` | `criteria_met`, `criteria_failed` ("2, 4"), `ranges_meeting`, `suggested_from`, `suggested_to`, `suggested_area_m2_g`, `suggested_c`, `suggested_points` |
-| `settings` | the fit ranges and choices used: `bet_from`, `bet_to`, `t_curve`, `t_from_A`, `t_to_A`, `tpv_at`, `bjh_branch`, `bjh_curve`, `bjh_from_nm`, `bjh_to_nm`, `alpha_s_curve`, `alpha_s_from`, `alpha_s_to`, `dubinin`, `dubinin_from`, `dubinin_to`, `dubinin_beta`, `astakhov_optimise`, `astakhov_exponent`, `mp_curve`, `mp_to` |
+| `settings` | the fit ranges and choices used: `bet_from`, `bet_to`, `t_curve`, `t_from_A`, `t_to_A`, `tpv_at`, `bjh_branch`, `bjh_curve`, `bjh_from_nm`, `bjh_to_nm`, `alpha_s_curve`, `alpha_s_from`, `alpha_s_to`, `dubinin`, `dubinin_from`, `dubinin_to`, `dubinin_beta`, `astakhov_optimise`, `astakhov_exponent`, `mp_curve`, `mp_to`, `nldft_kernel`, `nldft_branch` |
 
 Conventions (as the analyser's own reports): N₂ cross-section 0.162 nm², molar volume 22 414 cm³ STP,
 liquid-density conversion 0.0015468, Kelvin adsorbate factor 9.53 Å; BJH on desorption includes the top
