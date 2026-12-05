@@ -3,6 +3,7 @@
 // volume, BJH. Recalculated whenever a setting changes; the raw data never change.
 #include "core/assess.h"
 #include "core/calc.h"
+#include "core/nldft.h"
 #include "core/sample.h"
 
 #include <QJsonObject>
@@ -35,7 +36,10 @@ struct Report {
 };
 
 Report computeReport(const Sample& s);
+// NLDFT pore-size distribution with the sample's kernel and branch (not part of computeReport: about a second)
+nldft::Result computeNldft(const Sample& s, const Report& r);
 QJsonObject reportJson(const Sample& s, const Report& r);   // for the command line and agents
+QJsonObject nldftJson(const nldft::Result& n);
 QByteArray isothermCsv(const Sample& s);
 QByteArray reportCsv(const Sample& s, const Report& r);     // summary, then the isotherm, then the BJH table
 

@@ -4,11 +4,11 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Latest release: [0.4.0](https://github.com/ohlincha/libresorb/releases/latest)** (5 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.5.0](https://github.com/ohlincha/libresorb/releases/latest)** (5 December 2026): installers for Windows, macOS and Linux.
 
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
-## Status (0.4.0)
+## Status (0.5.0)
 
 - **Simulator: complete.** The built-in simulator runs everything, without an instrument: six degas stations
   (ramp, soak, cool down), three analysis ports (evacuation, free space, P0, the dosed points and desorption) and
@@ -37,6 +37,10 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   the five most used degas programmes. A method used for the first time is kept in the user's own methods.
 - **Example samples (0.4):** File ▸ Load example samples adds synthetic isotherms, one per IUPAC type and a
   low-area pulp, to look around the results and the assessment without an instrument.
+- **NLDFT (0.5):** pore-size distributions from our own N2 (77 K) kernels: carbon slit pores and silica
+  cylindrical pores, each for the equilibrium and the adsorption branch, with the smoothing chosen by generalised
+  cross-validation (Results ▸ NLDFT; `calc --nldft KERNEL`). The kernels recover known distributions from their own
+  isotherms but are not yet compared with published kernels or measured reference materials.
 
 ## The window
 
@@ -86,6 +90,7 @@ load it from your own installation (you will give the file's location under Admi
 ```
 LibreSorbCLI simulate --name test --method full              # a simulated degas and analysis, results as JSON
 LibreSorbCLI calc sample.smp --bet 0.05 0.30 --bjh adsorption   # results from a sample file (.smp, .json, or a CSV of P/P0, quantity)
+LibreSorbCLI calc sample.smp --nldft silica-cyl-ads              # with an NLDFT pore-size distribution
 LibreSorbCLI import sample.smp --out sample.json             # a sample file as LibreSorb's own sample
 ```
 

@@ -206,6 +206,29 @@ Report computeReport(const Sample& s) {
 
 static QJsonValue jv(double v) { return std::isnan(v) || std::isinf(v) ? QJsonValue() : QJsonValue(v); }
 
+nldft::Result computeNldft(const Sample& s, const Report& r) {
+    const nldft::Kernel* k = nldft::builtinKernel(s.report.nldftKernel);
+    if (!k) {
+        nldft::Result e;
+        e.kernel = s.report.nldftKernel;
+        e.error = "No such kernel: " + s.report.nldftKernel;
+        return e;
+    }
+    const bool des = s.report.nldftBranch == "desorption";
+    return nldft::invert(*k, des ? r.desX : r.adsX, des ? r.desN : r.adsN);
+}
+
+QJsonObject nldftJson(const nldft::Result& n) {
+    if (!n.ok) return {{"kernel", n.kernel}, {"error", n.error}};
+    QJsonArray dist;
+    for (int j = 0; j < n.w.size(); ++j) dist.append(QJsonArray{n.w[j], n.f[j], n.V[j], n.A[j]});
+    return {{"kernel", n.kernel}, {"kernel_title", nldft::kernelTitle(n.kernel)}, {"points", n.points},
+            {"lambda", n.lambda}, {"lambda_by_gcv", n.lambdaAuto}, {"residual_cm3_g", n.residual},
+            {"pore_volume_cm3_g", n.volume}, {"micropore_volume_cm3_g", n.microVolume}, {"mesopore_volume_cm3_g", n.mesoVolume},
+            {"surface_area_m2_g", n.area}, {"mode_nm", n.modeNm},
+            {"distribution_columns", "width nm, dV/dlog w cm3/g, V cm3/g, wall area m2/g"}, {"distribution", dist}};
+}
+
 QJsonObject reportJson(const Sample& s, const Report& r) {
     QJsonObject o{{"sample", s.name}, {"id", s.id}, {"mass_g", jv(s.mass())}, {"points", int(s.points.size())},
                   {"settings", s.report.toJson()}};
