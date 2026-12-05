@@ -4,9 +4,11 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
+**Latest release: [0.3.1](https://github.com/ohlincha/libresorb/releases/latest)** (4 December 2026): installers for Windows, macOS and Linux.
+
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
-## Status (0.1.0)
+## Status (0.3.1)
 
 - **Simulator: complete.** The built-in simulator runs everything, without an instrument: six degas stations
   (ramp, soak, cool down), three analysis ports (evacuation, free space, P0, the dosed points and desorption) and
@@ -67,6 +69,12 @@ user signs out.
 Installers for Windows, macOS and Linux (.deb for Debian 13 and Ubuntu 24.04) are on the
 [releases page](https://github.com/ohlincha/libresorb/releases). The Windows and macOS builds are not signed:
 Windows asks to confirm (*More info ▸ Run anyway*); on macOS, right-click ▸ Open the first time.
+
+**Controller program (firmware).** After it is switched on, the TriStar 3000 needs its controller program loaded
+from the PC. That program belongs to the manufacturer and is not included in LibreSorb, so you need your own copy,
+from the manufacturer's software installed for the analyser. LibreSorb does not load it yet: start the
+manufacturer's software once after switching the analyser on, then close it and use LibreSorb. A later version will
+load it from your own installation (you will give the file's location under Administration ▸ Settings).
 
 ## Command line
 
