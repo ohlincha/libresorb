@@ -3,7 +3,7 @@
 //   LibreSorbCLI calc FILE [--bet LO HI] [--t-curve NAME] [--bjh adsorption|desorption] [--bjh-model halsey|harkins-jura|kjs] [--mass G]
 //        FILE: a sample (.json), a TriStar sample file (.SMP) or a CSV with columns P/P0, quantity (cm³/g STP)
 //              [, branch]; prints BET, Langmuir, t-plot, total pore volume and BJH
-//        [--nldft carbon-slit-eq|carbon-slit-ads|silica-cyl-eq|silica-cyl-ads] [--nldft-branch adsorption|desorption]
+//        [--nldft auto|carbon-slit-eq|carbon-slit-ads|silica-cyl-eq|silica-cyl-ads] [--nldft-branch adsorption|desorption]
 //              adds the NLDFT pore-size distribution (also without --nldft when the isotherm suits it)
 //   LibreSorbCLI import FILE.SMP [--out SAMPLE.json]
 //   LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]

@@ -4,11 +4,11 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Latest release: [0.5.0](https://github.com/ohlincha/libresorb/releases/latest)** (5 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.5.1](https://github.com/ohlincha/libresorb/releases/latest)** (5 December 2026): installers for Windows, macOS and Linux.
 
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
-## Status (0.5.0)
+## Status (0.5.1)
 
 - **Simulator: complete.** The built-in simulator runs everything, without an instrument: six degas stations
   (ramp, soak, cool down), three analysis ports (evacuation, free space, P0, the dosed points and desorption) and
@@ -39,8 +39,9 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   low-area pulp, to look around the results and the assessment without an instrument.
 - **NLDFT (0.5):** pore-size distributions from our own N2 (77 K) kernels: carbon slit pores and silica
   cylindrical pores, each for the equilibrium and the adsorption branch, with the smoothing chosen by generalised
-  cross-validation (Results ▸ NLDFT; `calc --nldft KERNEL`). The kernels recover known distributions from their own
-  isotherms but are not yet compared with published kernels or measured reference materials.
+  cross-validation (Results ▸ NLDFT; `calc --nldft KERNEL`). By default the kernel is chosen from the isotherm:
+  silica cylinders when there is a hysteresis loop, carbon slits for type I. The kernels recover known distributions
+  from their own isotherms but are not yet compared with published kernels or measured reference materials.
 
 ## The window
 

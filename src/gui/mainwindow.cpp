@@ -1037,6 +1037,7 @@ QWidget* MainWindow::buildResults() {
     end();
     page();   // NLDFT
     m_nldftKernel = new ElideCombo;
+    m_nldftKernel->addItem("Automatic (from the isotherm)", "auto");
     for (const QString& id : nldft::kernelIds()) m_nldftKernel->addItem(nldft::kernelTitle(id), id);
     m_nldftKernel->setToolTip("N2 at 77 K. Equilibrium kernels go with the desorption branch (or with isotherms "
                               "without hysteresis); adsorption-branch kernels with the adsorption branch.");
@@ -1567,7 +1568,8 @@ void MainWindow::updateAdvice(int tab) {
                               "not a pore size. Use the adsorption branch.").arg(r.closure.closeX, 0, 'f', 2);
         level = "warn";
     } else if (tab == TabNldft) {
-        const bool des = m_res.report.nldftBranch == "desorption", adsKernel = m_res.report.nldftKernel.endsWith("-ads");
+        const QString kernel = nldftKernelFor(m_res, r);
+        const bool des = m_res.report.nldftBranch == "desorption", adsKernel = kernel.endsWith("-ads");
         const bool loop = !r.iupac.hysteresis.isEmpty() && r.iupac.hysteresis != "none";
         if (des && r.closure.forced) {
             text = QStringLiteral("The loop closes at the cavitation limit (P/P0 %1): the desorption branch gives no pore size "
@@ -1583,6 +1585,9 @@ void MainWindow::updateAdvice(int tab) {
         } else {
             text = "Kernels for smooth, homogeneous walls (N2, 77 K): layering steps can give artefacts near 1 nm. "
                    "Smoothing chosen by generalised cross-validation.";
+            if (m_res.report.nldftKernel == "auto")
+                text = QStringLiteral("Kernel chosen from the isotherm (%1): %2. Choose another if the material differs. ")
+                           .arg(r.iupac.summary(), nldft::kernelTitle(kernel)) + text;
         }
     } else if (tab == TabBjh && m_res.report.bjhCurve == "kjs") {
         const bool des = m_res.report.bjhBranch != "adsorption";
@@ -1691,7 +1696,7 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
 
 const nldft::Result& MainWindow::nldftResult() {
     const Point last = m_res.points.isEmpty() ? Point() : m_res.points.last();
-    const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6").arg(m_res.id, m_res.report.nldftKernel, m_res.report.nldftBranch)
+    const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6").arg(m_res.id, nldftKernelFor(m_res, m_report), m_res.report.nldftBranch)
                             .arg(m_res.points.size()).arg(last.n, 0, 'g', 12).arg(m_res.mass(), 0, 'g', 12);
     auto it = m_nldftCache.find(key);
     if (it == m_nldftCache.end()) {
@@ -1873,11 +1878,11 @@ void MainWindow::refreshResult() {
         for (int j = 0; j < n.w.size(); ++j) a.pts << QPointF(n.w[j], n.f[j]);
         a.markers = false;
         m_resPlot->setLogX(true);
-        m_resPlot->setLabels(m_res.report.nldftKernel.startsWith("silica") ? "Pore diameter (nm)" : "Pore width (nm)", "dV/dlog(w) (cm³/g)");
+        m_resPlot->setLabels(n.kernel.startsWith("silica") ? "Pore diameter (nm)" : "Pore width (nm)", "dV/dlog(w) (cm³/g)");
         m_resPlot->setPlaceholder(n.error.isEmpty() ? QStringLiteral("No NLDFT result.") : n.error);
         m_resPlot->setSeries(n.ok ? QVector<XYPlot::Series>{a} : QVector<XYPlot::Series>{});
         if (n.ok)
-            m_resFit->setText(QStringLiteral("%1 · %2 · %3 points · λ %4 · fit ±%5 cm³/g")
+            m_resFit->setText(QStringLiteral("%1 · %2 data · %3 points · λ %4 · fit ±%5 cm³/g")
                                   .arg(nldft::kernelTitle(n.kernel), m_nldftBranch->currentText().toLower())
                                   .arg(n.points).arg(n.lambda, 0, 'g', 2).arg(n.residual / std::sqrt(std::max(1, n.points)), 0, 'f', 2));
         break;

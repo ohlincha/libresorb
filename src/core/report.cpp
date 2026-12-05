@@ -206,12 +206,22 @@ Report computeReport(const Sample& s) {
 
 static QJsonValue jv(double v) { return std::isnan(v) || std::isinf(v) ? QJsonValue() : QJsonValue(v); }
 
+QString nldftKernelFor(const Sample& s, const Report& r) {
+    if (s.report.nldftKernel != "auto") return s.report.nldftKernel;
+    const QString& h = r.iupac.hysteresis;
+    if (!h.isEmpty() && h != "none")
+        return s.report.nldftBranch == "desorption" ? "silica-cyl-eq" : "silica-cyl-ads";
+    const QString& t = r.iupac.type;
+    return t.startsWith("I") && !t.startsWith("II") && !t.startsWith("IV") ? "carbon-slit-eq" : "silica-cyl-eq";
+}
+
 nldft::Result computeNldft(const Sample& s, const Report& r) {
-    const nldft::Kernel* k = nldft::builtinKernel(s.report.nldftKernel);
+    const QString id = nldftKernelFor(s, r);
+    const nldft::Kernel* k = nldft::builtinKernel(id);
     if (!k) {
         nldft::Result e;
-        e.kernel = s.report.nldftKernel;
-        e.error = "No such kernel: " + s.report.nldftKernel;
+        e.kernel = id;
+        e.error = "No such kernel: " + id;
         return e;
     }
     const bool des = s.report.nldftBranch == "desorption";

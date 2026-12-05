@@ -100,7 +100,7 @@ struct ReportSettings {
     double mpHi = 0.5;                  // adsorption points up to this P/P0
     QString asCurve = "harkins-jura";   // the alpha-s reference
     double asLo = 0.6, asHi = 1.0;      // alpha-s range fitted
-    QString nldftKernel = "carbon-slit-eq";   // see nldft::kernelIds()
+    QString nldftKernel = "auto";            // see nldft::kernelIds(); "auto": from the isotherm (nldftKernelFor)
     QString nldftBranch = "adsorption";       // the isotherm branch inverted
     QJsonObject toJson() const;
     static ReportSettings fromJson(const QJsonObject& o);

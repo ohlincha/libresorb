@@ -17,7 +17,7 @@
 LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]
 LibreSorbCLI calc FILE [--bet LO HI] [--t-curve harkins-jura|halsey|broekhoff-de-boer|stsa|kjs] [--bjh adsorption|desorption]
                   [--bjh-model halsey|harkins-jura|kjs] [--mass G]
-                  [--nldft carbon-slit-eq|carbon-slit-ads|silica-cyl-eq|silica-cyl-ads] [--nldft-branch adsorption|desorption]
+                  [--nldft auto|carbon-slit-eq|carbon-slit-ads|silica-cyl-eq|silica-cyl-ads] [--nldft-branch adsorption|desorption]
 LibreSorbCLI import FILE.SMP [--out FILE.json]
 LibreSorbCLI version
 ```
