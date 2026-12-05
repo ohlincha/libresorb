@@ -4,11 +4,11 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Latest release: [0.3.1](https://github.com/ohlincha/libresorb/releases/latest)** (4 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.4.0](https://github.com/ohlincha/libresorb/releases/latest)** (5 December 2026): installers for Windows, macOS and Linux.
 
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
-## Status (0.3.1)
+## Status (0.4.0)
 
 - **Simulator: complete.** The built-in simulator runs everything, without an instrument: six degas stations
   (ramp, soak, cool down), three analysis ports (evacuation, free space, P0, the dosed points and desorption) and
@@ -32,6 +32,11 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   Settings), the program reads the analyser's and the degasser's status. Starting a degas or an analysis on the
   real instruments is switched off in this version, until the first tests on the instruments.
 - **Import:** the analyser's sample files (.SMP): the isotherm, mass, free space, P0, adsorptive and degas.
+- **Standard methods (0.4):** the built-in methods are the lab's own: the N2 isotherm table used in 90 % of 6167
+  archived analyses (41 adsorption, 36 desorption points), BET only (11 points), micropores from P/P0 0.0032, and
+  the five most used degas programmes. A method used for the first time is kept in the user's own methods.
+- **Example samples (0.4):** File ▸ Load example samples adds synthetic isotherms, one per IUPAC type and a
+  low-area pulp, to look around the results and the assessment without an instrument.
 
 ## The window
 
