@@ -93,3 +93,5 @@ and will not be, part of this repository or of the installers.
 ## About
 
 C. André Ohlin, Umeå University. MIT licence.
+
+Not affiliated with or endorsed by any instrument manufacturer; product names are used only to state compatibility.
