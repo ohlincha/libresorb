@@ -65,49 +65,59 @@ void parseVersions(const QByteArray& a, QString* boot, QString* app) {
 }
 
 SerialDegasser::SerialDegasser(const QString& portName, QObject* parent) : Degasser(parent) {
-    m_port = new QSerialPort(portName, this);
+    m_keep = new PortKeeper(portName, 19200, this);
+    m_port = m_keep->port();
     m_st.model = "SmartPrep";
     m_st.note = "Monitoring only";
     connect(m_port, &QSerialPort::readyRead, this, &SerialDegasser::onRead);
+    connect(m_keep, &PortKeeper::opened, this, [this] {
+        m_buf.clear();
+        m_pending.clear();
+        m_misses = 0;
+        m_queue = {"GSN", "QRY"};
+        emit message("Serial port " + m_keep->name() + " open", false);
+        poll();
+    });
+    connect(m_keep, &PortKeeper::lost, this, [this](const QString& why) {
+        m_pending.clear();
+        m_timeout.stop();
+        const bool was = m_st.connected;
+        m_st.connected = false;
+        m_st.note = "Connection lost (" + why + "): reconnecting";
+        if (was) emit message("SmartPrep: " + m_st.note, true);
+        emit changed();
+    });
     m_poll.setInterval(1000);
     connect(&m_poll, &QTimer::timeout, this, &SerialDegasser::poll);
     m_timeout.setSingleShot(true);
     m_timeout.setInterval(3000);
     connect(&m_timeout, &QTimer::timeout, this, [this] {
         m_pending.clear();
-        if (++m_misses >= 3 && m_st.connected) {
+        m_buf.clear();
+        ++m_misses;
+        if (m_misses >= 3 && m_st.connected) {
             m_st.connected = false;
-            m_st.note = "No answer from the degasser";
+            m_st.note = "No answer: check the cable and that the degasser is on (retrying)";
             emit message("No answer from the SmartPrep", true);
             emit changed();
         }
+        if (m_misses % 10 == 0) m_keep->reopen("no answer for 30 s");   // an adapter that stopped passing data
     });
 }
 
 SerialDegasser::~SerialDegasser() { close(); }
 
 bool SerialDegasser::open(QString* error) {
-    m_port->setBaudRate(19200);
-    m_port->setDataBits(QSerialPort::Data8);
-    m_port->setParity(QSerialPort::NoParity);
-    m_port->setStopBits(QSerialPort::OneStop);
-    m_port->setFlowControl(QSerialPort::NoFlowControl);
-    if (!m_port->open(QIODevice::ReadWrite)) {
-        if (error) *error = m_port->portName() + ": " + m_port->errorString();
-        return false;
-    }
-    m_port->setDataTerminalReady(false);
-    m_port->setRequestToSend(false);
-    m_queue << "GSN" << "QRY";
-    poll();
     m_poll.start();
-    return true;
+    if (m_keep->open(error)) return true;   // opened() asks for the serial number and versions
+    m_st.note = "Port not available: retrying";
+    return false;
 }
 
 void SerialDegasser::close() {
     m_poll.stop();
     m_timeout.stop();
-    if (m_port && m_port->isOpen()) m_port->close();
+    if (m_keep) m_keep->close();
     m_st.connected = false;
 }
 
@@ -122,6 +132,7 @@ void SerialDegasser::send(const QByteArray& c) {
         emit message(why, true);
         return;
     }
+    if (!m_port->isOpen()) return;
     const QByteArray f = frame('0', c);
     m_pending = c;
     m_port->write(f);
@@ -136,6 +147,7 @@ void SerialDegasser::poll() {
 
 void SerialDegasser::onRead() {
     m_buf += m_port->readAll();
+    if (m_buf.size() > 4096 && !m_buf.contains(';')) m_buf.clear();   // noise without a terminator
     int end;
     while ((end = m_buf.indexOf(';')) >= 0) {
         const QByteArray a = m_buf.left(end);

@@ -61,11 +61,8 @@ bool Session::connectInstruments(const QString& aPort, const QString& dPort, QSt
         auto* a = new tristar::SerialAnalyser(aPort, this);
         connect(a, &tristar::SerialAnalyser::traffic, this, [this](bool out, const QByteArray& b) { onTraffic("tristar", out, b); });
         QString e;
-        if (a->open(&e)) m_analyser = a;
-        else {
-            errors << e;
-            delete a;
-        }
+        if (!a->open(&e)) errors << e + " (retrying in the background)";
+        m_analyser = a;   // keeps trying to open the port
     }
     if (dPort == "sim") {
         auto* d = new SimDegasser(this);
@@ -75,11 +72,8 @@ bool Session::connectInstruments(const QString& aPort, const QString& dPort, QSt
         auto* d = new smartprep::SerialDegasser(dPort, this);
         connect(d, &smartprep::SerialDegasser::traffic, this, [this](bool out, const QByteArray& b) { onTraffic("smartprep", out, b); });
         QString e;
-        if (d->open(&e)) m_degasser = d;
-        else {
-            errors << e;
-            delete d;
-        }
+        if (!d->open(&e)) errors << e + " (retrying in the background)";
+        m_degasser = d;
     }
     if (m_analyser) {
         connect(m_analyser, &Analyser::pointMeasured, this, &Session::onPoint);

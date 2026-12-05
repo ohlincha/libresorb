@@ -116,6 +116,10 @@ QVector<QByteArray> Deframer::feed(const QByteArray& bytes) {
         }
         if (!found) {
             m_buf = m_buf.mid(i);
+            if (m_buf.size() > 8192) {   // a start without an end (a lost 10 03): skip to the next start
+                m_buf.remove(0, 2);
+                continue;
+            }
             break;
         }
         QByteArray body = m_buf.mid(i + 2, j - i - 2);
@@ -196,9 +200,21 @@ QByteArray makeStatus(const Status& s) {
 // ---------------------------------------------------------------- driver
 
 SerialAnalyser::SerialAnalyser(const QString& portName, QObject* parent) : Analyser(parent) {
-    m_port = new QSerialPort(portName, this);
+    m_keep = new PortKeeper(portName, 19200, this);
+    m_port = m_keep->port();
     m_st.note = "Monitoring only";
     connect(m_port, &QSerialPort::readyRead, this, &SerialAnalyser::onRead);
+    connect(m_keep, &PortKeeper::opened, this, [this] {
+        m_deframer = Deframer();
+        m_tries = 0;
+        m_badFrames = 0;
+        m_lastHeard = 0;
+        emit message("Serial port " + m_keep->name() + " open: resetting the link", false);
+        reset();
+    });
+    connect(m_keep, &PortKeeper::lost, this, [this](const QString& why) {
+        lostLink("Connection lost (" + why + "): reconnecting");
+    });
     m_timer.setInterval(500);
     connect(&m_timer, &QTimer::timeout, this, &SerialAnalyser::tick);
 }
@@ -206,26 +222,28 @@ SerialAnalyser::SerialAnalyser(const QString& portName, QObject* parent) : Analy
 SerialAnalyser::~SerialAnalyser() { close(); }
 
 bool SerialAnalyser::open(QString* error) {
-    m_port->setBaudRate(19200);
-    m_port->setDataBits(QSerialPort::Data8);
-    m_port->setParity(QSerialPort::NoParity);
-    m_port->setStopBits(QSerialPort::OneStop);
-    m_port->setFlowControl(QSerialPort::NoFlowControl);
-    if (!m_port->open(QIODevice::ReadWrite)) {
-        if (error) *error = m_port->portName() + ": " + m_port->errorString();
-        return false;
-    }
-    m_port->setDataTerminalReady(false);
-    m_port->setRequestToSend(false);
-    reset();
     m_timer.start();
-    return true;
+    if (m_keep->open(error)) return true;   // opened() resets the link
+    m_st.note = "Port not available: retrying";
+    return false;
 }
 
 void SerialAnalyser::close() {
     m_timer.stop();
-    if (m_port && m_port->isOpen()) m_port->close();
+    if (m_keep) m_keep->close();
     m_st.connected = false;
+}
+
+void SerialAnalyser::lostLink(const QString& note) {
+    const bool was = m_st.connected;
+    m_st.connected = false;
+    m_st.note = note;
+    m_stage = Stage::Reset;
+    m_tries = 0;
+    m_lastSent = 0;
+    m_partial.clear();
+    if (was) emit message("TriStar: " + note, true);
+    emit changed();
 }
 
 bool SerialAnalyser::refuse(QString* error) {
@@ -234,6 +252,7 @@ bool SerialAnalyser::refuse(QString* error) {
 }
 
 void SerialAnalyser::sendRaw(quint16 w, const QByteArray& payload) {
+    if (!m_port->isOpen()) return;
     const QByteArray f = frame(w, payload);
     m_port->write(f);
     emit traffic(true, f);
@@ -258,30 +277,40 @@ void SerialAnalyser::reset() {
     ++m_tries;
 }
 
+// The link never gives up: three unanswered resets, a pause of 15 s, and again; silence while polling or a run of
+// corrupted frames resets the link (the instrument keeps its analysis running meanwhile).
 void SerialAnalyser::tick() {
+    if (!m_port->isOpen()) return;   // the port keeper is reopening it
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (m_stage == Stage::Reset) {
-        if (now - m_lastSent > 10000) {
+        if (now - m_lastSent > 5000) {
             if (m_tries >= 3) {
                 m_stage = Stage::Halted;
+                m_haltedAt = now;
                 m_st.connected = false;
-                m_st.note = "No answer from the instrument";
-                emit message("No answer from the TriStar to a link reset", true);
+                m_st.note = "No answer: check the cable and that the instrument is on (retrying)";
+                emit message("No answer from the TriStar to a link reset; retrying every 15 s", true);
                 emit changed();
             } else {
                 reset();
             }
         }
-    } else if (m_stage == Stage::Info) {
-        if (now - m_lastSent > 2000) sendMessage(0, QByteArray(1, 0x04));
-    } else if (m_stage == Stage::Poll) {
-        sendMessage(1, QByteArray(1, 0x00));
-        if (m_lastHeard && now - m_lastHeard > 10000 && m_st.connected) {
-            m_st.connected = false;
-            m_st.note = "No status from the instrument";
-            emit message("No status from the TriStar for 10 s", true);
-            emit changed();
+    } else if (m_stage == Stage::Halted) {
+        if (now - m_haltedAt > 15000) {
+            m_tries = 0;
+            reset();
         }
+    } else if (m_stage == Stage::Info) {
+        if (now - m_lastSent > 2000) {
+            if (++m_tries > 5) lostLink("No answer to the version request: resetting the link");
+            else sendMessage(0, QByteArray(1, 0x04));
+        }
+    } else if (m_stage == Stage::Poll) {
+        if (m_lastHeard && now - m_lastHeard > 6000) {
+            lostLink("No status for 6 s: resetting the link");
+            return;
+        }
+        sendMessage(1, QByteArray(1, 0x00));
     }
 }
 
@@ -290,7 +319,14 @@ void SerialAnalyser::onRead() {
     emit traffic(false, b);
     for (const QByteArray& body : m_deframer.feed(b)) {
         const Frame f = parseBody(body);
-        if (f.crcOk) onFrame(f);
+        if (f.crcOk) {
+            m_badFrames = 0;
+            onFrame(f);
+        } else if (++m_badFrames >= 5) {   // noise or a wrong baud rate: start the link afresh
+            m_badFrames = 0;
+            m_deframer = Deframer();
+            lostLink("Corrupted frames: resetting the link");
+        }
     }
 }
 
@@ -349,6 +385,7 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
             emit message("TriStar runs from its boot block; its control program is not loaded", true);
         } else if (i.state == 1) {
             m_stage = Stage::Poll;
+            m_tries = 0;
             m_st.connected = true;
             m_st.note = "Monitoring only";
             emit message("TriStar " + i.application + ", BIOS " + i.bios, false);

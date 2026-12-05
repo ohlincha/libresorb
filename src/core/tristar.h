@@ -10,6 +10,7 @@
 // (channel 1, type 00). checkMessage() refuses every other message, so nothing that moves a valve, the dewar or the
 // servo, or starts an analysis, can be sent.
 #include "core/instruments.h"
+#include "core/portkeeper.h"
 
 #include <QByteArray>
 #include <QTimer>
@@ -86,8 +87,12 @@ private:
     void onFrame(const Frame& f);
     void onMessage(int channel, const QByteArray& msg);
     void tick();
-    QSerialPort* m_port = nullptr;
+    PortKeeper* m_keep = nullptr;
+    QSerialPort* m_port = nullptr;   // m_keep's
     Deframer m_deframer;
+    int m_badFrames = 0;             // CRC failures in a row
+    qint64 m_haltedAt = 0;
+    void lostLink(const QString& note);
     QTimer m_timer;
     int m_ns = 0, m_nr = 30;
     enum class Stage { Reset, Info, Poll, Halted } m_stage = Stage::Reset;

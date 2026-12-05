@@ -5,6 +5,7 @@
 // This version only watches the degasser: STT (status of six stations), QRY (versions) and GSN (serial number).
 // checkCommand() refuses everything else, so nothing that heats, opens gas or changes a programme can be sent.
 #include "core/instruments.h"
+#include "core/portkeeper.h"
 
 #include <QByteArray>
 #include <QTimer>
@@ -54,7 +55,8 @@ private:
     void send(const QByteArray& command);
     void onRead();
     void poll();
-    QSerialPort* m_port = nullptr;
+    sorb::PortKeeper* m_keep = nullptr;
+    QSerialPort* m_port = nullptr;   // m_keep's
     QTimer m_poll, m_timeout;
     QByteArray m_buf, m_pending;
     QVector<QByteArray> m_queue;
