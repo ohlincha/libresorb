@@ -170,7 +170,10 @@ void XYPlot::paintEvent(QPaintEvent*) {
     if (!any) {
         p.setPen(th.muted);
         p.setFont(Theme::ui(15));
-        p.drawText(r, Qt::AlignCenter, m_placeholder);
+        // several lines (steps) as a left-aligned block in the middle; one line centred
+        QRectF br = p.fontMetrics().boundingRect(r.toRect(), Qt::AlignLeft | Qt::TextWordWrap, m_placeholder);
+        br.moveCenter(r.center());
+        p.drawText(br, (m_placeholder.contains('\n') ? Qt::AlignLeft : Qt::AlignHCenter) | Qt::TextWordWrap, m_placeholder);
         return;
     }
     p.setClipRect(r.adjusted(-6, -6, 6, 6));

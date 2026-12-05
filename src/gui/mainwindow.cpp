@@ -407,7 +407,7 @@ QWidget* MainWindow::buildDegas() {
     kv->addLayout(th);
     m_degasPlot = new XYPlot;
     m_degasPlot->setLabels("Time (min)", "Temperature (°C)");
-    m_degasPlot->setPlaceholder("Choose a sample and a degas method, then Start degas.");
+    m_degasPlot->setPlaceholder("1  Name the sample and enter its mass (g)\n2  Choose a degas method, or edit its stages\n3  Start degas\n\nWhen it is degassed, analyse it on a free port under Analysis.");
     kv->addWidget(m_degasPlot, 1);
     cv->addWidget(card);
     sp->addWidget(centre);
@@ -659,7 +659,7 @@ QWidget* MainWindow::buildAnalysis() {
     m_isoPlot = new XYPlot;
     m_isoPlot->setLabels("Relative pressure P/P0", "Quantity adsorbed (cm³/g STP)");
     m_isoPlot->setXLimits(0, 1);
-    m_isoPlot->setPlaceholder("Choose a sample and an analysis method, then Start.");
+    m_isoPlot->setPlaceholder("1  Choose the degassed sample (or New sample if it was degassed elsewhere)\n2  Check its mass (g) and the analysis method\n3  Fill the Dewar and Start analysis\n\nThe isotherm appears here point by point; the results are under Results.");
     kv->addWidget(m_isoPlot, 1);
     cv->addWidget(card, 1);
     m_steps = new QListWidget;
@@ -1239,7 +1239,7 @@ void MainWindow::refreshDegasForm() {
         loadDegasMethods();
         if (m_dgMethod->count()) emit m_dgMethod->activated(0);
         m_dgPlanned->setCurrentIndex(0);
-        m_degasPlot->setPlaceholder("Choose a sample and a degas method, then Start degas.");
+        m_degasPlot->setPlaceholder("1  Name the sample and enter its mass (g)\n2  Choose a degas method, or edit its stages\n3  Start degas\n\nWhen it is degassed, analyse it on a free port under Analysis.");
     } else if (page == 2) {
         m_dgDoneSample->setText(smp.name + "  " + smp.id);
         m_dgDoneInfo->setText(QStringLiteral("%1\n%2 %3–%4%5")
@@ -1252,8 +1252,7 @@ void MainWindow::refreshDegasForm() {
 
 void MainWindow::loadDegasMethods() {
     m_dgMethod->clear();
-    DegasMethod def;
-    m_dgMethod->addItem(def.name, def.toJson());
+    for (const DegasMethod& m : DegasMethod::standards()) m_dgMethod->addItem(m.name, m.toJson());
     for (const auto& n : listDegasMethods(m_session->dataRoot(), m_session->userSlug()))
         m_dgMethod->addItem(n.m.name + (n.lab ? QStringLiteral(" (lab)") : QString()), n.m.toJson());
     // the user's last degas method first
@@ -1376,9 +1375,8 @@ void MainWindow::refreshAnalysis() {
 
 void MainWindow::loadAnalysisMethods() {
     m_anMethod->clear();
-    m_anMethod->addItem(AnalysisMethod::fullIsotherm().name, QJsonObject());
-    m_anMethod->addItem(AnalysisMethod::fullIsotherm().name, AnalysisMethod::fullIsotherm().toJson());
-    m_anMethod->addItem(AnalysisMethod::betSixPoint().name, AnalysisMethod::betSixPoint().toJson());
+    m_anMethod->addItem(AnalysisMethod::fullIsotherm().name, QJsonObject());   // the sample's method (renamed on choice)
+    for (const AnalysisMethod& m : AnalysisMethod::standards()) m_anMethod->addItem(m.name, m.toJson());
     for (const auto& n : listAnalysisMethods(m_session->dataRoot(), m_session->userSlug()))
         m_anMethod->addItem(n.m.name + (n.lab ? QStringLiteral(" (lab)") : QString()), n.m.toJson());
 }
@@ -1668,7 +1666,7 @@ void MainWindow::refreshResult() {
     m_resTable->show();
     if (m_res.id.isEmpty()) {
         m_resHead->setText("No sample");
-        m_resPlot->setPlaceholder(m_results->count() ? "Choose a sample on the left." : "No measured samples yet. Finished analyses and imported files appear here.");
+        m_resPlot->setPlaceholder(m_results->count() ? "Choose a sample on the left." : "No measured samples yet. Finished analyses and imported files appear here.\n\nTo look around first: File ▸ Load example samples.");
         return;
     }
     m_report = computeReport(m_res);
@@ -1833,7 +1831,7 @@ void MainWindow::startDegas() {
     if (id.isEmpty() || !m_session->findSample(id, &s)) s = m_session->newSample(m_dgName->text());
     s.name = m_dgName->text().trimmed();
     s.massBefore = massValue(m_dgMass);
-    s.degas.name = m_dgMethod->currentText().remove(QRegularExpression("^Last used: "));
+    const DegasMethod chosen = DegasMethod::fromJson(m_dgMethod->currentData().toJsonObject());
     s.degas.stages.clear();
     for (int r = 0; r < m_dgStages->rowCount(); ++r) {
         bool a = false, b = false, c = false;
@@ -1845,9 +1843,13 @@ void MainWindow::startDegas() {
         }
         s.degas.stages << g;
     }
+    s.degas.name = sameMethod(QJsonObject{{"stages", s.degas.toJson()["stages"]}}, QJsonObject{{"stages", chosen.toJson()["stages"]}})
+                       ? chosen.name
+                       : s.degas.summary();
     s.plannedPort = m_dgPlanned->currentIndex();
     if (s.name.isEmpty()) {
         QMessageBox::warning(this, "Degas", "Give the sample a name.");
+        m_dgName->setFocus();
         return;
     }
     QString e;
@@ -1855,6 +1857,7 @@ void MainWindow::startDegas() {
         QMessageBox::warning(this, "Degas", e);
         return;
     }
+    keepUsedMethod("degas", s.degas.name, s.degas.toJson());
     m_degasFormKey.clear();
     refresh();
 }
@@ -1886,6 +1889,7 @@ void MainWindow::startAnalysis() {
         QMessageBox::warning(this, "Analysis", e);
         return;
     }
+    keepUsedMethod("analysis", s.method.name, s.method.toJson());
     m_anFormKey.clear();
     refresh();
 }
@@ -1913,6 +1917,28 @@ void MainWindow::importSmp() {
     if (!last.isEmpty()) selectResult(last);
     statusBar()->showMessage(QStringLiteral("%1 file%2 imported").arg(ok).arg(ok == 1 ? "" : "s"), 6000);
     if (!bad.isEmpty()) QMessageBox::warning(this, "Import", "Not imported:\n" + bad.join("\n"));
+}
+
+void MainWindow::keepUsedMethod(const QString& kind, const QString& name, const QJsonObject& m) {
+    // a method used for the first time goes into the user's methods folder, so their list grows from use;
+    // one with the same settings as a standard, lab or own method is not saved again
+    QVector<QJsonObject> known;
+    if (kind == "degas") {
+        for (const DegasMethod& d : DegasMethod::standards()) known << d.toJson();
+        for (const auto& n : listDegasMethods(m_session->dataRoot(), m_session->userSlug())) known << n.m.toJson();
+    } else {
+        for (const AnalysisMethod& a : AnalysisMethod::standards()) known << a.toJson();
+        for (const auto& n : listAnalysisMethods(m_session->dataRoot(), m_session->userSlug())) known << n.m.toJson();
+    }
+    for (const QJsonObject& k : known)
+        if (sameMethod(k, m)) return;
+    const QString dir = m_session->methodsDir() + "/" + kind + "/";
+    QString base = name.trimmed().isEmpty() ? QStringLiteral("Method") : name.trimmed(), n = base;
+    for (int i = 2; QFile::exists(dir + methodFileName(n)); ++i) n = QStringLiteral("%1 (%2)").arg(base).arg(i);
+    QJsonObject o = m;
+    o["name"] = n;
+    QString e;
+    if (saveJson(dir + methodFileName(n), o, &e)) statusBar()->showMessage(QStringLiteral("Method saved to your methods: %1").arg(n), 6000);
 }
 
 void MainWindow::loadExamples() {
