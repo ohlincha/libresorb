@@ -21,6 +21,7 @@ class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
 class QSettings;
+class QSplitter;
 class QStackedWidget;
 class QTableWidget;
 class QTimer;
@@ -62,6 +63,8 @@ private:
     QWidget* buildAnalysis();
     QWidget* buildResults();
     void buildMenus();
+    QSplitter* splitter(const QString& key);
+    void restoreSplit(QSplitter* sp);
     // refresh
     void refresh();
     void refreshHeader();
@@ -76,6 +79,10 @@ private:
     void signOut(const QString& how);
     void connectFromSettings();
     void connectSimulator();
+    void connectAsked();                  // from the menus: the serial ports, or say none are set
+    void instrumentMenu(QWidget* at);
+    int runsInProgress() const;
+    bool confirmEndRuns(const QString& what);
     void startDegas();
     void startAnalysis();
     void loadDegasMethods();
@@ -120,10 +127,11 @@ private:
     QStackedWidget* m_degasPage = nullptr;
     QComboBox *m_dgSample = nullptr, *m_dgMethod = nullptr, *m_dgPlanned = nullptr;
     QLineEdit* m_dgName = nullptr;
-    QDoubleSpinBox* m_dgMass = nullptr;
+    QLineEdit* m_dgMass = nullptr;
     QTableWidget* m_dgStages = nullptr;
+    QLabel* m_dgRunLeft = nullptr;   // the remaining time, large
     QLabel *m_dgRunSample = nullptr, *m_dgRunInfo = nullptr, *m_dgDoneSample = nullptr, *m_dgDoneInfo = nullptr;
-    QDoubleSpinBox* m_dgDoneMass = nullptr;
+    QLineEdit* m_dgDoneMass = nullptr;
     QString m_degasFormKey;
 
     // analysis
@@ -137,7 +145,7 @@ private:
     QListWidget* m_steps = nullptr;
     QStackedWidget* m_anPage = nullptr;
     QComboBox *m_anSample = nullptr, *m_anMethod = nullptr;
-    QDoubleSpinBox *m_anMassBefore = nullptr, *m_anMassAfter = nullptr;
+    QLineEdit *m_anMassBefore = nullptr, *m_anMassAfter = nullptr, *m_anName = nullptr;
     QLabel *m_anDegas = nullptr, *m_anGas = nullptr, *m_anFs = nullptr, *m_anP0 = nullptr, *m_anPoints = nullptr;
     QLabel *m_anRunSample = nullptr, *m_anRunInfo = nullptr, *m_anDoneSample = nullptr, *m_anDoneInfo = nullptr;
     QPushButton* m_anStart = nullptr;

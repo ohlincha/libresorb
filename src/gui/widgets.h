@@ -40,3 +40,13 @@ signals:
 protected:
     void mouseReleaseEvent(QMouseEvent* e) override;
 };
+
+// A combo box that shortens a long current text with "…" instead of cutting it off; the full text is the tooltip
+#include <QComboBox>
+class ElideCombo : public QComboBox {
+public:
+    explicit ElideCombo(QWidget* parent = nullptr);
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+};
