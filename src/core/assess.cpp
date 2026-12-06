@@ -195,7 +195,7 @@ Classification classify(const QVector<double>& ax, const QVector<double>& an, co
     Classification k;
     const Curve2 ads = sorted(ax, an);
     if (ads.x.size() < 5 || ads.x.last() < 0.8) {
-        k.notes << "The adsorption branch needs at least 5 points up to P/P0 0.8 for a classification.";
+        k.notes << "The adsorption branch needs at least 5 points up to P/P₀ 0.8 for a classification.";
         return k;
     }
     // the plateau is judged from P/P0 0.90 to 0.95: above 0.95 condensation between particles often adds a rise
@@ -246,17 +246,17 @@ Classification classify(const QVector<double>& ax, const QVector<double>& an, co
     }
     k.tentative = ads.x.size() < 10 || ads.x.first() > 0.1 || xtop < 0.95;
 
-    if (std::isfinite(f01)) k.notes << "Uptake up to P/P0 0.1: " + pct(f01) + " of the total.";
-    else k.notes << "No point below P/P0 0.1: the low-pressure uptake is not known.";
-    k.notes << QStringLiteral("Rise from P/P0 %1 to %2: %3%4.").arg(x95 - 0.05, 0, 'f', 2).arg(x95, 0, 'f', 2).arg(pct(rise))
+    if (std::isfinite(f01)) k.notes << "Uptake up to P/P₀ 0.1: " + pct(f01) + " of the total.";
+    else k.notes << "No point below P/P₀ 0.1: the low-pressure uptake is not known.";
+    k.notes << QStringLiteral("Rise from P/P₀ %1 to %2: %3%4.").arg(x95 - 0.05, 0, 'f', 2).arg(x95, 0, 'f', 2).arg(pct(rise))
                    .arg(plateau ? " (a plateau)" : "");
     if (xtop > 0.97 && (nlast - ntop) / ntop > 0.05)
-        k.notes << QStringLiteral("Rise above P/P0 0.95: %1, condensation between particles.").arg(pct((nlast - ntop) / ntop));
+        k.notes << QStringLiteral("Rise above P/P₀ 0.95: %1, condensation between particles.").arg(pct((nlast - ntop) / ntop));
     if (std::isfinite(betC)) k.notes << "BET C: " + QString::number(betC, 'f', 1) + ".";
     if (!cl.desorption) k.notes << "No desorption branch: the hysteresis is not known.";
     else if (!loopSig) k.notes << "Adsorption and desorption agree: no hysteresis loop.";
-    else if (cl.open) k.notes << QStringLiteral("The loop is still open at P/P0 %1 (swelling, chemisorption or points not at equilibrium).").arg(cl.closeX, 0, 'f', 2);
-    else k.notes << QStringLiteral("Loop height %1 of the total; it closes at P/P0 %2%3.")
+    else if (cl.open) k.notes << QStringLiteral("The loop is still open at P/P₀ %1 (swelling, chemisorption or points not at equilibrium).").arg(cl.closeX, 0, 'f', 2);
+    else k.notes << QStringLiteral("Loop height %1 of the total; it closes at P/P₀ %2%3.")
                         .arg(pct(loop)).arg(cl.closeX, 0, 'f', 2).arg(cl.forced ? ", abruptly (cavitation limit)" : "");
 
     const bool f01known = std::isfinite(f01);
@@ -268,7 +268,7 @@ Classification classify(const QVector<double>& ax, const QVector<double>& an, co
         k.type = loopSig && levels ? "V" : "III";
     } else if (step) {   // capillary condensation: with hysteresis around the step IVa, reversible IVb
         k.type = loopSig && !cl.open && cl.closeX <= stepX + 0.1 ? "IVa" : "IVb";
-        k.notes << QStringLiteral("A pore-filling step near P/P0 %1.").arg(stepX, 0, 'f', 2);
+        k.notes << QStringLiteral("A pore-filling step near P/P₀ %1.").arg(stepX, 0, 'f', 2);
     } else if (f01known && f01 >= 0.4 && !plateau) {
         k.type = "I + II";
     } else if (levels && loopSig) {
@@ -380,7 +380,7 @@ Classification classify(const QVector<double>& ax, const QVector<double>& an, co
         k.notSuited << "BET" << "Langmuir" << "Dubinin" << "MP";
     }
     if (cl.forced)
-        k.notes << QStringLiteral("BJH: use the adsorption branch; the desorption step near P/P0 %1 is the cavitation "
+        k.notes << QStringLiteral("BJH: use the adsorption branch; the desorption step near P/P₀ %1 is the cavitation "
                                   "limit, not a pore size.").arg(cl.closeX, 0, 'f', 2);
     return k;
 }

@@ -46,7 +46,9 @@ protected:
 class ElideCombo : public QComboBox {
 public:
     explicit ElideCombo(QWidget* parent = nullptr);
+    void showPopup() override;   // the list as wide as its longest entry
 
 protected:
     void paintEvent(QPaintEvent*) override;
+    bool event(QEvent* e) override;   // hovering a cut entry shows it whole
 };

@@ -31,6 +31,8 @@ public:
     bool start(int port, const Sample& sample, QString* error) override;
     bool skip(int port, QString* error) override;
     bool stop(int port, QString* error) override;
+    bool pause(int port, QString* error) override;
+    bool resume(int port, QString* error) override;
     void setSpeed(double s) { m_speed = s; }
     double speed() const { return m_speed; }
     void advance(double seconds);   // run simulated time forward (tests, the demo)
@@ -42,6 +44,8 @@ private:
         QVector<TablePoint> table;
         int next = 0;            // next table point
         double phaseLeft = 0;    // s
+        double phaseTotal = 0;   // s, the length of the phase on entry
+        bool paused = false;
         double elapsed = 0;      // s since start
         double lastP0 = -1e9;    // s
         double p0 = 760;
@@ -53,6 +57,7 @@ private:
     void measurePoint(int port);
     double pointSeconds(double x) const;
     void updateDerived();
+    void updateStep(int port);   // step index, countdown, settling time, whether Skip wait may act
     AnalyserState m_st;
     Run m_run[kPorts];
     QTimer* m_timer = nullptr;

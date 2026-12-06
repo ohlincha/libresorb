@@ -187,7 +187,7 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     m_stack->setCurrentIndex(signIn ? 0 : 1);
     m_signedIn = !signIn;
     connectFromSettings();
-    showView(1);
+    showView(0);
     resize(1229, 660);
     refresh();
 }
@@ -442,7 +442,9 @@ QWidget* MainWindow::buildDegas() {
     fv->setSpacing(6);
     fv->addWidget(sectionLabel("Sample"));
     m_dgSample = new ElideCombo;
-    fv->addWidget(m_dgSample);
+    m_dgSample->setToolTip("A sample entered before; None for a new sample.");
+    m_dgEarlier = formRow("Earlier sample", m_dgSample);
+    fv->addWidget(m_dgEarlier);
     m_dgName = new QLineEdit;
     m_dgName->setPlaceholderText("Sample name");
     fv->addWidget(m_dgName);
@@ -563,10 +565,8 @@ QWidget* MainWindow::buildDegas() {
     runv->addStretch();
     auto* skip = new QPushButton("Skip to the next stage");
     connect(skip, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, "Skip stage", QStringLiteral("Skip the rest of this stage on station %1?").arg(m_station + 1)) != QMessageBox::Yes)
-            return;
         QString e;
-        if (!m_session->skipDegas(m_station + 1, &e)) QMessageBox::warning(this, "Skip", e);
+        if (!m_session->skipDegas(m_station + 1, &e)) statusBar()->showMessage(e, 6000);
     });
     runv->addWidget(skip);
     auto* stop = new QPushButton("Stop degas");
@@ -592,8 +592,13 @@ QWidget* MainWindow::buildDegas() {
     m_dgDoneInfo->setWordWrap(true);
     dv->addWidget(m_dgDoneInfo);
     m_dgDoneMass = massEdit();
-    m_dgDoneMass->setToolTip("Re-weighed after degas (optional): used for the results instead of the mass before degas.");
+    m_dgDoneMass->setToolTip("Optional: used for the results instead of the mass before degas.");
     dv->addWidget(formRow("Degassed mass (g)", m_dgDoneMass));
+    {
+        auto* hint = label("Backfill, take the tube off and weigh it on a balance; the instruments do not weigh.", "muted");
+        hint->setWordWrap(true);
+        dv->addWidget(hint);
+    }
     auto* saveMass = new QPushButton("Save mass");
     connect(saveMass, &QPushButton::clicked, this, [this] {
         Sample s;
@@ -661,7 +666,7 @@ QWidget* MainWindow::buildAnalysis() {
         lv->addWidget(m_ptCard[i]);
     }
     lv->addSpacing(6);
-    lv->addWidget(sectionLabel("Dewar and P0"));
+    lv->addWidget(sectionLabel("Dewar and P₀"));
     m_dewar = label({}, "muted");
     m_dewar->setWordWrap(true);
     lv->addWidget(m_dewar);
@@ -687,7 +692,7 @@ QWidget* MainWindow::buildAnalysis() {
     th->addWidget(m_isoNow);
     kv->addLayout(th);
     m_isoPlot = new XYPlot;
-    m_isoPlot->setLabels("Relative pressure P/P0", "Quantity adsorbed (cm³/g STP)");
+    m_isoPlot->setLabels("Relative pressure P/P₀", "Quantity adsorbed (cm³/g STP)");
     m_isoPlot->setXLimits(0, 1);
     m_isoPlot->setPlaceholder("1  Choose the degassed sample (or New sample if it was degassed elsewhere)\n2  Check its mass (g) and the analysis method\n3  Fill the Dewar and Start analysis\n\nThe isotherm appears here point by point; the results are under Results.");
     kv->addWidget(m_isoPlot, 1);
@@ -722,7 +727,7 @@ QWidget* MainWindow::buildAnalysis() {
     m_anMassBefore->setToolTip("Sample mass (g), weighed before degas.");
     fv->addWidget(formRow("Mass (g)", m_anMassBefore));
     m_anMassAfter = massEdit();
-    m_anMassAfter->setToolTip("Re-weighed after degas (optional): used for the results when given.");
+    m_anMassAfter->setToolTip("Optional: weighed on a balance after degas (the instruments do not weigh); used for the results when given.");
     fv->addWidget(formRow("Degassed mass (g)", m_anMassAfter));
     m_anDegas = label({}, "muted");
     m_anDegas->setWordWrap(true);
@@ -730,7 +735,7 @@ QWidget* MainWindow::buildAnalysis() {
     fv->addSpacing(4);
     fv->addWidget(sectionLabel("Analysis method"));
     m_anMethod = new ElideCombo;
-    m_anMethod->setToolTip("The first entry is the method the sample will be analysed with; choose another to replace it.");
+    m_anMethod->setToolTip("The method the sample will be analysed with. All method settings… changes it for this sample.");
     fv->addWidget(m_anMethod);
     m_anGas = label({}, "muted");
     m_anFs = label({}, "muted");
@@ -738,7 +743,9 @@ QWidget* MainWindow::buildAnalysis() {
     m_anPoints = label({}, "muted");
     fv->addWidget(formRow("Adsorptive", m_anGas));
     fv->addWidget(formRow("Free space", m_anFs));
-    fv->addWidget(formRow("P0", m_anP0));
+    m_anLeak = label({}, "muted");
+    fv->addWidget(formRow("P₀", m_anP0));
+    fv->addWidget(formRow("Leak test", m_anLeak));
     fv->addWidget(formRow("Points", m_anPoints));
     auto* all = new QPushButton("All method settings…");
     connect(all, &QPushButton::clicked, this, &MainWindow::openMethodEditor);
@@ -762,8 +769,7 @@ QWidget* MainWindow::buildAnalysis() {
                                                          : QStringLiteral("not degassed here"));
         m_anEdited = found ? s.method : AnalysisMethod::fullIsotherm();
         m_anHaveEdited = true;
-        m_anMethod->setItemText(0, m_anEdited.name);
-        m_anMethod->setCurrentIndex(0);
+        showAnalysisMethod();
         refreshAnalysisForm();
         (found ? static_cast<QWidget*>(m_anMassBefore) : m_anName)->setFocus();
     });
@@ -774,17 +780,17 @@ QWidget* MainWindow::buildAnalysis() {
             if (!want.isEmpty() && m.name == want) {
                 m_anEdited = m;
                 m_anHaveEdited = true;
-                m_anMethod->setItemText(0, m.name);
-                m_anMethod->setCurrentIndex(0);
+                showAnalysisMethod();
                 refreshAnalysisForm();
                 statusBar()->showMessage("Analysis method proposed for the material: " + m.name, 6000);
             }
     });
     connect(m_anMethod, &QComboBox::activated, this, [this](int i) {
-        if (i > 0) {
-            m_anEdited = AnalysisMethod::fromJson(m_anMethod->itemData(i).toJsonObject());
+        const QJsonObject o = m_anMethod->itemData(i).toJsonObject();
+        if (!o.isEmpty()) {   // the empty entry is the edited method itself
+            m_anEdited = AnalysisMethod::fromJson(o);
             m_anHaveEdited = true;
-            m_anMethod->setItemText(0, m_anEdited.name);
+            showAnalysisMethod();
         }
         refreshAnalysisForm();
     });
@@ -799,24 +805,45 @@ QWidget* MainWindow::buildAnalysis() {
     m_anRunInfo = label({}, "info");
     m_anRunInfo->setWordWrap(true);
     runv->addWidget(m_anRunInfo);
-    runv->addStretch();
-    auto* skip = new QPushButton("Skip step");
-    connect(skip, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, "Skip step", QStringLiteral("Skip the current step on port %1?").arg(m_port + 1)) != QMessageBox::Yes)
-            return;
+    runv->addSpacing(6);
+    m_anStepHead = label({}, "info");
+    m_anStepHead->setWordWrap(true);
+    runv->addWidget(m_anStepHead);
+    m_anStepList = new QListWidget;
+    m_anStepList->setObjectName("stepList");
+    m_anStepList->setFocusPolicy(Qt::NoFocus);
+    m_anStepList->setSelectionMode(QAbstractItemView::NoSelection);
+    m_anStepList->setToolTip("The steps of this analysis: ✓ done, ▶ now, then the next ones.");
+    runv->addWidget(m_anStepList, 1);
+    auto* runButtons = new QHBoxLayout;
+    runButtons->setSpacing(6);
+    m_anSkip = new QPushButton("Skip wait");
+    m_anSkip->setToolTip("Ends the wait now (evacuation, leak test, cooling, or the point settling); a point may not have settled.");
+    connect(m_anSkip, &QPushButton::clicked, this, [this] {
         QString e;
-        if (!m_session->skipAnalysis(m_port + 1, &e)) QMessageBox::warning(this, "Skip", e);
+        if (!m_session->skipAnalysis(m_port + 1, &e)) statusBar()->showMessage(e, 6000);
     });
-    runv->addWidget(skip);
-    auto* stop = new QPushButton("Stop analysis");
+    runButtons->addWidget(m_anSkip);
+    m_anPause = new QPushButton("Pause");
+    m_anPause->setToolTip("Holds the analysis at this step; Resume continues it.");
+    connect(m_anPause, &QPushButton::clicked, this, [this] {
+        QString e;
+        const bool paused = m_session->analyser() && m_session->analyser()->state().ports[m_port].paused;
+        if (!(paused ? m_session->resumeAnalysis(m_port + 1, &e) : m_session->pauseAnalysis(m_port + 1, &e))) statusBar()->showMessage(e, 6000);
+        refresh();
+    });
+    runButtons->addWidget(m_anPause);
+    auto* stop = new QPushButton("Stop");
     stop->setObjectName("stop");
+    stop->setToolTip("Ends the analysis; the points measured so far are kept.");
     connect(stop, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, "Stop analysis", QStringLiteral("Stop the analysis on port %1? The points measured so far are kept.").arg(m_port + 1)) != QMessageBox::Yes)
             return;
         QString e;
         if (!m_session->stopAnalysis(m_port + 1, &e)) QMessageBox::warning(this, "Stop", e);
     });
-    runv->addWidget(stop);
+    runButtons->addWidget(stop);
+    runv->addLayout(runButtons);
     m_anPage->addWidget(run);
     auto* done = new QWidget;
     auto* dv = new QVBoxLayout(done);
@@ -1019,12 +1046,12 @@ QWidget* MainWindow::buildResults() {
     };
     auto end = [&] { pv->addStretch(1); };
     page();   // isotherm
-    pv->addWidget(formRow("Total pore volume at P/P0", spin(&m_tpvAt, 0.5, 0.999, 3)));
+    pv->addWidget(formRow("Total pore volume at P/P₀", spin(&m_tpvAt, 0.5, 0.999, 3)));
     end();
     page();   // BET
-    range("BET P/P0", &m_betLo, &m_betHi, 0.001, 0.999, 3);
+    range("BET P/P₀", &m_betLo, &m_betHi, 0.001, 0.999, 3);
     m_isoRange = new QPushButton("Use ISO 9277 range");
-    m_isoRange->setToolTip("The longest range up to P/P0 0.35 that meets the four consistency criteria (r² ≥ 0.995)");
+    m_isoRange->setToolTip("The longest range up to P/P₀ 0.35 that meets the four consistency criteria (r² ≥ 0.995)");
     connect(m_isoRange, &QPushButton::clicked, this, [this] {
         const calc::BetCheck& b = m_report.betCheck;
         if (b.best < 0) return;
@@ -1038,7 +1065,7 @@ QWidget* MainWindow::buildResults() {
     pv->addWidget(m_isoRange);
     end();
     page();   // Langmuir
-    pv->addWidget(label("The BET points (P/P0 range on the BET tab).", "muted"));
+    pv->addWidget(label("The BET points (P/P₀ range on the BET tab).", "muted"));
     end();
     page();   // t-plot
     pv->addWidget(formRow("Thickness curve", curves(&m_tCurve)));
@@ -1070,7 +1097,7 @@ QWidget* MainWindow::buildResults() {
     m_dubKind->addItem("Astakhov", "astakhov");
     connect(m_dubKind, &QComboBox::activated, this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Equation", m_dubKind));
-    range("P/P0", &m_dubLo, &m_dubHi, 0.0, 0.999, 3);
+    range("P/P₀", &m_dubLo, &m_dubHi, 0.0, 0.999, 3);
     {
         auto* row = new QWidget;
         auto* rh = new QHBoxLayout(row);
@@ -1089,7 +1116,7 @@ QWidget* MainWindow::buildResults() {
     end();
     page();   // MP
     pv->addWidget(formRow("Thickness curve", curves(&m_mpCurve)));
-    pv->addWidget(formRow("Points up to P/P0", spin(&m_mpHi, 0.05, 0.95, 2)));
+    pv->addWidget(formRow("Points up to P/P₀", spin(&m_mpHi, 0.05, 0.95, 2)));
     end();
     page();   // NLDFT
     m_resMaterial = materialCombo();
@@ -1111,7 +1138,7 @@ QWidget* MainWindow::buildResults() {
     page();   // f-ratio
     m_fRef = new ElideCombo;
     m_fRef->setToolTip("A non-porous sample of the same chemistry: the ratio rises where the sample has micropores "
-                       "(low P/P0) or mesopores (capillary condensation).");
+                       "(low P/P₀) or mesopores (capillary condensation).");
     connect(m_fRef, &QComboBox::activated, this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Reference", m_fRef));
     end();
@@ -1317,11 +1344,14 @@ void MainWindow::refreshDegasForm() {
     const QString id = m_session->sampleOnStation(m_station + 1);
     m_session->findSample(id, &smp);
     if (page == 0) {
+        // a sample entered before (not yet degassed, or to degas again) can be picked; else the form is a new sample
         m_dgSample->clear();
-        m_dgSample->addItem("New sample", QString());
+        m_dgSample->addItem("None: a new sample", QString());
         for (const Sample& s : m_session->samples())
             if (s.status == Status::New || s.status == Status::Degassed)
                 m_dgSample->addItem(QStringLiteral("%1 · %2").arg(s.name, s.id), s.id);
+        m_dgSample->setVisible(m_dgSample->count() > 1);
+        m_dgEarlier->setVisible(m_dgSample->count() > 1);
         m_dgName->clear();
         m_dgMass->clear();
         loadDegasMethods();
@@ -1408,7 +1438,7 @@ void MainWindow::refreshAnalysis() {
         if (!des.pts.isEmpty()) series << des;
         if (!smp.points.isEmpty()) {
             const Point& l = smp.points.last();
-            m_isoNow->setText(QStringLiteral("last point P/P0 %1 · %2 cm³/g STP").arg(l.x, 0, 'f', 4).arg(l.n, 0, 'f', 3));
+            m_isoNow->setText(QStringLiteral("last point P/P₀ %1 · %2 cm³/g STP").arg(l.x, 0, 'f', 4).arg(l.n, 0, 'f', 3));
         } else {
             m_isoNow->setText(p.busy() ? p.step : QString());
         }
@@ -1452,10 +1482,40 @@ void MainWindow::refreshAnalysis() {
     }
     if (page == 1 && have) {
         m_anRunSample->setText(smp.name + "  " + smp.id);
-        m_anRunInfo->setText(QStringLiteral("%1\n%2\nMass %3 g · %4\nStarted %5 · about %6 to go")
-                                 .arg(p.step, smp.method.name)
+        m_anRunInfo->setText(QStringLiteral("%1\nMass %2 g · %3\nStarted %4 · about %5 to go")
+                                 .arg(smp.method.name)
                                  .arg(smp.mass(), 0, 'f', 4)
                                  .arg(smp.method.pointsSummary(), smp.start.toString("HH:mm"), minutesText(p.minutesLeft)));
+        // "Step 34 of 91: settling at P/P₀ 0.20 · 35 s", "Step 1 of 91: evacuating · 2 min 40 s left"
+        auto secs = [](double v) {
+            const int t = int(std::round(v));
+            return t < 60 ? QStringLiteral("%1 s").arg(t) : QStringLiteral("%1 min %2 s").arg(t / 60).arg(t % 60, 2, 10, QChar('0'));
+        };
+        QString head = p.stepIndex >= 0 && !p.steps.isEmpty() ? QStringLiteral("Step %1 of %2: ").arg(p.stepIndex + 1).arg(p.steps.size()) : QString();
+        head += p.step;
+        if (std::isfinite(p.waitLeft)) head += " · " + secs(p.waitLeft) + " left";
+        else if (std::isfinite(p.settling)) head += " · " + secs(p.settling);
+        if (p.paused) head += " · paused";
+        m_anStepHead->setText(head);
+        if (m_anStepList->count() != p.steps.size()) {
+            m_anStepList->clear();
+            for (const QString& n : p.steps) m_anStepList->addItem(n);
+        }
+        for (int i = 0; i < m_anStepList->count(); ++i) {
+            QListWidgetItem* it = m_anStepList->item(i);
+            const QString mark = i < p.stepIndex ? QStringLiteral("✓  ") : i == p.stepIndex ? QStringLiteral("▶  ") : QStringLiteral("    ");
+            it->setText(mark + p.steps[i]);
+            QFont f = it->font();
+            f.setBold(i == p.stepIndex);
+            it->setFont(f);
+            it->setForeground(i < p.stepIndex ? palette().color(QPalette::PlaceholderText) : palette().color(QPalette::Text));
+        }
+        if (p.stepIndex >= 0 && p.stepIndex < m_anStepList->count() && m_anRunKey != smp.id + QString::number(p.stepIndex)) {
+            m_anRunKey = smp.id + QString::number(p.stepIndex);
+            m_anStepList->scrollToItem(m_anStepList->item(std::max(0, p.stepIndex - 2)), QAbstractItemView::PositionAtTop);
+        }
+        m_anSkip->setEnabled(p.canSkip && !p.paused);
+        m_anPause->setText(p.paused ? "Resume" : "Pause");
     }
     if (page == 0) m_anStart->setEnabled(a && a->canControl() && m_anSample->count() > 0);
     m_anStart->setToolTip(a && !a->canControl() ? QStringLiteral("The instrument is connected for monitoring only.") : QString());
@@ -1463,10 +1523,22 @@ void MainWindow::refreshAnalysis() {
 
 void MainWindow::loadAnalysisMethods() {
     m_anMethod->clear();
-    m_anMethod->addItem(AnalysisMethod::fullIsotherm().name, QJsonObject());   // the sample's method (renamed on choice)
     for (const AnalysisMethod& m : AnalysisMethod::standards()) m_anMethod->addItem(m.name, m.toJson());
     for (const auto& n : listAnalysisMethods(m_session->dataRoot(), m_session->userSlug()))
         m_anMethod->addItem(n.m.name + (n.lab ? QStringLiteral(" (lab)") : QString()), n.m.toJson());
+}
+
+// The list shows each method once; a method changed in All method settings (or the sample's own, if it matches
+// none) is added at the top as "… (edited)".
+void MainWindow::showAnalysisMethod() {
+    QSignalBlocker b(m_anMethod);
+    if (m_anMethod->count() && m_anMethod->itemData(0).toJsonObject().isEmpty()) m_anMethod->removeItem(0);
+    const AnalysisMethod m = m_anHaveEdited ? m_anEdited : AnalysisMethod::fullIsotherm();
+    const QJsonObject want = m.toJson();
+    for (int i = 0; i < m_anMethod->count(); ++i)
+        if (m_anMethod->itemData(i).toJsonObject() == want) return m_anMethod->setCurrentIndex(i);
+    m_anMethod->insertItem(0, m.name + " (edited)", QJsonObject());
+    m_anMethod->setCurrentIndex(0);
 }
 
 void MainWindow::refreshAnalysisForm() {
@@ -1475,21 +1547,22 @@ void MainWindow::refreshAnalysisForm() {
     m_anFs->setText(m.freeSpace == "measured" ? QStringLiteral("Measured (helium)") : QStringLiteral("Entered %1 / %2 cm³").arg(m.warmFs).arg(m.coldFs));
     m_anP0->setText(m.p0Mode == "intervals" ? QStringLiteral("Measured every %1 min").arg(m.p0IntervalMin) : QStringLiteral("Entered %1 mmHg").arg(m.p0));
     m_anPoints->setText(m.pointsSummary());
+    m_anPoints->setWordWrap(true);
+    m_anLeak->setText(m.leakTest ? QStringLiteral("%1 s").arg(m.leakTestS) : QStringLiteral("off"));
 }
 
 void MainWindow::openMethodEditor() {
-    showView(1);
+    if (m_views->currentIndex() != 1) showView(1);   // showView refills the form: only when coming from elsewhere
     AnalysisMethod m = m_anHaveEdited ? m_anEdited : AnalysisMethod::fullIsotherm();
     MethodDialog d(m, m_session->methodsDir() + "/analysis", m_session->isAdmin() ? m_session->labMethodsDir() + "/analysis" : QString(), this);
     if (d.exec() != QDialog::Accepted) return;
     m_anEdited = d.method();
     m_anHaveEdited = true;
-    if (m_anMethod->count()) {
-        m_anMethod->setItemText(0, m_anEdited.name + " (edited)");
-        m_anMethod->setCurrentIndex(0);
+    {
+        QSignalBlocker b(m_anMethod);
+        loadAnalysisMethods();   // a method saved in the dialog is listed now
     }
-    loadAnalysisMethods();
-    m_anMethod->setItemText(0, "This sample: " + m_anEdited.name);
+    showAnalysisMethod();
     refreshAnalysisForm();
 }
 
@@ -1640,18 +1713,18 @@ void MainWindow::updateAdvice(int tab) {
         } else {
             QStringList why;
             if (!b.current.c1) why << "C is not positive";
-            if (!b.current.c2) why << QStringLiteral("N(1 − P/P0) rises only up to P/P0 %1").arg(b.riseEndX, 0, 'f', 3);
+            if (!b.current.c2) why << QStringLiteral("N(1 − P/P₀) rises only up to P/P₀ %1").arg(b.riseEndX, 0, 'f', 3);
             if (!b.current.c3) why << "the monolayer point lies outside the range";
             if (!b.current.c4) why << "the monolayer pressures from C and from the isotherm differ by more than 20 %";
             text = "ISO 9277 criteria not met: " + why.join("; ") + ".";
             if (b.best >= 0) {
                 const calc::BetRange& g = b.valid[b.best];
-                text += QStringLiteral(" Meeting them: P/P0 %1–%2, %3 m²/g.").arg(g.lo, 0, 'f', 3).arg(g.hi, 0, 'f', 3).arg(g.area, 0, 'f', 2);
+                text += QStringLiteral(" Meeting them: P/P₀ %1–%2, %3 m²/g.").arg(g.lo, 0, 'f', 3).arg(g.hi, 0, 'f', 3).arg(g.area, 0, 'f', 2);
             }
             level = "warn";
         }
     } else if (tab == TabBjh && r.closure.forced && m_res.report.bjhBranch != "adsorption") {
-        text = QStringLiteral("The loop closes abruptly at P/P0 %1, the cavitation limit: the desorption peak near 4 nm is "
+        text = QStringLiteral("The loop closes abruptly at P/P₀ %1, the cavitation limit: the desorption peak near 4 nm is "
                               "not a pore size. Use the adsorption branch.").arg(r.closure.closeX, 0, 'f', 2);
         level = "warn";
     } else if (tab == TabNldft) {
@@ -1659,7 +1732,7 @@ void MainWindow::updateAdvice(int tab) {
         const bool des = m_res.report.nldftBranch == "desorption", adsKernel = kernel.endsWith("-ads");
         const bool loop = !r.iupac.hysteresis.isEmpty() && r.iupac.hysteresis != "none";
         if (des && r.closure.forced) {
-            text = QStringLiteral("The loop closes at the cavitation limit (P/P0 %1): the desorption branch gives no pore size "
+            text = QStringLiteral("The loop closes at the cavitation limit (P/P₀ %1): the desorption branch gives no pore size "
                                   "there. Use the adsorption branch with an adsorption-branch kernel.").arg(r.closure.closeX, 0, 'f', 2);
             level = "warn";
         } else if (des && adsKernel) {
@@ -1677,7 +1750,7 @@ void MainWindow::updateAdvice(int tab) {
                            .arg(r.iupac.summary(), nldft::kernelTitle(kernel)) + text;
         }
     } else if (tab == TabFRatio) {
-        text = "The isotherm divided by that of a non-porous reference of the same material. Above 1 at low P/P0: "
+        text = "The isotherm divided by that of a non-porous reference of the same material. Above 1 at low P/P₀: "
                "micropores; a rise at the capillary condensation step: mesopores; flat: the same surface as the "
                "reference, scaled by the area.";
     } else if (tab == TabHeat) {
@@ -1920,7 +1993,7 @@ void MainWindow::drawCompare(int tab) {
         m_resPlot->setSeries(ser);
         static const QHash<int, QString> what{{TabIsotherm, "BET area"}, {TabTplot, "t-plot micropore volume"},
                                               {TabAlphaS, "αs micropore volume"}, {TabBjh, "BJH pore volume"},
-                                              {TabNldft, "NLDFT pore volume · mode"}, {TabFRatio, "f-ratio at P/P0 0.1"}};
+                                              {TabNldft, "NLDFT pore volume · mode"}, {TabFRatio, "f-ratio at P/P₀ 0.1"}};
         m_resFit->setText(QStringLiteral("%1 samples · %2").arg(list.size()).arg(what.value(tab)));
     }
     m_resHead->setText(QStringLiteral("Comparing %1 samples").arg(list.size()));
@@ -1991,7 +2064,7 @@ void MainWindow::refreshResult() {
         for (int i = 0; i < r.adsX.size(); ++i) a.pts << QPointF(r.adsX[i], r.adsN[i]);
         for (int i = 0; i < r.desX.size(); ++i) d.pts << QPointF(r.desX[i], r.desN[i]);
         m_resPlot->setXLimits(0, 1);
-        m_resPlot->setLabels("Relative pressure P/P0", "Quantity adsorbed (cm³/g STP)");
+        m_resPlot->setLabels("Relative pressure P/P₀", "Quantity adsorbed (cm³/g STP)");
         m_resPlot->setSeries(d.pts.isEmpty() ? QVector<XYPlot::Series>{a} : QVector<XYPlot::Series>{a, d});
         break;
     }
@@ -2010,7 +2083,7 @@ void MainWindow::refreshResult() {
         m_resPlot->setSeries({a});
         const double p0 = m_res.points.isEmpty() ? 760 : m_res.points.first().p0;
         if (bet) {
-            m_resPlot->setLabels("Relative pressure P/P0", "1/[Q(P0/P − 1)] (g/cm³ STP)");
+            m_resPlot->setLabels("Relative pressure P/P₀", "1/[Q(P₀/P − 1)] (g/cm³ STP)");
             m_resPlot->setBand(m_res.report.betLo, m_res.report.betHi, true);
             if (r.bet.ok) {
                 m_resPlot->setFitLine(r.bet.fit.slope, r.bet.fit.intercept, m_res.report.betLo, m_res.report.betHi);
@@ -2071,9 +2144,9 @@ void MainWindow::refreshResult() {
             a.faded << !r.dubIdx.contains(i);
         }
         m_resPlot->setYFromZero(false);
-        m_resPlot->setLabels(dd.exponent == 2 ? QStringLiteral("log²(P0/P)") : QStringLiteral("log(P0/P)^%1").arg(dd.exponent, 0, 'f', 3),
+        m_resPlot->setLabels(dd.exponent == 2 ? QStringLiteral("log²(P₀/P)") : QStringLiteral("log(P₀/P)^%1").arg(dd.exponent, 0, 'f', 3),
                              "log Q (cm³/g STP)");
-        m_resPlot->setPlaceholder("No Dubinin result: at least two adsorption points in the P/P0 range are needed.");
+        m_resPlot->setPlaceholder("No Dubinin result: at least two adsorption points in the P/P₀ range are needed.");
         m_resPlot->setSeries({a});
         if (dd.ok && !dd.lp.isEmpty()) {
             const auto [lo, hi] = std::minmax_element(dd.lp.begin(), dd.lp.end());
@@ -2118,7 +2191,7 @@ void MainWindow::refreshResult() {
         break;
     }
     case TabFRatio: {
-        m_resPlot->setLabels("Relative pressure P/P0", "f-ratio Q / Q(reference)");
+        m_resPlot->setLabels("Relative pressure P/P₀", "f-ratio Q / Q(reference)");
         if (!loadRef()) {
             m_resPlot->setPlaceholder("Choose a non-porous reference sample of the same material (settings, right).");
             break;
@@ -2128,7 +2201,7 @@ void MainWindow::refreshResult() {
         a.label = "f-ratio";
         for (int i = 0; i < f.x.size(); ++i) a.pts << QPointF(f.x[i], f.ratio[i]);
         m_resPlot->setXLimits(0, 1);
-        m_resPlot->setLabels("Relative pressure P/P0", "f-ratio Q / Q(reference)");
+        m_resPlot->setLabels("Relative pressure P/P₀", "f-ratio Q / Q(reference)");
         m_resPlot->setPlaceholder("The reference's isotherm does not overlap this one.");
         m_resPlot->setSeries(f.ok ? QVector<XYPlot::Series>{a} : QVector<XYPlot::Series>{});
         if (f.ok) m_resFit->setText(QStringLiteral("reference %1 · %2 points").arg(m_ref.name).arg(f.x.size()));
@@ -2146,7 +2219,7 @@ void MainWindow::refreshResult() {
         if (!m_res.comment.isEmpty()) lines << m_res.comment;
         lines << "Degas: " + m_res.degas.summary() << "Analysis: " + m_res.method.name + ", " + m_res.method.pointsSummary();
         if (std::isfinite(m_res.warmFs)) lines << QStringLiteral("Free space: warm %1 cm³, cold %2 cm³").arg(m_res.warmFs, 0, 'f', 4).arg(m_res.coldFs, 0, 'f', 4);
-        for (const QPointF& q : m_res.p0Readings) lines << QStringLiteral("P0 %1 mmHg at %2 min").arg(q.y(), 0, 'f', 3).arg(q.x(), 0, 'f', 0);
+        for (const QPointF& q : m_res.p0Readings) lines << QStringLiteral("P₀ %1 mmHg at %2 min").arg(q.y(), 0, 'f', 3).arg(q.x(), 0, 'f', 0);
         lines << "";
         for (const LogEntry& e : m_res.log) lines << e.t.toString("yyyy-MM-dd HH:mm:ss") + "  " + e.text;
         m_resLog->setPlainText(lines.join("\n"));
@@ -2215,6 +2288,9 @@ void MainWindow::startAnalysis() {
         }
         s = m_session->newSample(name);
     } else if (!m_session->findSample(id, &s)) {
+        return;
+    } else if (s.status != Status::Degassed &&
+               QMessageBox::question(this, "Analysis", s.name + " has not been degassed. Start anyway?") != QMessageBox::Yes) {
         return;
     }
     s.massBefore = massValue(m_anMassBefore);
@@ -2531,14 +2607,17 @@ void MainWindow::openAdmin(int tab) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
-    bool running = false;
-    if (m_session->simulated()) {
-        for (const PortState& p : m_session->analyser()->state().ports) running |= p.busy();
-        if (m_session->degasser())
-            for (const StationState& s : m_session->degasser()->state().stations) running |= s.busy();
-    }
-    if (running && !qEnvironmentVariableIsSet("LIBRESORB_SHOT") &&
-        QMessageBox::question(this, "Quit", "The simulator is running samples. Quit anyway? They will be marked as stopped.") != QMessageBox::Yes) {
+    int runs = 0;
+    if (m_session->analyser())
+        for (const PortState& p : m_session->analyser()->state().ports) runs += p.busy();
+    if (m_session->degasser())
+        for (const StationState& s : m_session->degasser()->state().stations) runs += s.busy();
+    // the data are saved after every point; the question is only whether the runs may go on without LibreSorb
+    const QString text = m_session->simulated()
+                             ? QStringLiteral("%1 simulated run(s) in progress. Quit? They will be marked as stopped.").arg(runs)
+                             : QStringLiteral("%1 run(s) in progress. They continue on the instruments, but LibreSorb records no "
+                                              "further data until it is started again. Quit?").arg(runs);
+    if (runs && !qEnvironmentVariableIsSet("LIBRESORB_SHOT") && QMessageBox::question(this, "Quit", text) != QMessageBox::Yes) {
         e->ignore();
         return;
     }
@@ -2552,6 +2631,7 @@ void MainWindow::closeEvent(QCloseEvent* e) {
 void MainWindow::connectFromSettings() {
     const QString a = m_settings->value("instruments/tristar").toString(), d = m_settings->value("instruments/smartprep").toString();
     if (a.isEmpty() && d.isEmpty()) return connectSimulator();
+    m_session->setControl(m_settings->value("instruments/control", true).toBool());
     QString e;
     if (!m_session->connectInstruments(a, d, &e) && e.isEmpty()) e = QStringLiteral("Not connected.");
     m_connectError = e;   // shown in the status bar; a dialog only when asked from the menu

@@ -110,9 +110,9 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
     m_p0Mode->addItem("Measured", "intervals");
     m_p0Mode->setToolTip("Measured at the interval below, or entered");
     m_p0Mode->addItem("Entered", "entered");
-    p0->addRow("P0", m_p0Mode);
+    p0->addRow("P₀", m_p0Mode);
     p0->addRow("Interval", m_p0Interval = ispin(1, 10000, "min"));
-    p0->addRow("Entered P0", m_p0 = dspin(1, 2000, 2, "mmHg"));
+    p0->addRow("Entered P₀", m_p0 = dspin(1, 2000, 2, "mmHg"));
     auto* eq = new QFormLayout;
     eq->addRow("Interval", m_equil = ispin(1, 600, "s"));
     eq->addRow("Min. delay ≥ 0.995", m_minDelay = ispin(0, 36000, "s"));
@@ -165,7 +165,7 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
     tb->addStretch();
     tv->addLayout(tb);
     m_table = new QTableWidget(0, 6);
-    m_table->setHorizontalHeaderLabels({"P/P0", "Branch", "BET", "t", "BJH", "TPV"});
+    m_table->setHorizontalHeaderLabels({"P/P₀", "Branch", "BET", "t", "BJH", "TPV"});
     m_table->verticalHeader()->setDefaultSectionSize(28);
     m_table->verticalHeader()->hide();
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
@@ -223,7 +223,7 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
     auto* cols = new QHBoxLayout;
     cols->setSpacing(8);
     cols->addWidget(column({{"Evacuation", ev}, {"Free space", fs}}));
-    cols->addWidget(column({{"P0 and bath", p0}, {"Equilibration", eq}}));
+    cols->addWidget(column({{"P₀ and bath", p0}, {"Equilibration", eq}}));
     cols->addWidget(column({{"Dosing", dz}, {"Adsorptive", ad}}));
     cols->addWidget(tw, 1);
     v->addLayout(cols, 1);
