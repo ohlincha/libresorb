@@ -117,9 +117,12 @@ QString AnalysisMethod::check() const {
 
 QJsonObject AnalysisMethod::toJson() const {
     QJsonArray t;
-    for (const TablePoint& p : table)
-        t.append(QJsonObject{{"x", p.x}, {"branch", p.desorption ? "desorption" : "adsorption"},
-                             {"roles", QJsonArray::fromStringList(p.roles)}});
+    for (const TablePoint& p : table) {
+        QJsonObject o{{"x", p.x}, {"branch", p.desorption ? "desorption" : "adsorption"},
+                      {"roles", QJsonArray::fromStringList(p.roles)}};
+        if (p.calcMask) o["calc_mask"] = int(p.calcMask);
+        t.append(o);
+    }
     return {{"name", name},
             {"note", note},
             {"adsorptive", gas.toJson()},
@@ -175,6 +178,7 @@ AnalysisMethod AnalysisMethod::fromJson(const QJsonObject& o) {
         tp.x = num(t, "x", 0.1);
         tp.desorption = t["branch"].toString() == "desorption";
         for (const QJsonValue& r : t["roles"].toArray()) tp.roles << r.toString();
+        tp.calcMask = quint16(t["calc_mask"].toInt());
         m.table << tp;
     }
     return m;

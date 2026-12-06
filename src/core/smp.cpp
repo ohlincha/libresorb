@@ -62,6 +62,25 @@ QVector<Rec> records(const Buf& b, int o, int n, int* end) {
     return v;
 }
 
+// the instrument's flags for the calculations a point takes part in (start message, protocols/tristar-3000.md)
+quint16 calcMask(const QVector<quint16>& codes) {
+    quint16 m = 0;
+    for (quint16 c : codes) {
+        switch (c) {
+        case 0x67: m |= 0x01; break;    // BET
+        case 0x68: m |= 0x02; break;    // Langmuir
+        case 0x69: m |= 0x04; break;    // t-plot
+        case 0x74: m |= 0x08; break;    // alpha-s
+        case 0x6d: m |= 0x80; break;    // Dubinin
+        case 0x6a: m |= 0x20; break;    // BJH adsorption
+        case 0x6b: m |= 0x40; break;    // BJH desorption
+        case 0x64: m |= 0x200; break;   // total pore volume
+        default: break;
+        }
+    }
+    return m;
+}
+
 QStringList roles(const QVector<quint16>& codes) {
     QStringList r;
     for (quint16 c : codes) {
@@ -142,7 +161,7 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
     bool des = false;
     for (const Rec& r : table) {
         if (!m.table.isEmpty() && r.x < prev) des = true;
-        m.table.append({r.x, des, roles(r.codes)});
+        m.table.append({r.x, des, roles(r.codes), calcMask(r.codes)});
         prev = r.x;
     }
     if (ac.has(end, 0xb0)) {

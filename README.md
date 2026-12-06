@@ -4,7 +4,7 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Latest release: [0.7.1](https://github.com/ohlincha/libresorb/releases/latest)** (5 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.8.0](https://github.com/ohlincha/libresorb/releases/latest)** (6 December 2026): installers for Windows, macOS and Linux.
 
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
@@ -31,6 +31,9 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
 - **Real instruments: read-only, and untested on the hardware.** With serial ports set (Administration ▸
   Settings), the program reads the analyser's and the degasser's status. Starting a degas or an analysis on the
   real instruments is switched off in this version, until the first tests on the instruments.
+- **Shadow mode (0.8.0):** on the real instruments, Start, Skip and Stop build the command LibreSorb would send
+  and write it to the traffic log, without sending it. `LibreSorbCLI shadow compare` checks LibreSorb's commands
+  byte for byte against a recording of the manufacturer's software (see `protocols/`).
 - **Serial connections recover by themselves (0.7.1):** a port that is missing or busy at start, a pulled cable or
   USB adapter (found again under a new name by its serial number), an instrument that restarts or stops answering,
   and corrupted frames: the program reopens the port and resets the link, retrying without end. Every byte is logged

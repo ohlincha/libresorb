@@ -40,15 +40,17 @@ public:
     bool simulated() const override { return false; }
     bool canControl() const override { return false; }
     DegasserState state() const override { return m_st; }
-    bool start(int, const Sample&, QString* error) override { return refuse(error); }
-    bool skip(int, QString* error) override { return refuse(error); }
-    bool stop(int, QString* error) override { return refuse(error); }
+    // monitoring only: each builds its command, logs it (shadow) and refuses (core/commands.h)
+    bool start(int station, const Sample& sample, QString* error) override;
+    bool skip(int station, QString* error) override;
+    bool stop(int station, QString* error) override;
     bool clear(int, QString* error) override { return refuse(error); }
     void close() override;
     bool open(QString* error);
 
 signals:
     void traffic(bool out, const QByteArray& bytes);
+    void shadow(const QString& what, const QByteArray& message);   // built, not sent
 
 private:
     bool refuse(QString* error);

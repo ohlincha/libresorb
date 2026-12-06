@@ -60,6 +60,7 @@ bool Session::connectInstruments(const QString& aPort, const QString& dPort, QSt
     } else if (!aPort.isEmpty()) {
         auto* a = new tristar::SerialAnalyser(aPort, this);
         connect(a, &tristar::SerialAnalyser::traffic, this, [this](bool out, const QByteArray& b) { onTraffic("tristar", out, b); });
+        connect(a, &tristar::SerialAnalyser::shadow, this, [this](const QString& what, const QByteArray& b) { onShadow("tristar", what, b); });
         QString e;
         if (!a->open(&e)) errors << e + " (retrying in the background)";
         m_analyser = a;   // keeps trying to open the port
@@ -71,6 +72,7 @@ bool Session::connectInstruments(const QString& aPort, const QString& dPort, QSt
     } else if (!dPort.isEmpty()) {
         auto* d = new smartprep::SerialDegasser(dPort, this);
         connect(d, &smartprep::SerialDegasser::traffic, this, [this](bool out, const QByteArray& b) { onTraffic("smartprep", out, b); });
+        connect(d, &smartprep::SerialDegasser::shadow, this, [this](const QString& what, const QByteArray& b) { onShadow("smartprep", what, b); });
         QString e;
         if (!d->open(&e)) errors << e + " (retrying in the background)";
         m_degasser = d;
@@ -415,14 +417,27 @@ void Session::onAnalysisFinished(int port, bool complete, const QString& text) {
 
 void Session::problem(const QString& note) { emit event({{"kind", "problem"}, {"note", note}}); }
 
+bool Session::openTraffic() {
+    if (m_traffic) return m_traffic->isOpen();
+    QDir().mkpath(m_root + "/logs/traffic");
+    m_traffic = new QFile(m_root + "/logs/traffic/" + QDate::currentDate().toString("yyyy-MM-dd") + ".jsonl");
+    return m_traffic->open(QIODevice::Append);
+}
+
 void Session::onTraffic(const QString& device, bool out, const QByteArray& bytes) {
-    if (!m_traffic) {
-        QDir().mkpath(m_root + "/logs/traffic");
-        m_traffic = new QFile(m_root + "/logs/traffic/" + QDate::currentDate().toString("yyyy-MM-dd") + ".jsonl");
-        if (!m_traffic->open(QIODevice::Append)) return;
-    }
+    if (!openTraffic()) return;
     const QJsonObject o{{"t", QDateTime::currentMSecsSinceEpoch() / 1000.0}, {"device", device}, {"dir", out ? "out" : "in"},
                         {"hex", QString::fromLatin1(bytes.toHex())}};
+    m_traffic->write(QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n");
+    m_traffic->flush();
+}
+
+// A command built but not sent (monitoring only): in the traffic log as dir "shadow", for comparison with recordings
+// of the instrument's own software (LibreSorbCLI shadow compare).
+void Session::onShadow(const QString& device, const QString& what, const QByteArray& message) {
+    if (!openTraffic()) return;
+    const QJsonObject o{{"t", QDateTime::currentMSecsSinceEpoch() / 1000.0}, {"device", device}, {"dir", "shadow"},
+                        {"what", what}, {"hex", QString::fromLatin1(message.toHex())}};
     m_traffic->write(QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n");
     m_traffic->flush();
 }

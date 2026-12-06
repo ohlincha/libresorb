@@ -1,5 +1,7 @@
 #include "core/tristar.h"
 
+#include "core/commands.h"
+
 #include <QDateTime>
 #include <QSerialPort>
 #include <QtEndian>
@@ -244,6 +246,22 @@ void SerialAnalyser::lostLink(const QString& note) {
     m_partial.clear();
     if (was) emit message("TriStar: " + note, true);
     emit changed();
+}
+
+bool SerialAnalyser::start(int port, const Sample& sample, QString* error) {
+    emit shadow(QStringLiteral("start analysis, port %1: conditions").arg(port), cmd::conditionsMessage(sample.method, sample.mass(), port));
+    emit shadow(QStringLiteral("start analysis, port %1").arg(port), cmd::startMessage());
+    return refuse(error);
+}
+
+bool SerialAnalyser::skip(int port, QString* error) {
+    emit shadow(QStringLiteral("skip, port %1").arg(port), cmd::portMessage(cmd::kSkip, port));
+    return refuse(error);
+}
+
+bool SerialAnalyser::stop(int port, QString* error) {
+    emit shadow(QStringLiteral("cancel, port %1").arg(port), cmd::portMessage(cmd::kCancel, port));
+    return refuse(error);
 }
 
 bool SerialAnalyser::refuse(QString* error) {

@@ -44,6 +44,7 @@ struct TablePoint {
     double x = 0.1;
     bool desorption = false;
     QStringList roles;   // "BET", "t", "BJH", "TPV"
+    quint16 calcMask = 0;   // the instrument's calculation flags for this point, as in an imported file (0: from roles)
 };
 
 struct AnalysisMethod {
