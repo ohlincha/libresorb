@@ -1215,7 +1215,7 @@ void MainWindow::refreshHeader() {
         m_status1->clear();
     }
     m_status2->setText(m_session->simulated() ? QStringLiteral("Simulator, %1× speed").arg(m_session->simSpeed()) : QString(m_connectError).replace(QChar('\n'), " · "));
-    m_status3->setText("Data saved after each point · " + QDir::toNativeSeparators(m_session->dataRoot()));
+    m_status3->setText(QDir::toNativeSeparators(m_session->dataRoot()));
 }
 
 void MainWindow::refreshDegas() {

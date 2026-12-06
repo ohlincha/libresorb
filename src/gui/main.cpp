@@ -11,6 +11,7 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QDir>
 #include <QHelpEvent>
 #include <QStyleFactory>
 #include <QTableWidget>
@@ -44,7 +45,7 @@ int main(int argc, char** argv) {
     cl.addHelpOption();
     cl.addVersionOption();
     QCommandLineOption settings("settings", "Settings file (default: the program's settings).", "file");
-    QCommandLineOption dataRoot("data-root", "Where samples are saved (default: the setting, Documents/LibreSorb).", "dir");
+    QCommandLineOption dataRoot("data-root", "Where samples are saved (default: the setting, Documents/LibreSorb; with --demo a temporary folder).", "dir");
     QCommandLineOption theme("theme", "dark, light or system (default: as chosen under Help → Appearance).", "name");
     QCommandLineOption demo("demo", "The built-in simulator with a demo user's samples.");
     for (const auto& o : {settings, dataRoot, theme, demo}) cl.addOption(o);
@@ -53,7 +54,12 @@ int main(int argc, char** argv) {
     QApplication::setStyle(QStyleFactory::create("Fusion"));
     app.installEventFilter(new ToolTips(&app));
     Theme::apply(&app, cl.isSet(theme) ? cl.value(theme) : QStringLiteral("dark"));
-    MainWindow w(cl.value(settings), cl.value(dataRoot));
+    QString root = cl.value(dataRoot);
+    if (cl.isSet(demo) && root.isEmpty()) {   // the demo never writes to the real data folder: a fresh one in temp each time
+        root = QDir(QDir::tempPath()).filePath("LibreSorb-demo");
+        QDir(root).removeRecursively();
+    }
+    MainWindow w(cl.value(settings), root);
     w.setTheme(cl.isSet(theme) ? cl.value(theme) : w.setting("gui/theme", "dark").toString(), false);
     w.show();
     if (cl.isSet(demo)) w.startDemo();
