@@ -4,7 +4,7 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Latest release: [0.8.0](https://github.com/ohlincha/libresorb/releases/latest)** (6 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.8.1](https://github.com/ohlincha/libresorb/releases/latest)** (6 December 2026): installers for Windows, macOS and Linux.
 
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
