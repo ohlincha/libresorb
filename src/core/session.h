@@ -80,6 +80,8 @@ private:
     void onTemperature(int station, double minutes, double temp);
     void onDegasFinished(int station, bool complete, const QString& text);
     void onTraffic(const QString& device, bool out, const QByteArray& bytes);
+    bool openTraffic();
+    void onShadow(const QString& device, const QString& what, const QByteArray& message);
     Sample* live(const QString& id);
     void persist(const QString& id);
     void closeStaleRuns();   // samples left running by a closed program

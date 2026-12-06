@@ -35,3 +35,8 @@ The manufacturer's software sends `GSN`, then `QRY`, then polls `STT` about once
 Version 0.1 is read-only on the real degasser: `GSN`, `QRY` and `STT` only (an allow-list in
 `src/core/smartprep.cpp`). Heating, gas and programme commands are refused until they have been tested on the
 instrument.
+
+Since 0.8.0 the degas commands are built and logged, not sent (traffic log `"dir": "shadow"`):
+`DEG<station><n>` then for each stage `<°C> <°C/min> <soak min> ` (station 0–5, n ≤ 5, a space after each number,
+e.g. `;0DEG0260 10 150 120 5 45 ;`), `SKP<station>` (skip the stage), `CAN<station>` (cancel). Seen from the
+manufacturer's software in a virtual machine; not yet on the real degasser.

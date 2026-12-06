@@ -1,5 +1,7 @@
 #include "core/smartprep.h"
 
+#include "core/commands.h"
+
 #include <QSerialPort>
 
 namespace sorb::smartprep {
@@ -119,6 +121,21 @@ void SerialDegasser::close() {
     m_timeout.stop();
     if (m_keep) m_keep->close();
     m_st.connected = false;
+}
+
+bool SerialDegasser::start(int station, const Sample& sample, QString* error) {
+    emit shadow(QStringLiteral("degas, station %1").arg(station), frame('0', cmd::degasCommand(station, sample.degas)));
+    return refuse(error);
+}
+
+bool SerialDegasser::skip(int station, QString* error) {
+    emit shadow(QStringLiteral("skip stage, station %1").arg(station), frame('0', cmd::stationCommand("SKP", station)));
+    return refuse(error);
+}
+
+bool SerialDegasser::stop(int station, QString* error) {
+    emit shadow(QStringLiteral("cancel degas, station %1").arg(station), frame('0', cmd::stationCommand("CAN", station)));
+    return refuse(error);
 }
 
 bool SerialDegasser::refuse(QString* error) {
