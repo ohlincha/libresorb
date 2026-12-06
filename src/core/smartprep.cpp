@@ -1,4 +1,6 @@
 #include "core/smartprep.h"
+#include <cmath>
+#include <QDateTime>
 
 #include "core/commands.h"
 
@@ -8,9 +10,10 @@ namespace sorb::smartprep {
 
 QByteArray frame(char address, const QByteArray& command) { return ";" + QByteArray(1, address) + command + ";"; }
 
-bool checkCommand(const QByteArray& c, QString* why) {
+bool checkCommand(const QByteArray& c, QString* why, bool control) {
     if (c == "STT" || c == "QRY" || c == "GSN") return true;
-    if (why) *why = "refused: " + QString::fromLatin1(c.left(3)) + " is not allowed (this version only reads the degasser)";
+    if (control && (c.startsWith("DEG") || c.startsWith("SKP") || c.startsWith("CAN"))) return true;
+    if (why) *why = "refused: " + QString::fromLatin1(c.left(3)) + " is not allowed";
     return false;
 }
 
@@ -123,19 +126,85 @@ void SerialDegasser::close() {
     m_st.connected = false;
 }
 
+void SerialDegasser::setControl(bool on) {
+    m_control = on;
+    if (m_st.connected) m_st.note = on ? QString() : "Monitoring only";
+    emit changed();
+}
+
 bool SerialDegasser::start(int station, const Sample& sample, QString* error) {
-    emit shadow(QStringLiteral("degas, station %1").arg(station), frame('0', cmd::degasCommand(station, sample.degas)));
-    return refuse(error);
+    const QByteArray c = cmd::degasCommand(station, sample.degas);
+    if (!m_control) {
+        emit shadow(QStringLiteral("degas, station %1").arg(station), frame('0', c));
+        return refuse(error);
+    }
+    if (station < 1 || station > kStations) {
+        if (error) *error = "There is no station " + QString::number(station) + ".";
+        return false;
+    }
+    if (!m_st.connected) {
+        if (error) *error = "The SmartPrep is not connected.";
+        return false;
+    }
+    if (m_st.stations[station - 1].busy() || m_prog[station - 1].active) {
+        if (error) *error = QStringLiteral("Station %1 is in use.").arg(station);
+        return false;
+    }
+    m_queue << c;
+    Prog& p = m_prog[station - 1];
+    p = Prog();
+    p.active = true;
+    p.sampleId = sample.id;
+    p.sampleName = sample.name;
+    p.start = QDateTime::currentMSecsSinceEpoch();
+    StationState& s = m_st.stations[station - 1];
+    s.sampleId = sample.id;
+    s.sampleName = sample.name;
+    s.stages = int(sample.degas.stages.size());
+    s.minutesLeft = sample.degas.totalMinutes(std::isfinite(s.temp) ? s.temp : 25);
+    emit message(QStringLiteral("SmartPrep: degas started on station %1").arg(station), false);
+    emit changed();
+    return true;
 }
 
 bool SerialDegasser::skip(int station, QString* error) {
-    emit shadow(QStringLiteral("skip stage, station %1").arg(station), frame('0', cmd::stationCommand("SKP", station)));
-    return refuse(error);
+    const QByteArray c = cmd::stationCommand("SKP", station);
+    if (!m_control) {
+        emit shadow(QStringLiteral("skip stage, station %1").arg(station), frame('0', c));
+        return refuse(error);
+    }
+    m_queue << c;
+    return true;
 }
 
 bool SerialDegasser::stop(int station, QString* error) {
-    emit shadow(QStringLiteral("cancel degas, station %1").arg(station), frame('0', cmd::stationCommand("CAN", station)));
-    return refuse(error);
+    const QByteArray c = cmd::stationCommand("CAN", station);
+    if (!m_control) {
+        emit shadow(QStringLiteral("cancel degas, station %1").arg(station), frame('0', c));
+        return refuse(error);
+    }
+    m_queue << c;
+    if (station >= 1 && station <= kStations && m_prog[station - 1].active) {
+        m_prog[station - 1].active = false;
+        m_st.stations[station - 1].phase = StationPhase::Stopped;
+        emit finished(station, false, "Degas stopped");
+    }
+    emit changed();
+    return true;
+}
+
+bool SerialDegasser::clear(int station, QString* error) {
+    if (station < 1 || station > kStations) return refuse(error);
+    StationState& s = m_st.stations[station - 1];
+    if (s.busy()) {
+        if (error) *error = "The station is still in use.";
+        return false;
+    }
+    s.phase = StationPhase::Free;
+    s.sampleId.clear();
+    s.sampleName.clear();
+    emit changed();
+    return true;
 }
 
 bool SerialDegasser::refuse(QString* error) {
@@ -145,7 +214,7 @@ bool SerialDegasser::refuse(QString* error) {
 
 void SerialDegasser::send(const QByteArray& c) {
     QString why;
-    if (!checkCommand(c, &why)) {
+    if (!checkCommand(c, &why, m_control)) {
         emit message(why, true);
         return;
     }
@@ -177,7 +246,7 @@ void SerialDegasser::onRead() {
         m_misses = 0;
         if (!m_st.connected) {
             m_st.connected = true;
-            m_st.note = "Monitoring only";
+            m_st.note = m_control ? QString() : "Monitoring only";
         }
         if (cmd == "GSN") m_st.serial = QString::fromLatin1(body);
         else if (cmd == "QRY") {
@@ -195,8 +264,26 @@ void SerialDegasser::onRead() {
                 s.gas = r.valveOpen;
                 s.stage = r.heater == 'D' ? r.stage + 1 : 0;
                 s.soakLeft = r.soaking ? r.soakLeft + 1 : NAN;
-                s.phase = r.heater == 'D' ? (r.soaking ? StationPhase::Soak : StationPhase::Ramp)
-                        : r.heater == 'C' ? StationPhase::Cool : StationPhase::Free;
+                const StationPhase ph = r.heater == 'D' ? (r.soaking ? StationPhase::Soak : StationPhase::Ramp)
+                                      : r.heater == 'C' ? StationPhase::Cool : StationPhase::Free;
+                Prog& g = m_prog[i];
+                if (!g.active) {
+                    // a finished or stopped programme stays on show until the station is cleared
+                    if (!((s.phase == StationPhase::Done || s.phase == StationPhase::Stopped) && ph == StationPhase::Free)) s.phase = ph;
+                    continue;
+                }
+                s.phase = ph;
+                if (ph != StationPhase::Free) g.seenHeating = true;
+                const int minute = int((QDateTime::currentMSecsSinceEpoch() - g.start) / 60000);
+                if (minute != g.lastMinute) {
+                    g.lastMinute = minute;
+                    emit temperature(i + 1, minute, r.temp);
+                }
+                if (ph == StationPhase::Free && g.seenHeating) {   // the programme ran to its end (cooled)
+                    g.active = false;
+                    s.phase = StationPhase::Done;
+                    emit finished(i + 1, true, "Degas complete");
+                }
             }
         }
         emit changed();

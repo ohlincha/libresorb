@@ -94,8 +94,20 @@ QString AnalysisMethod::pointsSummary() const {
         if (p.desorption) dlo = std::min(dlo, p.x);
         else lo = std::min(lo, p.x), hi = std::max(hi, p.x);
     }
-    if (desorptionPoints() == 0) return QStringLiteral("%1 → %2 (%3)").arg(g(lo), g(hi)).arg(table.size());
-    return QStringLiteral("%1 → %2 → %3 (%4)").arg(g(lo), g(hi), g(dlo)).arg(table.size());
+    if (desorptionPoints() == 0) return QStringLiteral("P/P₀ %1 → %2, %3 points").arg(g(lo), g(hi)).arg(table.size());
+    return QStringLiteral("P/P₀ %1 → %2 (adsorption) → %3 (desorption), %4 points").arg(g(lo), g(hi), g(dlo)).arg(table.size());
+}
+
+QStringList AnalysisMethod::stepNames() const {
+    QStringList s{"Evacuation"};
+    if (leakTest) s << QStringLiteral("Leak test, %1 s").arg(leakTestS);
+    if (freeSpace == "measured") s << (outgasTest ? "Free space (helium), outgas test" : "Free space (helium)");
+    s << "Cooling";
+    if (p0Mode == "intervals") s << "P₀";
+    for (const TablePoint& p : table)
+        s << QStringLiteral("%1 P/P₀ %2").arg(p.desorption ? "Desorption" : "Adsorption").arg(p.x, 0, 'f', p.x >= 0.99 || p.x < 0.01 ? 4 : 3);
+    s << "Finishing";
+    return s;
 }
 
 QString AnalysisMethod::check() const {
@@ -104,7 +116,7 @@ QString AnalysisMethod::check() const {
     bool des = false;
     for (int i = 0; i < table.size(); ++i) {
         const TablePoint& p = table[i];
-        if (p.x <= 0 || p.x >= 1) return QStringLiteral("Point %1: P/P0 must be between 0 and 1.").arg(i + 1);
+        if (p.x <= 0 || p.x >= 1) return QStringLiteral("Point %1: P/P₀ must be between 0 and 1.").arg(i + 1);
         if (p.desorption && !des) des = true;
         else if (!p.desorption && des) return QStringLiteral("Point %1: adsorption after desorption.").arg(i + 1);
         if (i > 0 && !p.desorption && p.x <= last) return QStringLiteral("Point %1: adsorption pressures must rise.").arg(i + 1);
@@ -221,7 +233,7 @@ AnalysisMethod AnalysisMethod::fullIsotherm() {
 
 AnalysisMethod AnalysisMethod::micropores() {
     AnalysisMethod m = fullIsotherm();
-    m.name = "N2 micropores and isotherm (from P/P0 0.003)";
+    m.name = "N2 micropores and isotherm (from P/P₀ 0.003)";
     m.leakTest = true;
     m.table.insert(0, {0.0315, false, {"t"}});
     m.table.insert(0, {0.0129, false, {}});

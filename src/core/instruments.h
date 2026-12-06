@@ -23,6 +23,13 @@ struct PortState {
     double pressure = NAN;                // mmHg
     double target = NAN;                  // P/P0 aimed at
     double minutesLeft = NAN;
+    // the planned steps (AnalysisMethod::stepNames) and where the run is: stepIndex 0-based, -1 before the start
+    QStringList steps;
+    int stepIndex = -1;
+    double waitLeft = NAN;      // s left of a timed wait (evacuation, leak test, cooling); NaN: no countdown
+    double settling = NAN;      // s since a point began to settle (its end is not known in advance); NaN: not settling
+    bool canSkip = false;       // a wait that Skip wait may end now
+    bool paused = false;
     bool busy() const { return phase != Phase::Idle && phase != Phase::Done && phase != Phase::Stopped; }
 };
 
@@ -41,12 +48,14 @@ class Analyser : public QObject {
 public:
     using QObject::QObject;
     virtual bool simulated() const = 0;
-    // false: the connection only watches (status and log); start, skip and stop are refused
+    // false: the connection only watches (status and log); start, skip, pause and stop are refused
     virtual bool canControl() const = 0;
     virtual AnalyserState state() const = 0;
     virtual bool start(int port, const Sample& sample, QString* error) = 0;   // port 1–3
     virtual bool skip(int port, QString* error) = 0;
     virtual bool stop(int port, QString* error) = 0;
+    virtual bool pause(int port, QString* error) = 0;    // suspend the run on the port; resume() continues it
+    virtual bool resume(int port, QString* error) = 0;
     virtual void close() {}
 
 signals:

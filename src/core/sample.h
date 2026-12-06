@@ -72,7 +72,8 @@ struct AnalysisMethod {
 
     int adsorptionPoints() const;
     int desorptionPoints() const;
-    QString pointsSummary() const;   // "0.05 → 0.30 (6)" or "0.05 → 0.995 → 0.05 (77)"
+    QString pointsSummary() const;   // "P/P₀ 0.05 → 0.30, 6 points" or "P/P₀ 0.05 → 0.995 (adsorption) → 0.05 (desorption), 77 points"
+    QStringList stepNames() const;   // the run in steps: evacuation, leak test, free space, cooling, P₀, each point, finishing
     QString check() const;           // "" when the table is usable, else what is wrong
     QJsonObject toJson() const;
     static AnalysisMethod fromJson(const QJsonObject& o);
