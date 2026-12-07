@@ -30,7 +30,7 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
     }
     // 1. what the isotherm is
     if (t.isEmpty()) {
-        warn(k.notes.value(0) + " Measure up to P/P0 0.99 for a full assessment.");
+        warn(k.notes.value(0) + " Measure up to P/P₀ 0.99 for a full assessment.");
     } else {
         info(k.summary() + ". " + k.reading);
     }
@@ -92,20 +92,20 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
             const calc::BetRange& g = b.valid[b.best];
             const double d = (g.area - r.bet.area) / r.bet.area;
             QString why = "criterion " + b.current.failed();
-            if (!b.current.c2) why += QStringLiteral(" (N(1 − P/P0) rises only up to P/P0 %1)").arg(f(b.riseEndX, 3));
+            if (!b.current.c2) why += QStringLiteral(" (N(1 − P/P₀) rises only up to P/P₀ %1)").arg(f(b.riseEndX, 3));
             if (std::abs(d) <= 0.03)
                 info(QStringLiteral("BET area %1 m²/g. The range misses ISO 9277 %2, but ranges that meet the criteria give "
                                     "%3 m²/g (%4 %): the area stands.")
                          .arg(f(r.bet.area, 2), why, f(g.area, 2), QString::asprintf("%+.1f", 100 * d)));
             else
-                warn(QStringLiteral("The BET range misses ISO 9277 %1. Use P/P0 %2–%3 (Use ISO 9277 range on the BET tab): "
+                warn(QStringLiteral("The BET range misses ISO 9277 %1. Use P/P₀ %2–%3 (Use ISO 9277 range on the BET tab): "
                                     "%4 m²/g instead of %5 m²/g.")
                          .arg(why, f(g.lo, 3), f(g.hi, 3), f(g.area, 2), f(r.bet.area, 2)));
         } else {
             warn("No BET range meets the ISO 9277 criteria: treat the BET area as approximate.");
         }
         if (r.bet.fit.n < 4)
-            warn(QStringLiteral("Only %1 points in the BET range: add points between P/P0 0.05 and 0.3.").arg(r.bet.fit.n));
+            warn(QStringLiteral("Only %1 points in the BET range: add points between P/P₀ 0.05 and 0.3.").arg(r.bet.fit.n));
         if (r.bet.c > 0 && r.bet.c < 2)
             warn("BET C below 2: weak interaction, the BET area is not reliable.");
     }
@@ -118,7 +118,7 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
             info(QStringLiteral("Micropores: t-plot micropore volume %1 cm³/g.").arg(f(r.tplot.microporeVolume, 4)));
     }
     if (micro && !r.adsX.isEmpty() && *std::min_element(r.adsX.begin(), r.adsX.end()) > 0.01)
-        warn("No points below P/P0 0.01: micropore sizes (Dubinin, DFT) need low-pressure points. Next time add "
+        warn("No points below P/P₀ 0.01: micropore sizes (Dubinin, DFT) need low-pressure points. Next time add "
              "low-pressure dosing.");
     // 5. pore sizes: BJH, honestly
     const bool loop = r.closure.hysteresis;
@@ -130,13 +130,13 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
         else if (micro)
             warn("BJH does not apply to micropores (below 2 nm); use the micropore results (t-plot, αs, Dubinin).");
         else if (r.closure.forced)
-            warn(QStringLiteral("The loop closes abruptly at P/P0 %1 (cavitation limit): a BJH desorption peak near 4 nm "
+            warn(QStringLiteral("The loop closes abruptly at P/P₀ %1 (cavitation limit): a BJH desorption peak near 4 nm "
                                 "is an artefact. Use BJH on the adsorption branch.").arg(f(r.closure.closeX, 2)));
         else if (loop && r.closure.closeX > 0.8 && !r.adsN.isEmpty() &&
                  r.closure.maxGap < 0.15 * *std::max_element(r.adsN.begin(), r.adsN.end())) {
             const double x = r.closure.closeX;
             const double d = 2.0 * (calc::kelvinRadius(x, s.method.gas.adsorbateFactor) + calc::thickness(calc::Curve::Halsey, x)) / 10.0;
-            warn(QStringLiteral("A small loop closing at P/P0 %1: condensation only in wide voids (above about %2 nm, from the "
+            warn(QStringLiteral("A small loop closing at P/P₀ %1: condensation only in wide voids (above about %2 nm, from the "
                                 "Kelvin equation), such as the spaces between particles or fibres. BJH reaches these only at the "
                                 "edge of its range: read it as an indication, not a pore-size distribution.")
                      .arg(f(x, 2), f(d, 0)));
@@ -150,19 +150,21 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
     }
     // 6. measurement
     if (r.closure.open)
-        warn(QStringLiteral("Desorption stays above adsorption down to P/P0 %1: the sample swells, or the points were not at "
+        warn(QStringLiteral("Desorption stays above adsorption down to P/P₀ %1: the sample swells, or the points were not at "
                             "equilibrium. Next time use a longer equilibration interval (now %2 s).")
                  .arg(f(r.closure.closeX, 2)).arg(s.method.equilS));
     if (r.desX.isEmpty() && !t.isEmpty())
         info("No desorption branch: the hysteresis is not known. Add desorption points if the pore shape matters.");
     if (!r.adsX.isEmpty() && *std::max_element(r.adsX.begin(), r.adsX.end()) < 0.95)
-        warn("The isotherm ends below P/P0 0.95: the total pore volume and the type are uncertain. Measure up to 0.99.");
+        warn("The isotherm ends below P/P₀ 0.95: the total pore volume and the type are uncertain. Measure up to 0.99.");
     return out;
 }
 
 Report computeReport(const Sample& s) {
     Report r;
-    for (const Point& p : s.points) {
+    for (int i = 0; i < s.points.size(); ++i) {
+        if (s.report.isExcluded(i)) continue;
+        const Point& p = s.points[i];
         if (p.desorption) {
             r.desX << p.x;
             r.desN << p.n;
@@ -347,16 +349,19 @@ QJsonObject reportJson(const Sample& s, const Report& r) {
 }
 
 QByteArray isothermCsv(const Sample& s) {
-    QByteArray out = "branch,P/P0,P (mmHg),P0 (mmHg),quantity adsorbed (cm3/g STP),time (min)\n";
-    for (const Point& p : s.points)
-        out += QStringLiteral("%1,%2,%3,%4,%5,%6\n")
+    QByteArray out = "branch,P/P0,P (mmHg),P0 (mmHg),quantity adsorbed (cm3/g STP),time (min),excluded\n";
+    for (int i = 0; i < s.points.size(); ++i) {
+        const Point& p = s.points[i];
+        out += QStringLiteral("%1,%2,%3,%4,%5,%6,%7\n")
                    .arg(p.desorption ? "desorption" : "adsorption")
                    .arg(p.x, 0, 'f', 6)
                    .arg(p.p, 0, 'f', 4)
                    .arg(p.p0, 0, 'f', 3)
                    .arg(p.n, 0, 'f', 5)
                    .arg(p.t, 0, 'f', 1)
+                   .arg(s.report.isExcluded(i) ? "yes" : "")
                    .toUtf8();
+    }
     return out;
 }
 

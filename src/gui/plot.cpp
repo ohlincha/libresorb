@@ -274,11 +274,28 @@ void XYPlot::mouseMoveEvent(QMouseEvent* e) {
     update();
 }
 
-void XYPlot::mouseReleaseEvent(QMouseEvent*) {
+void XYPlot::mouseReleaseEvent(QMouseEvent* e) {
     if (m_drag) {
         m_drag = 0;
         emit rangeEdited(m_lo, m_hi);
+        return;
     }
+    if (e->button() != Qt::LeftButton) return;
+    double x0, x1, y0, y1;
+    bounds(&x0, &x1, &y0, &y1);
+    int bs = -1, bi = -1;
+    double best = 8.0 * 8.0;
+    for (int si = 0; si < m_s.size(); ++si) {
+        if (!m_s[si].markers) continue;
+        for (int i = 0; i < m_s[si].pts.size(); ++i) {
+            const QPointF q = m_s[si].pts[i];
+            if (!std::isfinite(q.y()) || (m_logX && q.x() <= 0)) continue;
+            const QPointF d = QPointF(px(q.x()), py(q.y())) - e->position();
+            const double dd = d.x() * d.x() + d.y() * d.y();
+            if (dd < best) best = dd, bs = si, bi = i;
+        }
+    }
+    if (bs >= 0) emit pointClicked(bs, bi);
 }
 
 void XYPlot::leaveEvent(QEvent*) {

@@ -25,6 +25,9 @@ public:
 
     // instruments: "sim" for the simulator, or serial port names ("COM3", "/dev/ttyUSB0"); empty = not connected
     bool connectInstruments(const QString& analyserPort, const QString& degasserPort, QString* error);
+    // real instruments: send start, skip, pause and stop (true), or only log the commands (false, monitoring)
+    void setControl(bool on);
+    bool control() const { return m_control; }
     void disconnectInstruments();
     Analyser* analyser() const { return m_analyser; }
     Degasser* degasser() const { return m_degasser; }
@@ -57,6 +60,9 @@ public:
     bool clearStation(int station, QString* error);
     bool skipAnalysis(int port, QString* error);
     bool stopAnalysis(int port, QString* error);
+    bool finishAnalysis(int port, QString* error);
+    bool pauseAnalysis(int port, QString* error);
+    bool resumeAnalysis(int port, QString* error);
     // the sample on a port or station (running or finished there), or empty
     QString sampleOnPort(int port) const { return m_portSample.value(port); }
     QString sampleOnStation(int station) const { return m_stationSample.value(station); }
@@ -95,6 +101,7 @@ private:
     QHash<int, QString> m_portSample, m_stationSample;
     QHash<QString, double> m_lastSave;     // trace minute of the last save, by id
     QFile* m_traffic = nullptr;
+    bool m_control = true;
 };
 
 }  // namespace sorb

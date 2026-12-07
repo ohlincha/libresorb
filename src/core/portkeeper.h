@@ -32,6 +32,7 @@ private:
     QSerialPort* m_port;
     QString m_name, m_usbSerial;
     quint16 m_vid = 0, m_pid = 0;
+    bool m_vidUnique = false;       // the only adapter of its vendor/product when opened
     qint32 m_baud;
     QTimer m_retry;
     int m_delay = 2000;

@@ -36,6 +36,7 @@ public:
 
 signals:
     void rangeEdited(double lo, double hi);
+    void pointClicked(int series, int index);   // a click on (within 8 px of) a marker
 
 protected:
     void paintEvent(QPaintEvent*) override;

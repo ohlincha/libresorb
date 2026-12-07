@@ -50,6 +50,12 @@ void Session::advanceSimulation(double seconds) {
     if (auto* a = qobject_cast<SimAnalyser*>(m_analyser.data())) a->advance(seconds);
 }
 
+void Session::setControl(bool on) {
+    m_control = on;
+    if (auto* a = qobject_cast<tristar::SerialAnalyser*>(m_analyser.data())) a->setControl(on);
+    if (auto* d = qobject_cast<smartprep::SerialDegasser*>(m_degasser.data())) d->setControl(on);
+}
+
 bool Session::connectInstruments(const QString& aPort, const QString& dPort, QString* error) {
     disconnectInstruments();
     QStringList errors;
@@ -59,6 +65,7 @@ bool Session::connectInstruments(const QString& aPort, const QString& dPort, QSt
         m_analyser = a;
     } else if (!aPort.isEmpty()) {
         auto* a = new tristar::SerialAnalyser(aPort, this);
+        a->setControl(m_control);
         connect(a, &tristar::SerialAnalyser::traffic, this, [this](bool out, const QByteArray& b) { onTraffic("tristar", out, b); });
         connect(a, &tristar::SerialAnalyser::shadow, this, [this](const QString& what, const QByteArray& b) { onShadow("tristar", what, b); });
         QString e;
@@ -71,6 +78,7 @@ bool Session::connectInstruments(const QString& aPort, const QString& dPort, QSt
         m_degasser = d;
     } else if (!dPort.isEmpty()) {
         auto* d = new smartprep::SerialDegasser(dPort, this);
+        d->setControl(m_control);
         connect(d, &smartprep::SerialDegasser::traffic, this, [this](bool out, const QByteArray& b) { onTraffic("smartprep", out, b); });
         connect(d, &smartprep::SerialDegasser::shadow, this, [this](const QString& what, const QByteArray& b) { onShadow("smartprep", what, b); });
         QString e;
@@ -249,6 +257,7 @@ bool Session::startDegas(Sample& s, int station, QString* error) {
         if (error) *error = "This sample is already running.";
         return false;
     }
+    if (!s.degas.check(error)) return false;
     if (!saveSample(s, error)) return false;
     if (!m_degasser->start(station, s, error)) return false;
     s.station = station;
@@ -331,7 +340,7 @@ bool Session::startAnalysis(Sample& s, int port, QString* error) {
         if (error) *error = "This sample is already running.";
         return false;
     }
-    if (s.hasData() && s.status != Status::Stopped) {
+    if (s.hasData()) {                    // also a stopped analysis: its points are kept, never overwritten
         if (error) *error = "This sample already has an analysis. Make a new sample to measure again.";
         return false;
     }
@@ -360,14 +369,44 @@ bool Session::startAnalysis(Sample& s, int port, QString* error) {
 bool Session::skipAnalysis(int port, QString* error) {
     if (!m_analyser || !m_analyser->skip(port, error)) return false;
     if (Sample* s = live(m_portSample.value(port))) {
-        s->note("Analysis step skipped");
+        s->note("Wait skipped");
         persist(s->id);
     }
-    emit event({{"kind", "skip"}, {"text", QStringLiteral("Analysis step skipped on port %1").arg(port)}});
+    emit event({{"kind", "skip"}, {"text", QStringLiteral("Wait skipped on port %1").arg(port)}});
     return true;
 }
 
 bool Session::stopAnalysis(int port, QString* error) { return m_analyser && m_analyser->stop(port, error); }
+
+bool Session::finishAnalysis(int port, QString* error) {
+    if (!m_analyser || !m_analyser->finish(port, error)) return false;
+    if (Sample* s = live(m_portSample.value(port))) {
+        s->note(QStringLiteral("Finished early after %1 points").arg(s->points.size()));
+        persist(s->id);
+    }
+    emit event({{"kind", "finish"}, {"text", QStringLiteral("Analysis finished early on port %1").arg(port)}});
+    return true;
+}
+
+bool Session::pauseAnalysis(int port, QString* error) {
+    if (!m_analyser || !m_analyser->pause(port, error)) return false;
+    if (Sample* s = live(m_portSample.value(port))) {
+        s->note("Paused");
+        persist(s->id);
+    }
+    emit event({{"kind", "pause"}, {"text", QStringLiteral("Analysis paused on port %1").arg(port)}});
+    return true;
+}
+
+bool Session::resumeAnalysis(int port, QString* error) {
+    if (!m_analyser || !m_analyser->resume(port, error)) return false;
+    if (Sample* s = live(m_portSample.value(port))) {
+        s->note("Resumed");
+        persist(s->id);
+    }
+    emit event({{"kind", "resume"}, {"text", QStringLiteral("Analysis resumed on port %1").arg(port)}});
+    return true;
+}
 
 void Session::onPoint(int port, const Point& p) {
     Sample* s = live(m_portSample.value(port));
@@ -380,7 +419,7 @@ void Session::onP0(int port, double minutes, double p0) {
     Sample* s = live(m_portSample.value(port));
     if (!s) return;
     s->p0Readings << QPointF(minutes, p0);
-    s->note(QStringLiteral("P0 measured: %1 mmHg").arg(p0, 0, 'f', 2));
+    s->note(QStringLiteral("P₀ measured: %1 mmHg").arg(p0, 0, 'f', 2));
     persist(s->id);
 }
 

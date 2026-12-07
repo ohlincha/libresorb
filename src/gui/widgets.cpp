@@ -1,4 +1,7 @@
 #include "gui/widgets.h"
+#include <QAbstractItemView>
+#include <QHelpEvent>
+#include <QToolTip>
 
 #include "gui/theme.h"
 
@@ -75,6 +78,27 @@ void ClickFrame::mouseReleaseEvent(QMouseEvent* e) {
 ElideCombo::ElideCombo(QWidget* parent) : QComboBox(parent) {
     setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     setMinimumContentsLength(8);
+}
+
+void ElideCombo::showPopup() {
+    int w = width();
+    for (int i = 0; i < count(); ++i) w = std::max(w, fontMetrics().horizontalAdvance(itemText(i)) + 40);
+    view()->setMinimumWidth(w);
+    QComboBox::showPopup();
+}
+
+bool ElideCombo::event(QEvent* e) {
+    if (e->type() == QEvent::ToolTip) {
+        QStyleOptionComboBox o;
+        initStyleOption(&o);
+        const QRect r = style()->subControlRect(QStyle::CC_ComboBox, &o, QStyle::SC_ComboBoxEditField, this);
+        if (fontMetrics().horizontalAdvance(currentText()) > r.width()) {
+            const QString tip = toolTip().isEmpty() ? currentText() : currentText() + "\n\n" + toolTip();
+            QToolTip::showText(static_cast<QHelpEvent*>(e)->globalPos(), tip, this);
+            return true;
+        }
+    }
+    return QComboBox::event(e);
 }
 
 void ElideCombo::paintEvent(QPaintEvent*) {

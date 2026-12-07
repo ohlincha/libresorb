@@ -34,6 +34,19 @@ double DegasMethod::totalMinutes(double startTemp) const {
     return t;
 }
 
+bool DegasMethod::check(QString* error) const {
+    if (stages.isEmpty() || stages.size() > 5) {
+        if (error) *error = "A degas method has 1 to 5 stages.";
+        return false;
+    }
+    for (const DegasStage& st : stages)
+        if (!(st.temp >= 20 && st.temp <= 400) || !(st.rate > 0 && st.rate <= 50) || !(st.soak >= 0 && st.soak <= 9999)) {
+            if (error) *error = "Each stage needs 20–400 °C, a ramp of 1–50 °C/min and a soak time of 0 min or more.";
+            return false;
+        }
+    return true;
+}
+
 QString DegasMethod::summary() const {
     if (stages.isEmpty()) return "no stages";
     if (stages.size() == 1) return QStringLiteral("%1 °C, %2 min").arg(g(stages[0].temp), g(stages[0].soak));
@@ -94,8 +107,20 @@ QString AnalysisMethod::pointsSummary() const {
         if (p.desorption) dlo = std::min(dlo, p.x);
         else lo = std::min(lo, p.x), hi = std::max(hi, p.x);
     }
-    if (desorptionPoints() == 0) return QStringLiteral("%1 → %2 (%3)").arg(g(lo), g(hi)).arg(table.size());
-    return QStringLiteral("%1 → %2 → %3 (%4)").arg(g(lo), g(hi), g(dlo)).arg(table.size());
+    if (desorptionPoints() == 0) return QStringLiteral("P/P₀ %1 → %2, %3 points").arg(g(lo), g(hi)).arg(table.size());
+    return QStringLiteral("P/P₀ %1 → %2 (adsorption) → %3 (desorption), %4 points").arg(g(lo), g(hi), g(dlo)).arg(table.size());
+}
+
+QStringList AnalysisMethod::stepNames() const {
+    QStringList s{"Evacuation"};
+    if (leakTest) s << QStringLiteral("Leak test, %1 s").arg(leakTestS);
+    if (freeSpace == "measured") s << (outgasTest ? "Free space (helium), outgas test" : "Free space (helium)");
+    s << "Cooling";
+    if (p0Mode == "intervals") s << "P₀";
+    for (const TablePoint& p : table)
+        s << QStringLiteral("%1 P/P₀ %2").arg(p.desorption ? "Desorption" : "Adsorption").arg(p.x, 0, 'f', p.x >= 0.99 || p.x < 0.01 ? 4 : 3);
+    s << "Finishing";
+    return s;
 }
 
 QString AnalysisMethod::check() const {
@@ -104,7 +129,7 @@ QString AnalysisMethod::check() const {
     bool des = false;
     for (int i = 0; i < table.size(); ++i) {
         const TablePoint& p = table[i];
-        if (p.x <= 0 || p.x >= 1) return QStringLiteral("Point %1: P/P0 must be between 0 and 1.").arg(i + 1);
+        if (p.x <= 0 || p.x >= 1) return QStringLiteral("Point %1: P/P₀ must be between 0 and 1.").arg(i + 1);
         if (p.desorption && !des) des = true;
         else if (!p.desorption && des) return QStringLiteral("Point %1: adsorption after desorption.").arg(i + 1);
         if (i > 0 && !p.desorption && p.x <= last) return QStringLiteral("Point %1: adsorption pressures must rise.").arg(i + 1);
@@ -221,7 +246,7 @@ AnalysisMethod AnalysisMethod::fullIsotherm() {
 
 AnalysisMethod AnalysisMethod::micropores() {
     AnalysisMethod m = fullIsotherm();
-    m.name = "N2 micropores and isotherm (from P/P0 0.003)";
+    m.name = "N2 micropores and isotherm (from P/P₀ 0.003)";
     m.leakTest = true;
     m.table.insert(0, {0.0315, false, {"t"}});
     m.table.insert(0, {0.0129, false, {}});
@@ -254,12 +279,18 @@ bool sameMethod(const QJsonObject& a, const QJsonObject& b) {
 // ---------------------------------------------------------------- report settings
 
 QJsonObject ReportSettings::toJson() const {
-    return {{"bet_from", betLo}, {"bet_to", betHi}, {"t_curve", tCurve}, {"t_from_A", tMin}, {"t_to_A", tMax},
+    QJsonObject o{{"bet_from", betLo}, {"bet_to", betHi}, {"t_curve", tCurve}, {"t_from_A", tMin}, {"t_to_A", tMax},
             {"bjh_branch", bjhBranch}, {"bjh_curve", bjhCurve}, {"bjh_from_nm", bjhMinNm}, {"bjh_to_nm", bjhMaxNm},
             {"tpv_at", tpvAt}, {"dubinin", dubKind}, {"dubinin_from", dubLo}, {"dubinin_to", dubHi},
             {"astakhov_optimise", daOptimise}, {"astakhov_exponent", daExponent}, {"dubinin_beta", dubBeta},
             {"mp_curve", mpCurve}, {"mp_to", mpHi}, {"alpha_s_curve", asCurve}, {"alpha_s_from", asLo},
             {"alpha_s_to", asHi}, {"nldft_kernel", nldftKernel}, {"nldft_branch", nldftBranch}, {"f_ratio_reference", fRatioRef}};
+    if (!excluded.isEmpty()) {
+        QJsonArray ex;
+        for (int i : excluded) ex.append(i);
+        o["excluded_points"] = ex;
+    }
+    return o;
 }
 
 ReportSettings ReportSettings::fromJson(const QJsonObject& o) {
@@ -285,6 +316,8 @@ ReportSettings ReportSettings::fromJson(const QJsonObject& o) {
     r.asCurve = o["alpha_s_curve"].toString(r.asCurve);
     r.asLo = num(o, "alpha_s_from", r.asLo);
     r.asHi = num(o, "alpha_s_to", r.asHi);
+    for (const QJsonValue& v : o["excluded_points"].toArray())
+        if (v.toInt(-1) >= 0 && !r.excluded.contains(v.toInt())) r.excluded << v.toInt();
     r.nldftKernel = o["nldft_kernel"].toString(r.nldftKernel);
     r.nldftBranch = o["nldft_branch"].toString(r.nldftBranch);
     r.fRatioRef = o["f_ratio_reference"].toString();
