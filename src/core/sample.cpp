@@ -279,12 +279,18 @@ bool sameMethod(const QJsonObject& a, const QJsonObject& b) {
 // ---------------------------------------------------------------- report settings
 
 QJsonObject ReportSettings::toJson() const {
-    return {{"bet_from", betLo}, {"bet_to", betHi}, {"t_curve", tCurve}, {"t_from_A", tMin}, {"t_to_A", tMax},
+    QJsonObject o{{"bet_from", betLo}, {"bet_to", betHi}, {"t_curve", tCurve}, {"t_from_A", tMin}, {"t_to_A", tMax},
             {"bjh_branch", bjhBranch}, {"bjh_curve", bjhCurve}, {"bjh_from_nm", bjhMinNm}, {"bjh_to_nm", bjhMaxNm},
             {"tpv_at", tpvAt}, {"dubinin", dubKind}, {"dubinin_from", dubLo}, {"dubinin_to", dubHi},
             {"astakhov_optimise", daOptimise}, {"astakhov_exponent", daExponent}, {"dubinin_beta", dubBeta},
             {"mp_curve", mpCurve}, {"mp_to", mpHi}, {"alpha_s_curve", asCurve}, {"alpha_s_from", asLo},
             {"alpha_s_to", asHi}, {"nldft_kernel", nldftKernel}, {"nldft_branch", nldftBranch}, {"f_ratio_reference", fRatioRef}};
+    if (!excluded.isEmpty()) {
+        QJsonArray ex;
+        for (int i : excluded) ex.append(i);
+        o["excluded_points"] = ex;
+    }
+    return o;
 }
 
 ReportSettings ReportSettings::fromJson(const QJsonObject& o) {
@@ -310,6 +316,8 @@ ReportSettings ReportSettings::fromJson(const QJsonObject& o) {
     r.asCurve = o["alpha_s_curve"].toString(r.asCurve);
     r.asLo = num(o, "alpha_s_from", r.asLo);
     r.asHi = num(o, "alpha_s_to", r.asHi);
+    for (const QJsonValue& v : o["excluded_points"].toArray())
+        if (v.toInt(-1) >= 0 && !r.excluded.contains(v.toInt())) r.excluded << v.toInt();
     r.nldftKernel = o["nldft_kernel"].toString(r.nldftKernel);
     r.nldftBranch = o["nldft_branch"].toString(r.nldftBranch);
     r.fRatioRef = o["f_ratio_reference"].toString();

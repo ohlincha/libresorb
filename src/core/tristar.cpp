@@ -387,6 +387,13 @@ bool SerialAnalyser::resume(int port, QString* error) {
     return true;
 }
 
+bool SerialAnalyser::finish(int port, QString* error) {
+    Q_UNUSED(port);
+    // the manufacturer's software has not been recorded ending an isotherm early: nothing is built or sent
+    if (error) *error = "Finish now is not available on the TriStar yet; use Stop (the points are kept).";
+    return false;
+}
+
 bool SerialAnalyser::stop(int port, QString* error) {
     if (!m_control) emit shadow(QStringLiteral("cancel, port %1").arg(port), cmd::portMessage(cmd::kCancel, port));
     if (!controlReady(error) || !runningOn(port, error)) return false;

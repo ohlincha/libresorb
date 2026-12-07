@@ -158,6 +158,8 @@ void SimAnalyser::updateStep(int port) {
     p.settling = NAN;
     p.canSkip = false;
     p.paused = r.paused;
+    p.canFinish = r.active && r.next > 0 && r.next < r.table.size() &&
+                  (p.phase == Phase::MeasuringP0 || p.phase == Phase::Adsorption || p.phase == Phase::Desorption);
     switch (p.phase) {
     case Phase::Evacuating: p.stepIndex = 0; break;
     case Phase::LeakTest: p.stepIndex = 1; break;
@@ -263,6 +265,36 @@ bool SimAnalyser::resume(int port, QString* error) {
     m_run[port - 1].paused = false;
     m_st.ports[port - 1].paused = false;
     emit step(port, "Resumed");
+    emit changed();
+    return true;
+}
+
+bool SimAnalyser::finish(int port, QString* error) {
+    if (port < 1 || port > kPorts || !m_run[port - 1].active) {
+        if (error) *error = "Nothing to finish.";
+        return false;
+    }
+    updateStep(port - 1);
+    Run& r = m_run[port - 1];
+    PortState& p = m_st.ports[port - 1];
+    if (!p.canFinish) {
+        if (error) *error = r.next == 0 ? "No point has been measured yet." : "The isotherm has not started or is already ending.";
+        return false;
+    }
+    // the planned points not measured leave the step list; the point being dosed is dropped
+    const AnalysisMethod& m = r.sample.method;
+    const int first = 2 + (m.leakTest ? 1 : 0) + (m.freeSpace == "measured" ? 1 : 0) + (m.p0Mode == "intervals" ? 1 : 0);
+    const int drop = int(r.table.size()) - r.next;
+    if (first + r.next + drop <= p.steps.size()) p.steps.erase(p.steps.begin() + first + r.next, p.steps.begin() + first + r.next + drop);
+    r.table.resize(r.next);
+    r.paused = false;
+    p.paused = false;
+    p.total = r.next;
+    p.point = r.next;
+    p.target = NAN;
+    emit step(port, QStringLiteral("Finished after %1 points").arg(r.next));
+    enter(port - 1, Phase::Finishing, 240, "Lowering the dewar, warming the sample");
+    updateStep(port - 1);
     emit changed();
     return true;
 }

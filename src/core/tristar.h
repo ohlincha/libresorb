@@ -78,6 +78,7 @@ public:
     bool start(int port, const Sample& sample, QString* error) override;
     bool skip(int port, QString* error) override;
     bool stop(int port, QString* error) override;
+    bool finish(int port, QString* error) override;
     bool pause(int port, QString* error) override;
     bool resume(int port, QString* error) override;
     void close() override;

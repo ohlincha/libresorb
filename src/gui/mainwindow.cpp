@@ -41,6 +41,7 @@
 #include <QPdfWriter>
 #include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QGridLayout>
 #include <QPushButton>
 #include <QRegularExpressionValidator>
 #include <QSet>
@@ -815,7 +816,7 @@ QWidget* MainWindow::buildAnalysis() {
     m_anStepList->setSelectionMode(QAbstractItemView::NoSelection);
     m_anStepList->setToolTip("The steps of this analysis: ✓ done, ▶ now, then the next ones.");
     runv->addWidget(m_anStepList, 1);
-    auto* runButtons = new QHBoxLayout;
+    auto* runButtons = new QGridLayout;   // two rows: the four do not fit side by side at 1229 px
     runButtons->setSpacing(6);
     m_anSkip = new QPushButton("Skip wait");
     m_anSkip->setToolTip("Ends the wait now (evacuation, leak test, cooling, or the point settling); a point may not have settled.");
@@ -823,7 +824,7 @@ QWidget* MainWindow::buildAnalysis() {
         QString e;
         if (!m_session->skipAnalysis(m_port + 1, &e)) statusBar()->showMessage(e, 6000);
     });
-    runButtons->addWidget(m_anSkip);
+    runButtons->addWidget(m_anSkip, 0, 0);
     m_anPause = new QPushButton("Pause");
     m_anPause->setToolTip("Holds the analysis at this step; Resume continues it.");
     connect(m_anPause, &QPushButton::clicked, this, [this] {
@@ -832,7 +833,15 @@ QWidget* MainWindow::buildAnalysis() {
         if (!(paused ? m_session->resumeAnalysis(m_port + 1, &e) : m_session->pauseAnalysis(m_port + 1, &e))) statusBar()->showMessage(e, 6000);
         refresh();
     });
-    runButtons->addWidget(m_anPause);
+    runButtons->addWidget(m_anPause, 0, 1);
+    m_anFinish = new QPushButton("Finish now");
+    m_anFinish->setToolTip("Ends the isotherm with the points measured so far, then finishes as usual (dewar lowered, sample warmed). The sample counts as complete.");
+    connect(m_anFinish, &QPushButton::clicked, this, [this] {
+        QString e;
+        if (!m_session->finishAnalysis(m_port + 1, &e)) statusBar()->showMessage(e, 6000);
+        refresh();
+    });
+    runButtons->addWidget(m_anFinish, 1, 0);
     auto* stop = new QPushButton("Stop");
     stop->setObjectName("stop");
     stop->setToolTip("Ends the analysis; the points measured so far are kept.");
@@ -842,7 +851,7 @@ QWidget* MainWindow::buildAnalysis() {
         QString e;
         if (!m_session->stopAnalysis(m_port + 1, &e)) QMessageBox::warning(this, "Stop", e);
     });
-    runButtons->addWidget(stop);
+    runButtons->addWidget(stop, 1, 1);
     runv->addLayout(runButtons);
     m_anPage->addWidget(run);
     auto* done = new QWidget;
@@ -955,6 +964,23 @@ QWidget* MainWindow::buildResults() {
     m_resStack = new QStackedWidget;
     m_resPlot = new XYPlot;
     m_resPlot->setPlaceholder("Choose a sample on the left.");
+    connect(m_resPlot, &XYPlot::pointClicked, this, [this](int series, int index) {
+        if (m_resTabs->checkedId() != TabIsotherm || m_res.id.isEmpty()) return;
+        // series 0 is adsorption; 1 desorption, or adsorption again when there is no desorption branch
+        if (m_isoPointIdx[0].isEmpty() && m_isoPointIdx[1].isEmpty()) return;
+        const QVector<int>& map = m_isoPointIdx[m_isoPointIdx[1].isEmpty() ? 0 : std::clamp(series, 0, 1)];
+        if (index < 0 || index >= map.size()) return;
+        const int i = map[index];
+        QVector<int>& ex = m_res.report.excluded;
+        const Point& q = m_res.points[i];
+        const bool out = !ex.contains(i);
+        if (out) ex << i;
+        else ex.removeAll(i);
+        std::sort(ex.begin(), ex.end());
+        m_res.note(QStringLiteral("Point %1 (%2, P/P₀ %3) %4").arg(i + 1).arg(q.desorption ? "desorption" : "adsorption")
+                       .arg(q.x, 0, 'f', 4).arg(out ? "excluded from the calculations" : "included again"));
+        saveReportSettings();
+    });
     connect(m_resPlot, &XYPlot::rangeEdited, this, [this](double lo, double hi) {
         const int tab = m_resTabs->checkedId();
         m_resLoading = true;
@@ -1515,6 +1541,7 @@ void MainWindow::refreshAnalysis() {
             m_anStepList->scrollToItem(m_anStepList->item(std::max(0, p.stepIndex - 2)), QAbstractItemView::PositionAtTop);
         }
         m_anSkip->setEnabled(p.canSkip && !p.paused);
+        m_anFinish->setEnabled(p.canFinish);
         m_anPause->setText(p.paused ? "Resume" : "Pause");
     }
     if (page == 0) m_anStart->setEnabled(a && a->canControl() && m_anSample->count() > 0);
@@ -1858,6 +1885,7 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
         mp();
     }
     row("Points", QStringLiteral("%1 ads. · %2 des.").arg(r.adsX.size()).arg(r.desX.size()));
+    if (!m_res.report.excluded.isEmpty()) row("Excluded", QString::number(m_res.report.excluded.size()));
     return out;
 }
 
@@ -2024,6 +2052,8 @@ void MainWindow::refreshResult() {
     m_resSettings->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     m_resSettings->updateGeometry();
     m_resPlot->clear();
+    m_isoPointIdx[0].clear();   // a click maps to points only once this sample's isotherm is drawn
+    m_isoPointIdx[1].clear();
     m_resPlot->clearXLimits();
     m_resPlot->setLogX(false);
     m_resPlot->setYFromZero(true);
@@ -2061,8 +2091,18 @@ void MainWindow::refreshResult() {
     case TabIsotherm: {
         a.label = "adsorption";
         d.label = "desorption";
-        for (int i = 0; i < r.adsX.size(); ++i) a.pts << QPointF(r.adsX[i], r.adsN[i]);
-        for (int i = 0; i < r.desX.size(); ++i) d.pts << QPointF(r.desX[i], r.desN[i]);
+        // every measured point; the excluded ones hollow and faint (click one to exclude or include it)
+        m_isoPointIdx[0].clear();
+        m_isoPointIdx[1].clear();
+        for (int i = 0; i < m_res.points.size(); ++i) {
+            const Point& q = m_res.points[i];
+            XYPlot::Series& s = q.desorption ? d : a;
+            s.pts << QPointF(q.x, q.n);
+            s.faded << m_res.report.isExcluded(i);
+            m_isoPointIdx[q.desorption ? 1 : 0] << i;
+        }
+        if (d.pts.isEmpty()) m_isoPointIdx[1].clear();
+        m_resPlot->setNote(m_res.points.isEmpty() ? QString() : QStringLiteral("click a point to leave it out of the calculations"));
         m_resPlot->setXLimits(0, 1);
         m_resPlot->setLabels("Relative pressure P/P₀", "Quantity adsorbed (cm³/g STP)");
         m_resPlot->setSeries(d.pts.isEmpty() ? QVector<XYPlot::Series>{a} : QVector<XYPlot::Series>{a, d});

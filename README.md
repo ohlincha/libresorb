@@ -4,7 +4,7 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Latest release: [0.8.1](https://github.com/ohlincha/libresorb/releases/latest)** (6 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.8.2](https://github.com/ohlincha/libresorb/releases/latest)** (7 December 2026): installers for Windows, macOS and Linux.
 
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
@@ -28,9 +28,17 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   and in the PDF, CSV and JSON. The thresholds are heuristics, listed in `engine/README.md`.
 - **KJS (0.3):** BJH with the Kruk–Jaroniec–Sayari correction (Kelvin radius + t + 0.3 nm, KJS thickness curve)
   for silicas, on the adsorption branch.
-- **Real instruments: read-only, and untested on the hardware.** With serial ports set (Administration ▸
-  Settings), the program reads the analyser's and the degasser's status. Starting a degas or an analysis on the
-  real instruments is switched off in this version, until the first tests on the instruments.
+- **Control of the real instruments (0.8.2), untested on the hardware.** With serial ports set (Administration ▸
+  Settings), the program reads the analyser's and the degasser's status and, with *Control* ticked, starts, skips,
+  pauses and stops runs with the commands the manufacturer's software was recorded sending (resume on the TriStar
+  is inferred, not yet recorded). Untick *Control* to only watch: the commands then go to the traffic log, not to
+  the instrument.
+- **Run panel (0.8.2):** the steps of the run (✓ done, ▶ now), a countdown for timed waits, and Skip wait, Pause,
+  Finish now and Stop. *Finish now* ends the isotherm with the points measured so far and finishes the run as
+  usual; the sample counts as complete. On the real TriStar it is off until the manufacturer's software has been
+  recorded doing the same (use Stop; the points are kept).
+- **Exclude points (0.8.2):** on the Isotherm tab, click a point to leave it out of every calculation; click it
+  again to put it back. The point stays in the data (marked in the CSV) and the choice is in the sample's log.
 - **Shadow mode (0.8.0):** on the real instruments, Start, Skip and Stop build the command LibreSorb would send
   and write it to the traffic log, without sending it. `LibreSorbCLI shadow compare` checks LibreSorb's commands
   byte for byte against a recording of the manufacturer's software (see `protocols/`).
@@ -70,11 +78,11 @@ Three views, switched in the top bar. Nothing in the window needs scrolling at 1
   degassed sample can go on any free analysis port; a planned port is optional. The mass is entered before
   degassing and, if wanted, again after.
 - **Analysis**: the three ports, the dewar and P0, the isotherm as it is measured, and the sample, mass and
-  analysis method with Start, Skip step and Stop. The whole method is on one sheet (*All method settings…*):
+  analysis method with Start, then Skip wait, Pause, Finish now and Stop while it runs. The whole method is on one sheet (*All method settings…*):
   evacuation, free space, P0, equilibration, dosing, adsorptive and the pressure table, with the points used for
   BET, t-plot, BJH and total pore volume.
 - **Results**: everyone's samples or your own, the isotherm, BET, Langmuir, t-plot, αs, BJH, Dubinin and MP plots, and the results
-  with their settings. Fit ranges are typed; dragging the edges on the plot changes the typed values. Export as CSV
+  with their settings. Click a point on the isotherm to exclude it. Fit ranges are typed; dragging the edges on the plot changes the typed values. Export as CSV
   or PDF.
 
 ![Degas: six stations, planned and measured temperature](docs/screenshots/degas.png)
