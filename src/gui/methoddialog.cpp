@@ -292,7 +292,10 @@ void MethodDialog::fillTable(const QVector<TablePoint>& t) {
     for (const TablePoint& p : t) {
         const int r = m_table->rowCount();
         m_table->insertRow(r);
-        m_table->setItem(r, 0, new QTableWidgetItem(QString::number(p.x, 'f', p.x >= 0.99 ? 3 : 3)));
+        auto* xi = new QTableWidgetItem(QString::number(p.x, 'g', 6));   // all digits (0.0032, 0.9852)
+        xi->setData(Qt::UserRole, int(p.calcMask));                     // kept while the roles are unchanged
+        xi->setData(Qt::UserRole + 1, p.roles);
+        m_table->setItem(r, 0, xi);
         auto* br = new QComboBox;
         br->setObjectName("cellCombo");
         br->addItems({"Ads.", "Des."});
@@ -321,6 +324,12 @@ QVector<TablePoint> MethodDialog::table() const {
         if (auto* c = qobject_cast<QComboBox*>(m_table->cellWidget(r, 1))) p.desorption = c->currentIndex() == 1;
         for (int k = 0; k < 4; ++k)
             if (m_table->item(r, 2 + k) && m_table->item(r, 2 + k)->checkState() == Qt::Checked) p.roles << roles[k];
+        if (QTableWidgetItem* xi = m_table->item(r, 0)) {
+            QStringList was = xi->data(Qt::UserRole + 1).toStringList(), now = p.roles;
+            was.sort();
+            now.sort();
+            if (was == now) p.calcMask = quint16(xi->data(Qt::UserRole).toInt());
+        }
         t << p;
     }
     return t;

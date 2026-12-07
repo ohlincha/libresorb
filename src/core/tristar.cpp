@@ -290,6 +290,19 @@ bool SerialAnalyser::controlReady(QString* error) const {
     return true;
 }
 
+// skip/pause/resume/stop: a real port, and something running (a run LibreSorb started, or the instrument busy)
+bool SerialAnalyser::runningOn(int port, QString* error) const {
+    if (port < 1 || port > kPorts) {
+        if (error) *error = "There is no port " + QString::number(port) + ".";
+        return false;
+    }
+    if (!m_run[port - 1].active && !(m_statusSeen && m_lastStep != 0)) {
+        if (error) *error = QStringLiteral("Nothing is running on port %1.").arg(port);
+        return false;
+    }
+    return true;
+}
+
 bool SerialAnalyser::start(int port, const Sample& sample, QString* error) {
     const QByteArray cond = cmd::conditionsMessage(sample.method, sample.mass(), port);
     if (!m_control) {
@@ -305,6 +318,17 @@ bool SerialAnalyser::start(int port, const Sample& sample, QString* error) {
         if (error) *error = QStringLiteral("Port %1 is in use.").arg(port);
         return false;
     }
+    // The start script is for one port and sets the shared manifold, P0 tube and dewar: never while the
+    // instrument runs an analysis (one LibreSorb started, or one started before LibreSorb connected).
+    if (!m_statusSeen) {
+        if (error) *error = "Waiting for the TriStar's status: try again in a few seconds.";
+        return false;
+    }
+    for (const Run& r : m_run)
+        if (r.active || m_lastStep != 0) {
+            if (error) *error = "The TriStar is already running an analysis: start when it has finished.";
+            return false;
+        }
     const QString bad = sample.method.check();
     if (!bad.isEmpty()) {
         if (error) *error = bad;
@@ -337,7 +361,7 @@ bool SerialAnalyser::start(int port, const Sample& sample, QString* error) {
 
 bool SerialAnalyser::skip(int port, QString* error) {
     if (!m_control) emit shadow(QStringLiteral("skip, port %1").arg(port), cmd::portMessage(cmd::kSkip, port));
-    if (!controlReady(error)) return false;
+    if (!controlReady(error) || !runningOn(port, error)) return false;
     if (!sendMessage(1, cmd::portMessage(cmd::kSkip, port))) return false;
     emit step(port, "Wait skipped");
     return true;
@@ -345,7 +369,7 @@ bool SerialAnalyser::skip(int port, QString* error) {
 
 bool SerialAnalyser::pause(int port, QString* error) {
     if (!m_control) emit shadow(QStringLiteral("suspend, port %1").arg(port), cmd::portMessage(cmd::kSuspend, port));
-    if (!controlReady(error)) return false;
+    if (!controlReady(error) || !runningOn(port, error)) return false;
     if (!sendMessage(1, cmd::portMessage(cmd::kSuspend, port))) return false;
     if (port >= 1 && port <= kPorts) m_st.ports[port - 1].paused = true;
     emit step(port, "Paused");
@@ -355,7 +379,7 @@ bool SerialAnalyser::pause(int port, QString* error) {
 
 bool SerialAnalyser::resume(int port, QString* error) {
     if (!m_control) emit shadow(QStringLiteral("resume, port %1").arg(port), cmd::portMessage(cmd::kResume, port));
-    if (!controlReady(error)) return false;
+    if (!controlReady(error) || !runningOn(port, error)) return false;
     if (!sendMessage(1, cmd::portMessage(cmd::kResume, port))) return false;
     if (port >= 1 && port <= kPorts) m_st.ports[port - 1].paused = false;
     emit step(port, "Resumed");
@@ -365,8 +389,8 @@ bool SerialAnalyser::resume(int port, QString* error) {
 
 bool SerialAnalyser::stop(int port, QString* error) {
     if (!m_control) emit shadow(QStringLiteral("cancel, port %1").arg(port), cmd::portMessage(cmd::kCancel, port));
-    if (!controlReady(error)) return false;
-    // as the manufacturer's software: cancel, then 11 and close all valves
+    if (!controlReady(error) || !runningOn(port, error)) return false;
+    // as the manufacturer's software: cancel, then 11 and close all valves (one analysis runs at a time)
     if (!sendMessage(1, cmd::portMessage(cmd::kCancel, port))) return false;
     sendMessage(1, QByteArray(1, 0x11));
     sendMessage(1, QByteArray::fromHex("01ff3f0000"));
@@ -406,6 +430,7 @@ bool SerialAnalyser::sendMessage(int channel, const QByteArray& msg) {
 
 void SerialAnalyser::reset() {
     m_stage = Stage::Reset;
+    m_statusSeen = false;
     m_partial.clear();
     sendRaw(0x03E0);
     ++m_tries;
@@ -513,10 +538,11 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
         const Info i = parseInfo(msg);
         m_st.firmware = i.application;
         if (i.region == 0) {
+            if (m_stage != Stage::Halted) emit message("TriStar runs from its boot block; its control program is not loaded", true);
             m_stage = Stage::Halted;
+            m_haltedAt = QDateTime::currentMSecsSinceEpoch();   // retried after 15 s, not at the next tick
             m_st.connected = false;
             m_st.note = "The instrument's control program is not loaded";
-            emit message("TriStar runs from its boot block; its control program is not loaded", true);
         } else if (i.state == 1) {
             m_stage = Stage::Poll;
             m_tries = 0;
@@ -524,9 +550,10 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
             m_st.note = m_control ? QString() : "Monitoring only";
             emit message("TriStar " + i.application + ", BIOS " + i.bios, false);
         } else if (i.state == 2) {
+            if (m_stage != Stage::Halted) emit message("TriStar start-up failed (state 2)", true);
             m_stage = Stage::Halted;
+            m_haltedAt = QDateTime::currentMSecsSinceEpoch();
             m_st.note = "The instrument reports a start-up failure";
-            emit message("TriStar start-up failed (state 2)", true);
         }
         emit changed();
         return;
@@ -534,6 +561,7 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
     if (channel == 1 && type == 0x64) {
         const Status s = parseStatus(msg);
         if (!s.ok) return;
+        m_statusSeen = true;
         m_st.connected = true;
         m_st.valves = s.valves;
         m_st.temperature = s.temperature;

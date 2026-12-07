@@ -492,15 +492,7 @@ bool SimDegasser::start(int station, const Sample& sample, QString* error) {
         if (error) *error = QStringLiteral("Station %1 is in use.").arg(station);
         return false;
     }
-    if (sample.degas.stages.isEmpty() || sample.degas.stages.size() > 5) {
-        if (error) *error = "A degas method has 1 to 5 stages.";
-        return false;
-    }
-    for (const DegasStage& st : sample.degas.stages)
-        if (st.temp < 20 || st.temp > 400 || st.rate <= 0 || st.rate > 50 || st.soak < 0) {
-            if (error) *error = "Each stage needs 20–400 °C, a ramp of 1–50 °C/min and a soak time of 0 min or more.";
-            return false;
-        }
+    if (!sample.degas.check(error)) return false;
     Prog& g = m_prog[station - 1];
     g = Prog();
     g.stages = sample.degas.stages;

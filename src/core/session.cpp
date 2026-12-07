@@ -257,6 +257,7 @@ bool Session::startDegas(Sample& s, int station, QString* error) {
         if (error) *error = "This sample is already running.";
         return false;
     }
+    if (!s.degas.check(error)) return false;
     if (!saveSample(s, error)) return false;
     if (!m_degasser->start(station, s, error)) return false;
     s.station = station;
@@ -339,7 +340,7 @@ bool Session::startAnalysis(Sample& s, int port, QString* error) {
         if (error) *error = "This sample is already running.";
         return false;
     }
-    if (s.hasData() && s.status != Status::Stopped) {
+    if (s.hasData()) {                    // also a stopped analysis: its points are kept, never overwritten
         if (error) *error = "This sample already has an analysis. Make a new sample to measure again.";
         return false;
     }

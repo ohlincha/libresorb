@@ -34,6 +34,19 @@ double DegasMethod::totalMinutes(double startTemp) const {
     return t;
 }
 
+bool DegasMethod::check(QString* error) const {
+    if (stages.isEmpty() || stages.size() > 5) {
+        if (error) *error = "A degas method has 1 to 5 stages.";
+        return false;
+    }
+    for (const DegasStage& st : stages)
+        if (!(st.temp >= 20 && st.temp <= 400) || !(st.rate > 0 && st.rate <= 50) || !(st.soak >= 0 && st.soak <= 9999)) {
+            if (error) *error = "Each stage needs 20–400 °C, a ramp of 1–50 °C/min and a soak time of 0 min or more.";
+            return false;
+        }
+    return true;
+}
+
 QString DegasMethod::summary() const {
     if (stages.isEmpty()) return "no stages";
     if (stages.size() == 1) return QStringLiteral("%1 °C, %2 min").arg(g(stages[0].temp), g(stages[0].soak));

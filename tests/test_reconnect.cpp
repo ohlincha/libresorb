@@ -5,6 +5,7 @@
 
 #include <QProcess>
 #include <QSerialPort>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -14,6 +15,8 @@ using namespace sorb;
 class FakeSmartPrep : public QObject {
 public:
     bool answer = true;
+    int dropCan = 0, cans = 0;
+    QByteArray station[6] = {" 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA"};
     QSerialPort port;
     explicit FakeSmartPrep(const QString& path) {
         port.setPortName(path);
@@ -26,7 +29,22 @@ public:
                 buf.remove(0, end + 1);
                 if (!answer || c.isEmpty()) continue;
                 QByteArray r;
-                if (c == "0STT") r = QByteArray("0") + QByteArray(" 25  0CIMA:").repeated(6);
+                if (c.startsWith("0DEG") && c.size() > 4) {
+                    station[c[4] - '0'] = "120 120CD0S100MA";
+                    r = "0";
+                } else if (c.startsWith("0CAN") && c.size() == 5) {
+                    if (dropCan > 0) {               // lost on the line: no answer
+                        --dropCan;
+                        continue;
+                    }
+                    ++cans;
+                    station[c[4] - '0'] = "100   0CCMA";
+                    r = "0";
+                }
+                if (c == "0STT") {
+                    r = "0";
+                    for (const QByteArray& st : station) r += st + ":";
+                }
                 else if (c == "0GSN") r = "0263";
                 else if (c == "0QRY") r = "0Boot=1.00:App=1.04";
                 if (!r.isEmpty()) port.write(";" + r + ";");
@@ -43,6 +61,7 @@ public:
 class FakeTriStar : public QObject {
 public:
     bool answer = true;
+    int step = 0;                    // the instrument's step number (0: no analysis)
     QSerialPort port;
     tristar::Deframer deframer;
     int ns = 0, nr = 30;
@@ -72,6 +91,7 @@ public:
                     st.temperature = 27.5f, st.manifold = 0.01f;
                     for (float& p : st.port) p = 0.01f;
                     st.servo = 0;
+                    st.step = step;
                     send(1, tristar::makeStatus(st));
                 }
             }
@@ -177,6 +197,71 @@ private slots:
         dev = new FakeSmartPrep(m_dir.filePath("b"));
         QVERIFY(dev->open());
         QTRY_VERIFY_WITH_TIMEOUT(d.state().connected, 40000);
+        d.close();
+        delete dev;
+        pull(c);
+    }
+
+    // An analysis running on the TriStar (started elsewhere): no start, and port commands only for a real port
+    void triStarBusyRefusesStart() {
+        QProcess* c = cable();
+        auto* dev = new FakeTriStar(m_dir.filePath("b"));
+        QVERIFY(dev->open());
+        tristar::SerialAnalyser a(m_dir.filePath("a"));
+        a.setControl(true);
+        QString e;
+        QVERIFY2(a.open(&e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(a.state().connected, 8000);
+        QVERIFY(!a.skip(1, &e));                         // nothing running
+        QVERIFY2(e.contains("Nothing is running"), qPrintable(e));
+        dev->step = 12;
+        QTest::qWait(1500);                              // a status with the step
+        Sample s;
+        s.id = "s1";
+        s.name = "alumina";
+        s.massBefore = 0.15;
+        QVERIFY(!a.start(2, s, &e));
+        QVERIFY2(e.contains("already running"), qPrintable(e));
+        QVERIFY(!a.stop(4, &e));
+        QVERIFY2(e.contains("no port 4"), qPrintable(e));
+        a.close();
+        delete dev;
+        pull(c);
+    }
+
+    // Stop: the station is stopped only when the SmartPrep acknowledges CAN; a lost CAN is sent again; the
+    // station shows cooling (busy) and then Stopped, until cleared
+    void smartPrepStopAcknowledged() {
+        QProcess* c = cable();
+        auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
+        QVERIFY(dev->open());
+        smartprep::SerialDegasser d(m_dir.filePath("a"));
+        d.setControl(true);
+        QString e;
+        QVERIFY2(d.open(&e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(d.state().connected, 5000);
+        QSignalSpy done(&d, &Degasser::finished);
+        Sample s;
+        s.id = "s1";
+        s.name = "silica";
+        QVERIFY2(d.start(2, s, &e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[1].phase, StationPhase::Soak, 5000);
+        QVERIFY(!d.stop(3, &e));                        // nothing on station 3
+        dev->dropCan = 1;
+        QVERIFY2(d.stop(2, &e), qPrintable(e));
+        QTest::qWait(1500);
+        QCOMPARE(done.count(), 0);                      // not acknowledged yet
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QCOMPARE(dev->cans, 1);
+        QCOMPARE(done.at(0).at(1).toBool(), false);
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[1].phase, StationPhase::Cool, 5000);
+        QVERIFY(!d.clear(2, &e));                       // still hot
+        dev->station[1] = " 25   0CIMA";
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[1].phase, StationPhase::Stopped, 5000);
+        QTest::qWait(1500);
+        QCOMPARE(d.state().stations[1].phase, StationPhase::Stopped);   // stays until cleared
+        QVERIFY(d.clear(2, &e));
+        QCOMPARE(d.state().stations[1].phase, StationPhase::Free);
         d.close();
         delete dev;
         pull(c);

@@ -2593,6 +2593,7 @@ void MainWindow::openAdmin(int tab) {
     AdminWindow w(m_session, m_settings, this);
     w.showTab(tab);
     w.exec();
+    if (w.controlChanged()) m_session->setControl(m_settings->value("instruments/control", true).toBool());
     if (!w.instrumentsChanged()) return refresh();
     bool running = false;
     if (m_session->analyser())

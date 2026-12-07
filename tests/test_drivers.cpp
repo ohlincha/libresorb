@@ -4,6 +4,7 @@
 #include "core/tristar.h"
 
 #include <QtTest>
+#include <cmath>
 
 using namespace sorb;
 
@@ -106,6 +107,30 @@ private slots:
         QCOMPARE(boot, QString("V1.00 Apr 07 1998"));
         QCOMPARE(app, QString("065 V1.04 Feb 17 2003"));
         QCOMPARE(smartprep::frame('0', "STT"), QByteArray(";0STT;"));
+    }
+
+    // a degas programme outside the SmartPrep's range is never formed into a command, on any driver
+    void degasRange() {
+        DegasMethod m;
+        QVERIFY(m.check());
+        for (auto bad : {DegasStage{1200, 10, 60}, DegasStage{-50, 10, 60}, DegasStage{120, 0, 60}, DegasStage{120, 10, -1},
+                         DegasStage{std::nan(""), 10, 60}}) {
+            m.stages = {bad};
+            QString e;
+            QVERIFY(!m.check(&e));
+            QVERIFY(!e.isEmpty());
+        }
+        m.stages.clear();
+        QVERIFY(!m.check());
+        m.stages = QVector<DegasStage>(6, DegasStage{});
+        QVERIFY(!m.check());
+        smartprep::SerialDegasser d("/nonexistent");
+        d.setControl(true);
+        Sample s;
+        s.degas.stages = {DegasStage{1200, 10, 60}};
+        QString e;
+        QVERIFY(!d.start(1, s, &e));
+        QVERIFY2(e.contains("400"), qPrintable(e));
     }
 
     void smartprepAllowlist() {
