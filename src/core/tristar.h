@@ -112,10 +112,12 @@ private:
     AnalyserState m_st;
     bool m_control = false;
     bool controlReady(QString* error) const;
+    bool runningOn(int port, QString* error) const;
     // a run LibreSorb started: the instrument's step number is shown until the run's data can be read back
     struct Run { bool active = false; bool seenStep = false; QString sampleId, sampleName; QStringList steps; };
     Run m_run[kPorts];
     int m_lastStep = 0;
+    bool m_statusSeen = false;       // a status read since the link was (re)established: m_lastStep is current
 };
 
 }  // namespace sorb::tristar

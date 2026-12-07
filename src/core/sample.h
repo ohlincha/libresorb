@@ -22,6 +22,9 @@ struct DegasMethod {
     QString name = "Degas 120 °C";
     QVector<DegasStage> stages{DegasStage{}};
     double totalMinutes(double startTemp = 25) const;
+    // 1-5 stages of 20-400 °C, ramp above 0 up to 50 °C/min, soak 0-9999 min (the SmartPrep's range); the
+    // drivers refuse anything else before a degas command is formed
+    bool check(QString* error = nullptr) const;
     QString summary() const;   // "120 °C, 120 min" or "2 stages: 60 °C 150 min, 120 °C 45 min"
     QJsonObject toJson() const;
     static DegasMethod fromJson(const QJsonObject& o);

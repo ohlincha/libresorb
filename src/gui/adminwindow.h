@@ -20,6 +20,7 @@ public:
     AdminWindow(sorb::Session* session, QSettings* settings, QWidget* parent = nullptr);
     void showTab(int i);
     bool instrumentsChanged() const { return m_instrumentsChanged; }   // the serial ports were changed in Settings
+    bool controlChanged() const { return m_controlChanged; }           // "Control" was switched in Settings
 
 private:
     QWidget* buildUsage();
@@ -45,4 +46,5 @@ private:
     QLabel *m_dataDir = nullptr, *m_usageTotal = nullptr;
     QLineEdit* m_usageFilter = nullptr;
     bool m_instrumentsChanged = false;
+    bool m_controlChanged = false;
 };

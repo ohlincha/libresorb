@@ -46,28 +46,36 @@ void PortKeeper::reopen(const QString& why) {
 
 bool PortKeeper::tryOpen(QString* error) {
     const QString now = findAgain();
-    if (!now.isEmpty()) m_name = now;
-    m_port->setPortName(m_name);
+    const QString name = now.isEmpty() ? m_name : now;
+    m_port->setPortName(name);
     m_port->setBaudRate(m_baud);
     m_port->setDataBits(QSerialPort::Data8);
     m_port->setParity(QSerialPort::NoParity);
     m_port->setStopBits(QSerialPort::OneStop);
     m_port->setFlowControl(QSerialPort::NoFlowControl);
     if (!m_port->open(QIODevice::ReadWrite)) {
-        if (error) *error = m_name + ": " + m_port->errorString();
+        if (error) *error = name + ": " + m_port->errorString();
         m_port->clearError();
         return false;
     }
+    m_name = name;                                // only once it opened
     m_port->setDataTerminalReady(false);
     m_port->setRequestToSend(false);
     m_port->clear();   // stale bytes from before
     // remember the adapter, to find it again after it re-enumerates
-    for (const QSerialPortInfo& i : QSerialPortInfo::availablePorts())
+    const QList<QSerialPortInfo> all = QSerialPortInfo::availablePorts();
+    for (const QSerialPortInfo& i : all)
         if (i.portName() == m_port->portName() || i.systemLocation() == m_name) {
             m_usbSerial = i.serialNumber();
             m_vid = i.hasVendorIdentifier() ? i.vendorIdentifier() : 0;
             m_pid = i.hasProductIdentifier() ? i.productIdentifier() : 0;
         }
+    // Found again by vendor/product only if it is the only adapter of its kind: with two alike (TriStar and
+    // SmartPrep on the same model of adapter) the other instrument's port could be taken.
+    int same = 0;
+    for (const QSerialPortInfo& i : all)
+        if (m_vid && i.hasVendorIdentifier() && i.vendorIdentifier() == m_vid && i.productIdentifier() == m_pid) ++same;
+    m_vidUnique = same == 1;
     return true;
 }
 
@@ -78,7 +86,7 @@ QString PortKeeper::findAgain() const {
     if (!m_usbSerial.isEmpty())
         for (const QSerialPortInfo& i : all)
             if (i.serialNumber() == m_usbSerial) return i.systemLocation();
-    if (m_vid) {   // the only adapter of that kind
+    if (m_vid && m_vidUnique) {   // the only adapter of that kind (also when it was opened)
         QString hit;
         int n = 0;
         for (const QSerialPortInfo& i : all)

@@ -574,7 +574,7 @@ QWidget* AdminWindow::buildSettings() {
     control->setToolTip("Off: LibreSorb only watches the instruments; the commands are written to the traffic log, not sent.");
     connect(control, &QCheckBox::toggled, this, [this](bool on) {
         m_settings->setValue("instruments/control", on);
-        m_instrumentsChanged = true;
+        m_controlChanged = true;              // applied at once, also during runs; the ports stay open
     });
     f->addRow("Control", control);
     // auto sign-out

@@ -56,7 +56,16 @@ signals:
 private:
     bool refuse(QString* error);
     bool m_control = false;
-    struct Prog { bool active = false, seenHeating = false; QString sampleId, sampleName; qint64 start = 0; int lastMinute = -1; };
+    struct Prog {
+        bool active = false, seenHeating = false;
+        bool cancel = false;                         // CAN sent or queued, not acknowledged yet (resent if lost)
+        StationPhase ended = StationPhase::Free;     // Done/Stopped: shown once the block is cool, until cleared
+        QString sampleId, sampleName;
+        qint64 start = 0;
+        int lastMinute = -1;
+    };
+    bool stationReady(int station, QString* error) const;   // a station, connected, a programme on it
+    void queueCancels();                                     // (again) every cancel not acknowledged
     Prog m_prog[kStations];
     void send(const QByteArray& command);
     void onRead();
