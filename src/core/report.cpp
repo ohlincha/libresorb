@@ -162,7 +162,9 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
 
 Report computeReport(const Sample& s) {
     Report r;
-    for (const Point& p : s.points) {
+    for (int i = 0; i < s.points.size(); ++i) {
+        if (s.report.isExcluded(i)) continue;
+        const Point& p = s.points[i];
         if (p.desorption) {
             r.desX << p.x;
             r.desN << p.n;
@@ -347,16 +349,19 @@ QJsonObject reportJson(const Sample& s, const Report& r) {
 }
 
 QByteArray isothermCsv(const Sample& s) {
-    QByteArray out = "branch,P/P0,P (mmHg),P0 (mmHg),quantity adsorbed (cm3/g STP),time (min)\n";
-    for (const Point& p : s.points)
-        out += QStringLiteral("%1,%2,%3,%4,%5,%6\n")
+    QByteArray out = "branch,P/P0,P (mmHg),P0 (mmHg),quantity adsorbed (cm3/g STP),time (min),excluded\n";
+    for (int i = 0; i < s.points.size(); ++i) {
+        const Point& p = s.points[i];
+        out += QStringLiteral("%1,%2,%3,%4,%5,%6,%7\n")
                    .arg(p.desorption ? "desorption" : "adsorption")
                    .arg(p.x, 0, 'f', 6)
                    .arg(p.p, 0, 'f', 4)
                    .arg(p.p0, 0, 'f', 3)
                    .arg(p.n, 0, 'f', 5)
                    .arg(p.t, 0, 'f', 1)
+                   .arg(s.report.isExcluded(i) ? "yes" : "")
                    .toUtf8();
+    }
     return out;
 }
 

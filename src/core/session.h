@@ -60,6 +60,7 @@ public:
     bool clearStation(int station, QString* error);
     bool skipAnalysis(int port, QString* error);
     bool stopAnalysis(int port, QString* error);
+    bool finishAnalysis(int port, QString* error);
     bool pauseAnalysis(int port, QString* error);
     bool resumeAnalysis(int port, QString* error);
     // the sample on a port or station (running or finished there), or empty

@@ -113,3 +113,9 @@ channel 0 and type `00` on channel 1, and refuses anything else (an allow-list i
 Valve, servo, dewar, calibration and analysis commands are never sent. They will be enabled one by one, each
 after a test on the instrument. Since 0.8.0, pressing Start, Skip or Stop on the real instrument builds the command
 (above) and writes it to the traffic log as `"dir": "shadow"`, without sending it.
+
+Since 0.8.2, with *Control* ticked (Administration ▸ Settings), start, skip, suspend, resume and cancel are sent;
+unticked they stay in shadow mode. Resume (`21`) is inferred and still to be recorded. Ending an isotherm early
+(LibreSorb's *Finish now*) has not been recorded from the manufacturer's software, so the real driver refuses it:
+to record, skip during the isotherm in the manufacturer's software and see whether `1F` ends the point or the
+whole isotherm.

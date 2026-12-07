@@ -108,6 +108,8 @@ struct ReportSettings {
     QString nldftKernel = "auto";            // see nldft::kernelIds(); "auto": from the isotherm (nldftKernelFor)
     QString nldftBranch = "adsorption";       // the isotherm branch inverted
     QString fRatioRef;                  // id of the non-porous reference sample for the f-ratio
+    QVector<int> excluded;              // indices into Sample::points left out of every calculation (kept in the data)
+    bool isExcluded(int i) const { return excluded.contains(i); }
     QJsonObject toJson() const;
     static ReportSettings fromJson(const QJsonObject& o);
 };

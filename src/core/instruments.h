@@ -29,6 +29,7 @@ struct PortState {
     double waitLeft = NAN;      // s left of a timed wait (evacuation, leak test, cooling); NaN: no countdown
     double settling = NAN;      // s since a point began to settle (its end is not known in advance); NaN: not settling
     bool canSkip = false;       // a wait that Skip wait may end now
+    bool canFinish = false;     // Finish now may end the isotherm here (points measured, driver supports it)
     bool paused = false;
     bool busy() const { return phase != Phase::Idle && phase != Phase::Done && phase != Phase::Stopped; }
 };
@@ -54,6 +55,8 @@ public:
     virtual bool start(int port, const Sample& sample, QString* error) = 0;   // port 1–3
     virtual bool skip(int port, QString* error) = 0;
     virtual bool stop(int port, QString* error) = 0;
+    // ends the isotherm after the points measured so far and finishes the run normally (complete, not stopped)
+    virtual bool finish(int port, QString* error) = 0;
     virtual bool pause(int port, QString* error) = 0;    // suspend the run on the port; resume() continues it
     virtual bool resume(int port, QString* error) = 0;
     virtual void close() {}

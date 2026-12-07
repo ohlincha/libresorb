@@ -378,6 +378,16 @@ bool Session::skipAnalysis(int port, QString* error) {
 
 bool Session::stopAnalysis(int port, QString* error) { return m_analyser && m_analyser->stop(port, error); }
 
+bool Session::finishAnalysis(int port, QString* error) {
+    if (!m_analyser || !m_analyser->finish(port, error)) return false;
+    if (Sample* s = live(m_portSample.value(port))) {
+        s->note(QStringLiteral("Finished early after %1 points").arg(s->points.size()));
+        persist(s->id);
+    }
+    emit event({{"kind", "finish"}, {"text", QStringLiteral("Analysis finished early on port %1").arg(port)}});
+    return true;
+}
+
 bool Session::pauseAnalysis(int port, QString* error) {
     if (!m_analyser || !m_analyser->pause(port, error)) return false;
     if (Sample* s = live(m_portSample.value(port))) {
