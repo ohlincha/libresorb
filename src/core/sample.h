@@ -22,6 +22,9 @@ struct DegasMethod {
     QString name = "Degas 120 °C";
     QVector<DegasStage> stages{DegasStage{}};
     double totalMinutes(double startTemp = 25) const;
+    // 1-5 stages of 20-400 °C, ramp above 0 up to 50 °C/min, soak 0-9999 min (the SmartPrep's range); the
+    // drivers refuse anything else before a degas command is formed
+    bool check(QString* error = nullptr) const;
     QString summary() const;   // "120 °C, 120 min" or "2 stages: 60 °C 150 min, 120 °C 45 min"
     QJsonObject toJson() const;
     static DegasMethod fromJson(const QJsonObject& o);
@@ -72,7 +75,8 @@ struct AnalysisMethod {
 
     int adsorptionPoints() const;
     int desorptionPoints() const;
-    QString pointsSummary() const;   // "0.05 → 0.30 (6)" or "0.05 → 0.995 → 0.05 (77)"
+    QString pointsSummary() const;   // "P/P₀ 0.05 → 0.30, 6 points" or "P/P₀ 0.05 → 0.995 (adsorption) → 0.05 (desorption), 77 points"
+    QStringList stepNames() const;   // the run in steps: evacuation, leak test, free space, cooling, P₀, each point, finishing
     QString check() const;           // "" when the table is usable, else what is wrong
     QJsonObject toJson() const;
     static AnalysisMethod fromJson(const QJsonObject& o);
@@ -104,6 +108,8 @@ struct ReportSettings {
     QString nldftKernel = "auto";            // see nldft::kernelIds(); "auto": from the isotherm (nldftKernelFor)
     QString nldftBranch = "adsorption";       // the isotherm branch inverted
     QString fRatioRef;                  // id of the non-porous reference sample for the f-ratio
+    QVector<int> excluded;              // indices into Sample::points left out of every calculation (kept in the data)
+    bool isExcluded(int i) const { return excluded.contains(i); }
     QJsonObject toJson() const;
     static ReportSettings fromJson(const QJsonObject& o);
 };

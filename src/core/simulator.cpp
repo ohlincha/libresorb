@@ -16,7 +16,7 @@ QString phaseText(Phase p) {
     case Phase::LeakTest: return "Leak test";
     case Phase::FreeSpace: return "Free space";
     case Phase::Cooling: return "Cooling";
-    case Phase::MeasuringP0: return "Measuring P0";
+    case Phase::MeasuringP0: return "Measuring P₀";
     case Phase::Adsorption: return "Adsorption";
     case Phase::Desorption: return "Desorption";
     case Phase::Finishing: return "Finishing";
@@ -108,9 +108,11 @@ void SimAnalyser::advance(double seconds) {
     while (seconds > 0) {
         const double dt = std::min(seconds, 60.0);
         for (int i = 0; i < kPorts; ++i)
-            if (m_run[i].active) stepRun(i, dt);
+            if (m_run[i].active && !m_run[i].paused) stepRun(i, dt);
         seconds -= dt;
     }
+    for (int i = 0; i < kPorts; ++i)
+        if (m_run[i].active) updateStep(i);
     updateDerived();
     emit changed();
 }
@@ -136,7 +138,55 @@ void SimAnalyser::enter(int port, Phase ph, double seconds, const QString& text)
     p.phase = ph;
     p.step = text;
     m_run[port].phaseLeft = seconds;
+    m_run[port].phaseTotal = seconds;
+    updateStep(port);
     emit step(port + 1, text);
+}
+
+// A point is dosed first (no wait to skip), then settles until the pressure is stable: its end is not known in
+// advance, so the window shows the time it has settled, not a countdown. Evacuation, the leak test and cooling are
+// timed waits with a countdown.
+static constexpr double kDoseS = 20;
+
+void SimAnalyser::updateStep(int port) {
+    const Run& r = m_run[port];
+    PortState& p = m_st.ports[port];
+    const AnalysisMethod& m = r.sample.method;
+    const int leak = m.leakTest ? 1 : 0, fs = m.freeSpace == "measured" ? 1 : 0;
+    const int cool = 1 + leak + fs, first = cool + 1 + (m.p0Mode == "intervals" ? 1 : 0);
+    p.waitLeft = NAN;
+    p.settling = NAN;
+    p.canSkip = false;
+    p.paused = r.paused;
+    p.canFinish = r.active && r.next > 0 && r.next < r.table.size() &&
+                  (p.phase == Phase::MeasuringP0 || p.phase == Phase::Adsorption || p.phase == Phase::Desorption);
+    switch (p.phase) {
+    case Phase::Evacuating: p.stepIndex = 0; break;
+    case Phase::LeakTest: p.stepIndex = 1; break;
+    case Phase::FreeSpace: p.stepIndex = 1 + leak; break;
+    case Phase::Cooling: p.stepIndex = cool; break;
+    case Phase::MeasuringP0: p.stepIndex = r.next == 0 ? cool + 1 : first + r.next; break;
+    case Phase::Adsorption:
+    case Phase::Desorption: p.stepIndex = first + r.next; break;
+    case Phase::Finishing: p.stepIndex = int(p.steps.size()) - 1; break;
+    default: break;
+    }
+    if (p.phase == Phase::Evacuating || p.phase == Phase::LeakTest || p.phase == Phase::Cooling) {
+        p.waitLeft = std::max(0.0, r.phaseLeft);
+        p.canSkip = true;
+    } else if ((p.phase == Phase::Adsorption || p.phase == Phase::Desorption) && r.next < r.table.size()) {
+        const TablePoint& tp = r.table[r.next];
+        const double in = r.phaseTotal - r.phaseLeft;
+        const QString x = QString::number(tp.x, 'f', tp.x >= 0.99 ? 3 : 2);
+        const QString branch = tp.desorption ? "Desorption" : "Adsorption";
+        if (in < kDoseS) {
+            p.step = QStringLiteral("%1: dosing to P/P₀ %2").arg(branch, x);
+        } else {
+            p.settling = in - kDoseS;
+            p.canSkip = true;
+            p.step = QStringLiteral("%1: settling at P/P₀ %2 (%3 s interval)").arg(branch, x).arg(m.equilS);
+        }
+    }
 }
 
 double SimAnalyser::pointSeconds(double x) const { return 140.0 + 260.0 * x + (x > 0.9 ? 200.0 : 0.0); }
@@ -167,6 +217,7 @@ bool SimAnalyser::start(int port, const Sample& s, QString* error) {
     p.sampleId = s.id;
     p.sampleName = s.name;
     p.total = int(r.table.size());
+    p.steps = s.method.stepNames();
     p.pressure = 760.0;
     const double pump = std::max(0.0, (760.0 - s.method.unrestrictedFrom) / std::max(0.1, s.method.evacRate));
     enter(port - 1, Phase::Evacuating, pump + s.method.evacTimeH * 3600.0,
@@ -182,8 +233,68 @@ bool SimAnalyser::skip(int port, QString* error) {
         if (error) *error = "Nothing to skip.";
         return false;
     }
+    updateStep(port - 1);
+    if (!m_st.ports[port - 1].canSkip) {
+        if (error) *error = "There is no wait to skip now.";
+        return false;
+    }
     m_run[port - 1].phaseLeft = 0;
     stepRun(port - 1, 0.001);
+    updateStep(port - 1);
+    emit changed();
+    return true;
+}
+
+bool SimAnalyser::pause(int port, QString* error) {
+    if (port < 1 || port > kPorts || !m_run[port - 1].active) {
+        if (error) *error = "Nothing to pause.";
+        return false;
+    }
+    m_run[port - 1].paused = true;
+    m_st.ports[port - 1].paused = true;
+    emit step(port, "Paused");
+    emit changed();
+    return true;
+}
+
+bool SimAnalyser::resume(int port, QString* error) {
+    if (port < 1 || port > kPorts || !m_run[port - 1].active || !m_run[port - 1].paused) {
+        if (error) *error = "Nothing to resume.";
+        return false;
+    }
+    m_run[port - 1].paused = false;
+    m_st.ports[port - 1].paused = false;
+    emit step(port, "Resumed");
+    emit changed();
+    return true;
+}
+
+bool SimAnalyser::finish(int port, QString* error) {
+    if (port < 1 || port > kPorts || !m_run[port - 1].active) {
+        if (error) *error = "Nothing to finish.";
+        return false;
+    }
+    updateStep(port - 1);
+    Run& r = m_run[port - 1];
+    PortState& p = m_st.ports[port - 1];
+    if (!p.canFinish) {
+        if (error) *error = r.next == 0 ? "No point has been measured yet." : "The isotherm has not started or is already ending.";
+        return false;
+    }
+    // the planned points not measured leave the step list; the point being dosed is dropped
+    const AnalysisMethod& m = r.sample.method;
+    const int first = 2 + (m.leakTest ? 1 : 0) + (m.freeSpace == "measured" ? 1 : 0) + (m.p0Mode == "intervals" ? 1 : 0);
+    const int drop = int(r.table.size()) - r.next;
+    if (first + r.next + drop <= p.steps.size()) p.steps.erase(p.steps.begin() + first + r.next, p.steps.begin() + first + r.next + drop);
+    r.table.resize(r.next);
+    r.paused = false;
+    p.paused = false;
+    p.total = r.next;
+    p.point = r.next;
+    p.target = NAN;
+    emit step(port, QStringLiteral("Finished after %1 points").arg(r.next));
+    enter(port - 1, Phase::Finishing, 240, "Lowering the dewar, warming the sample");
+    updateStep(port - 1);
     emit changed();
     return true;
 }
@@ -194,8 +305,12 @@ bool SimAnalyser::stop(int port, QString* error) {
         return false;
     }
     m_run[port - 1].active = false;
+    m_run[port - 1].paused = false;
     PortState& p = m_st.ports[port - 1];
     p.phase = Phase::Stopped;
+    p.paused = false;
+    p.canSkip = false;
+    p.waitLeft = p.settling = NAN;
     p.step = "Stopped";
     p.pressure = 0.01;
     emit finished(port, false, "Analysis stopped");
@@ -263,7 +378,7 @@ void SimAnalyser::stepRun(int port, double dt) {
     }
     case Phase::Cooling:
         if (m.p0Mode == "intervals") {
-            enter(port, Phase::MeasuringP0, 120, "Measuring P0");
+            enter(port, Phase::MeasuringP0, 120, "Measuring P₀");
             break;
         }
         [[fallthrough]];
@@ -284,7 +399,7 @@ void SimAnalyser::stepRun(int port, double dt) {
             break;
         }
         if (m.p0Mode == "intervals" && r.elapsed - r.lastP0 > m.p0IntervalMin * 60.0 && p.phase != Phase::MeasuringP0) {
-            enter(port, Phase::MeasuringP0, 120, "Measuring P0");
+            enter(port, Phase::MeasuringP0, 120, "Measuring P₀");
             break;
         }
         {
@@ -293,10 +408,9 @@ void SimAnalyser::stepRun(int port, double dt) {
             p.target = tp.x;
             const double secs = pointSeconds(tp.x) + (tp.x >= 0.995 ? m.minDelayS : 0);
             enter(port, tp.desorption ? Phase::Desorption : Phase::Adsorption, secs,
-                  QStringLiteral("%1: dosing to P/P0 %2, equilibrating (%3 s interval)")
+                  QStringLiteral("%1: dosing to P/P₀ %2")
                       .arg(tp.desorption ? "Desorption" : "Adsorption")
-                      .arg(tp.x, 0, 'f', tp.x >= 0.99 ? 3 : 2)
-                      .arg(m.equilS));
+                      .arg(tp.x, 0, 'f', tp.x >= 0.99 ? 3 : 2));
         }
         break;
     case Phase::Finishing:
@@ -305,6 +419,8 @@ void SimAnalyser::stepRun(int port, double dt) {
         p.step = "Complete";
         p.pressure = 0.01;
         p.minutesLeft = 0;
+        p.canSkip = false;
+        p.waitLeft = p.settling = NAN;
         emit finished(port + 1, true, "Analysis complete");
         break;
     default: break;
@@ -408,15 +524,7 @@ bool SimDegasser::start(int station, const Sample& sample, QString* error) {
         if (error) *error = QStringLiteral("Station %1 is in use.").arg(station);
         return false;
     }
-    if (sample.degas.stages.isEmpty() || sample.degas.stages.size() > 5) {
-        if (error) *error = "A degas method has 1 to 5 stages.";
-        return false;
-    }
-    for (const DegasStage& st : sample.degas.stages)
-        if (st.temp < 20 || st.temp > 400 || st.rate <= 0 || st.rate > 50 || st.soak < 0) {
-            if (error) *error = "Each stage needs 20–400 °C, a ramp of 1–50 °C/min and a soak time of 0 min or more.";
-            return false;
-        }
+    if (!sample.degas.check(error)) return false;
     Prog& g = m_prog[station - 1];
     g = Prog();
     g.stages = sample.degas.stages;

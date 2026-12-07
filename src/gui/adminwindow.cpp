@@ -569,6 +569,14 @@ QWidget* AdminWindow::buildSettings() {
     };
     f->addRow("Analyser serial port", portBox("instruments/tristar", "The TriStar 3000's serial port"));
     f->addRow("Degasser serial port", portBox("instruments/smartprep", "The SmartPrep's serial port"));
+    auto* control = new QCheckBox("Start, skip, pause and stop runs");
+    control->setChecked(m_settings->value("instruments/control", true).toBool());
+    control->setToolTip("Off: LibreSorb only watches the instruments; the commands are written to the traffic log, not sent.");
+    connect(control, &QCheckBox::toggled, this, [this](bool on) {
+        m_settings->setValue("instruments/control", on);
+        m_controlChanged = true;              // applied at once, also during runs; the ports stay open
+    });
+    f->addRow("Control", control);
     // auto sign-out
     auto* idle = new QComboBox;
     idle->setMaximumWidth(260);

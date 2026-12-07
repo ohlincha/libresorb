@@ -150,6 +150,61 @@ private slots:
         QVERIFY2(s.startAnalysis(b, 3, &e), qPrintable(e));
     }
 
+    void finishNow() {   // ends the isotherm after the points so far; the sample is complete, not stopped
+        QTemporaryDir dir;
+        Session s(dir.path());
+        QString e;
+        QVERIFY(s.connectInstruments("sim", "sim", &e));
+        Sample a = s.newSample("glass beads");
+        a.massBefore = 1.0;
+        a.method = AnalysisMethod::fullIsotherm();
+        QVERIFY(s.startAnalysis(a, 2, &e));
+        QVERIFY(!s.finishAnalysis(2, &e));   // no point yet
+        Sample live;
+        for (int i = 0; i < 2000 && s.liveSample(a.id, &live) && live.points.size() < 5; ++i) s.advanceSimulation(60);
+        QVERIFY(live.points.size() >= 5);
+        const int n = int(live.points.size());
+        const int steps = int(s.analyser()->state().ports[1].steps.size());
+        QVERIFY(s.analyser()->state().ports[1].canFinish);
+        QVERIFY2(s.finishAnalysis(2, &e), qPrintable(e));
+        const PortState p = s.analyser()->state().ports[1];
+        QCOMPARE(p.phase, Phase::Finishing);
+        QCOMPARE(p.total, n);
+        QCOMPARE(int(p.steps.size()), steps - int(a.method.table.size()) + n);
+        QCOMPARE(p.stepIndex, int(p.steps.size()) - 1);
+        QVERIFY(!s.finishAnalysis(2, &e));   // already ending
+        s.advanceSimulation(600);
+        Sample b;
+        QVERIFY(s.findSample(a.id, &b));
+        QCOMPARE(b.status, Status::Complete);
+        QCOMPARE(int(b.points.size()), n);
+    }
+
+    void excludedPoints() {   // excluded points stay in the data, are left out of the calculations and are saved
+        Sample smp;
+        smp.massDegassed = 1.0;
+        const Material m = Material::fromName("glass beads");
+        for (double x : {0.05, 0.08, 0.11, 0.14, 0.17, 0.20, 0.25, 0.30}) {
+            Point p;
+            p.x = x, p.p = x * 760, p.n = m.adsorbed(x, false);
+            smp.points << p;
+        }
+        const Report clean = computeReport(smp);
+        QVERIFY(clean.bet.ok);
+        smp.points[3].n *= 1.5;   // an outlier
+        const Report bad = computeReport(smp);
+        QVERIFY(std::abs(bad.bet.area - clean.bet.area) / clean.bet.area > 0.01);
+        smp.report.excluded = {3};
+        const Report fixed = computeReport(smp);
+        QCOMPARE(fixed.adsX.size(), 7);
+        QCOMPARE(fixed.bet.fit.n, 7);
+        QVERIFY(std::abs(fixed.bet.area - clean.bet.area) / clean.bet.area < 0.01);
+        const Sample back = Sample::fromJson(smp.toJson());
+        QCOMPARE(back.points.size(), smp.points.size());
+        QCOMPARE(back.report.excluded, QVector<int>{3});
+        QVERIFY(isothermCsv(smp).contains(",yes\n"));
+    }
+
     void refusedWithoutMass() {
         QTemporaryDir dir;
         Session s(dir.path());

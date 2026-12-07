@@ -73,6 +73,7 @@ private:
     void refreshDegasForm();
     void refreshAnalysis();
     void refreshAnalysisForm();
+    void showAnalysisMethod();
     void refreshResultsList();
     void refreshResult();
     // actions
@@ -155,6 +156,12 @@ private:
     QLabel *m_anDegas = nullptr, *m_anGas = nullptr, *m_anFs = nullptr, *m_anP0 = nullptr, *m_anPoints = nullptr;
     QLabel *m_anRunSample = nullptr, *m_anRunInfo = nullptr, *m_anDoneSample = nullptr, *m_anDoneInfo = nullptr;
     QPushButton* m_anStart = nullptr;
+    QWidget* m_dgEarlier = nullptr;   // the Earlier sample row (hidden when there is none)
+    QLabel *m_anStepHead = nullptr, *m_anLeak = nullptr;   // "Step 34 of 91: …"; the method's leak test
+    QListWidget* m_anStepList = nullptr;                   // the run's steps: done, current, next
+    QVector<int> m_isoPointIdx[2];   // isotherm plot: series 0 (adsorption) / 1 (desorption) marker → index in m_res.points
+    QPushButton *m_anSkip = nullptr, *m_anPause = nullptr, *m_anFinish = nullptr;
+    QString m_anRunKey;   // sample + step the step list was last scrolled to
     sorb::AnalysisMethod m_anEdited;   // the method chosen or edited for the next start
     bool m_anHaveEdited = false;
     QString m_anFormKey;
