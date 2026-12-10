@@ -9,12 +9,14 @@
 //   LibreSorbCLI import FILE.SMP [--out SAMPLE.json]
 //   LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]
 //        runs a whole analysis on the simulator (in simulated time) and prints its results
-//   LibreSorbCLI shadow build --smp FILE.SMP [--port 1-3] [--mass G] [--layout pc|vm] [--out MSG.bin]
-//        the start message LibreSorb would send for that sample (not sent: nothing here opens a port)
-//   LibreSorbCLI shadow compare --smp FILE.SMP (--script MSG.bin | --recording SESSION) [--dir out] [--all]
+//   LibreSorbCLI shadow build --smp FILE.SMP [--smp FILE2.SMP …] [--port 1-3 …] [--mass G] [--out MSG.bin]
+//        the start message LibreSorb would send for the samples, one per port (ports 1, 2, 3 unless --port is given
+//        once per file); not sent: nothing here opens a port
+//   LibreSorbCLI shadow compare --smp FILE.SMP [--smp …] (--script MSG.bin | --recording SESSION) [--dir out] [--all]
 //        compares it, field by field, with the one the instrument's own software sent (a recording: a LibreTap or
-//        Tick session folder, its events.jsonl, or a LibreSorb traffic log); also lists the other control messages
-//        and degas commands in the recording with LibreSorb's own version of each
+//        Tick session folder, its events.jsonl, or a LibreSorb traffic log); a start for several ports takes one
+//        --smp per port, in port order; also lists the other control messages and degas commands in the recording
+//        with LibreSorb's own version of each
 //   LibreSorbCLI shadow degas --stages "60 10 150; 120 5 45" --station 1-6   (temperature °C, rate °C/min, soak min)
 #include "core/commands.h"
 #include "core/smartprep.h"
@@ -45,6 +47,13 @@ static QJsonObject fail(const QString& e) { return {{"ok", false}, {"error", e}}
 static QString opt(const QStringList& a, const QString& name, const QString& def = {}) {
     const int i = int(a.indexOf(name));
     return i >= 0 && i + 1 < a.size() ? a[i + 1] : def;
+}
+
+static QStringList opts(const QStringList& a, const QString& name) {
+    QStringList v;
+    for (int i = 0; i + 1 < a.size(); ++i)
+        if (a[i] == name) v << a[i + 1];
+    return v;
 }
 
 static bool loadAny(const QString& path, Sample* s, QString* e) {
@@ -139,25 +148,40 @@ static int shadow(const QStringList& a) {
         return print({{"ok", true}, {"sent", false}, {"command", QString::fromLatin1(c)},
                       {"bytes", QString::fromLatin1(smartprep::frame('0', c))}});
     }
-    Sample s;
+    QVector<Sample> samples;
     QString e;
     if (opt(a, "--smp").isEmpty()) return print(fail("--smp FILE.SMP: the sample whose start is built"));
-    if (!loadAny(opt(a, "--smp"), &s, &e)) return print(fail(e));
-    double mass = opt(a, "--mass").isEmpty() ? s.mass() : opt(a, "--mass").toDouble();
+    for (const QString& f : opts(a, "--smp")) {
+        Sample one;
+        if (!loadAny(f, &one, &e)) return print(fail(e));
+        samples << one;
+    }
+    if (samples.size() > 3) return print(fail("at most three samples (ports 1–3)"));
+    const Sample& s = samples[0];
+    const double massOpt = opt(a, "--mass").isEmpty() ? 0 : opt(a, "--mass").toDouble();
+    auto runsFor = [&](const QVector<int>& ports) {
+        QVector<cmd::PortRun> runs;
+        for (int i = 0; i < samples.size(); ++i)
+            runs << cmd::PortRun{ports.value(i, i + 1), samples[i].method, massOpt > 0 ? massOpt : samples[i].mass()};
+        return runs;
+    };
     if (sub == "build") {
-        const int port = opt(a, "--port", "1").toInt();
-        const cmd::Layout layout = opt(a, "--layout") == "vm" ? cmd::kLayoutVm : cmd::kLayoutPc;
-        const QVector<cmd::Record> r = cmd::buildScript(s.method, mass, port, layout);
+        QVector<int> ports;
+        for (const QString& p : opts(a, "--port")) ports << p.toInt();
+        const QVector<cmd::PortRun> runs = runsFor(ports);
+        const QString bad = cmd::checkStart(runs);
+        const QVector<cmd::Record> r = cmd::buildScript(runs);
         const QByteArray msg = QByteArray(1, char(cmd::kConditions)) + cmd::scriptBytes(r);
-        QJsonArray recs;
+        QJsonArray recs, portList;
         for (const cmd::Record& x : r)
             recs.append(QJsonObject{{"op", cmd::opName(x.op)}, {"length", x.data.size()}, {"hex", cmd::hex(x.data, 32)}});
+        for (const cmd::PortRun& x : runs) portList.append(QJsonObject{{"port", x.port}, {"mass_g", x.mass}});
         if (!opt(a, "--out").isEmpty()) {
             QFile f(opt(a, "--out"));
             if (!f.open(QIODevice::WriteOnly) || f.write(msg) != msg.size()) return print(fail("can't write " + opt(a, "--out")));
         }
-        return print({{"ok", true}, {"sent", false}, {"port", port}, {"mass_g", mass}, {"length", msg.size()}, {"records", recs},
-                      {"then", cmd::hex(cmd::startMessage())}});
+        return print({{"ok", true}, {"sent", false}, {"ports", portList}, {"startable", bad.isEmpty()}, {"problem", bad},
+                      {"length", msg.size()}, {"records", recs}, {"then", cmd::hex(cmd::startMessage())}});
     }
     if (sub != "compare") return print(fail("shadow build | compare | degas"));
     const bool all = a.contains("--all");
@@ -215,31 +239,18 @@ static int shadow(const QStringList& a) {
     }
     QJsonArray starts;
     for (const QByteArray& theirs : scripts) {
-        int port = 1;   // the port the recorded start is for: its port-state record
-        for (const cmd::Record& r : cmd::parseScript(theirs))
-            if (r.op == 0x08 && r.data.size() == 3) {
-                for (int i = 0; i < 3; ++i)
-                    if (r.data[i] == 3) port = i + 1;
-                break;
-            }
-        // both record layouts (instrument PC, virtual machine): the one that fits the recording better
-        cmd::ScriptCompare best;
-        QByteArray ours;
-        for (cmd::Layout l : {cmd::kLayoutPc, cmd::kLayoutVm}) {
-            const QByteArray o = cmd::conditionsMessage(s.method, mass, port, l);
-            const cmd::ScriptCompare c = cmd::compareScripts(o, theirs, l);
-            if (ours.isEmpty() || c.differences() < best.differences()) {
-                best = c;
-                ours = o;
-            }
-        }
-        QJsonObject o = compareJson(best, all);
-        o["layout"] = cmd::layoutName(best.layout);
-        o["port"] = port;
+        const QVector<int> ports = cmd::scriptPorts(theirs);   // the ports the recorded start is for
+        const QByteArray ours = cmd::conditionsMessage(runsFor(ports));
+        const cmd::ScriptCompare c = cmd::compareScripts(ours, theirs);
+        QJsonObject o = compareJson(c, all);
+        QJsonArray pl;
+        for (int p : ports) pl.append(p);
+        o["ports"] = pl;
         o["identical"] = ours == theirs;
+        o["same_apart_from_unused_slots"] = c.differences() == 0;
         starts.append(o);
     }
-    return print({{"ok", true}, {"sample", s.name}, {"mass_g", mass}, {"starts", starts}, {"other_commands", others},
+    return print({{"ok", true}, {"sample", s.name}, {"mass_g", s.mass()}, {"starts", starts}, {"other_commands", others},
                   {"degas_commands", degas}});
 }
 
@@ -315,8 +326,8 @@ int main(int argc, char** argv) {
                "                         [--nldft auto|KERNEL] [--nldft-branch adsorption|desorption] [--material ID]\n"
                "       LibreSorbCLI import FILE.SMP [--out SAMPLE.json]\n"
                "       LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]\n"
-               "       LibreSorbCLI shadow build --smp FILE.SMP [--port 1-3] [--mass G] [--layout pc|vm] [--out MSG.bin]\n"
-               "       LibreSorbCLI shadow compare --smp FILE.SMP (--script MSG.bin | --recording SESSION) [--dir out] [--all]\n"
+               "       LibreSorbCLI shadow build --smp FILE.SMP [--smp …] [--port 1-3 …] [--mass G] [--out MSG.bin]\n"
+               "       LibreSorbCLI shadow compare --smp FILE.SMP [--smp …] (--script MSG.bin | --recording SESSION) [--dir out] [--all]\n"
                "       LibreSorbCLI shadow degas --stages \"60 10 150; 120 5 45\" --station 1-6\n"
                "       LibreSorbCLI version\n",
                stderr);

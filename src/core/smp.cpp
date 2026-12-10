@@ -145,7 +145,12 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
     m.evacTimeH = ac.f64(0x3f);
     m.leakTest = ac.u16(0x47);
     m.leakTestS = ac.u16(0x49);
-    m.freeSpace = ac.u8(0x5e) == 0 ? "measured" : "entered";
+    // free-space type: 0 measured, 3 calculated (from the sample density; verified 2026-12-10), 1 entered (inferred)
+    switch (ac.u8(0x5e)) {
+    case 0: m.freeSpace = "measured"; break;
+    case 3: m.freeSpace = "calculated"; break;
+    default: m.freeSpace = "entered"; break;
+    }
     m.lowerDewar = ac.u8(0x60);
     m.fsEvacTimeH = ac.f64(0x62);
     m.warmFs = ac.f64(0x6a);
@@ -170,6 +175,8 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
         m.maxIncrementAmount = ac.f64(end + 0x64);
         m.tolAbs = ac.f64(end + 0x6c);
         m.tolRel = ac.f64(end + 0x74);
+        // P0: 0 entered, 1 measured in the P0 tube at intervals (both verified against recorded starts, 2026-12-10)
+        m.p0Mode = ac.u8(end + 0x80) == 0 ? "entered" : "intervals";
         m.p0IntervalMin = ac.u16(end + 0x84);
         m.p0 = ac.f64(end + 0x86);
         const double bath = ac.f64(end + 0x8e);
