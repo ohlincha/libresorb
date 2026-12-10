@@ -520,6 +520,10 @@ bool SimDegasser::setGas(int station, bool open, QString* error) {
         if (error) *error = "There is no station " + QString::number(station) + ".";
         return false;
     }
+    if (m_st.stations[station - 1].busy()) {
+        if (error) *error = QStringLiteral("Station %1 is degassing.").arg(station);
+        return false;
+    }
     m_st.stations[station - 1].gas = open;
     emit changed();
     return true;

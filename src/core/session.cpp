@@ -67,6 +67,7 @@ bool Session::connectInstruments(const QString& aPort, const QString& dPort, QSt
         auto* a = new tristar::SerialAnalyser(aPort, this);
         a->setCalibration(m_calibration);
         a->setControl(m_control);
+        a->setSignOffGate([this] { return saveUnsaved(); });
         connect(a, &tristar::SerialAnalyser::traffic, this, [this](bool out, const QByteArray& b) { onTraffic("tristar", out, b); });
         connect(a, &tristar::SerialAnalyser::shadow, this, [this](const QString& what, const QByteArray& b) { onShadow("tristar", what, b); });
         QString e;
@@ -199,10 +200,8 @@ bool Session::setCalibrationFile(const QString& path, QString* error) {
         m_calibration = tristar::calibrationFromFile(path, error);
         ok = !m_calibration.isEmpty();
     }
-    if (auto* a = qobject_cast<tristar::SerialAnalyser*>(m_analyser.data())) {
-        a->setCalibration(m_calibration);
-        a->setControl(m_control);   // sends it now if connected
-    }
+    // sent by the driver when connected, control is on and the instrument is idle
+    if (auto* a = qobject_cast<tristar::SerialAnalyser*>(m_analyser.data())) a->setCalibration(m_calibration);
     return ok;
 }
 
@@ -281,12 +280,28 @@ Sample* Session::live(const QString& id) {
     return it == m_live.end() ? nullptr : &it.value();
 }
 
-void Session::persist(const QString& id) {
-    if (Sample* s = live(id)) {
-        QString e;
-        if (!s->save(&e)) emit message(e, true);
-        emit sampleChanged(id);
+bool Session::persist(const QString& id) {
+    Sample* s = live(id);
+    if (!s) return false;
+    QString e;
+    const bool ok = s->save(&e);
+    if (ok) {
+        m_unsaved.remove(id);
+    } else if (!m_unsaved.contains(id)) {   // said once; saved again with the next change or before the sign-off
+        m_unsaved.insert(id);
+        emit message(e + " (the instrument keeps the points until they are saved)", true);
     }
+    emit sampleChanged(id);
+    return ok;
+}
+
+bool Session::saveUnsaved() {
+    for (const QString& id : QSet<QString>(m_unsaved)) {
+        Sample* s = live(id);
+        if (!s) m_unsaved.remove(id);
+        else if (s->save()) m_unsaved.remove(id);
+    }
+    return m_unsaved.isEmpty();
 }
 
 // ---------------------------------------------------------------- degas
@@ -393,13 +408,51 @@ bool Session::startAnalyses(const QVector<QPair<Sample*, int>>& runs, QString* e
         if (error) *error = "The analyser is not connected.";
         return false;
     }
-    for (const auto& r : runs)
+    QSet<QString> ids;
+    QSet<int> ports;
+    for (const auto& r : runs) {
         if (!checkAnalysis(*r.first, error)) return false;
-    for (const auto& r : runs)
+        if (ports.contains(r.second)) {
+            if (error) *error = QStringLiteral("Port %1 is chosen twice.").arg(r.second);
+            return false;
+        }
+        ports.insert(r.second);
+        const Sample& s = *r.first;
+        if (s.id.isEmpty()) continue;
+        if (ids.contains(s.id)) {   // one sample, one tube: its points would mix
+            if (error) *error = s.name + " is loaded on two ports.";
+            return false;
+        }
+        ids.insert(s.id);
+        // the saved sample as it is now (a copy loaded earlier may be stale: measured meanwhile, or another user's)
+        Sample now;
+        if (findSample(s.id, &now)) {
+            if (now.status == Status::Analysing || now.status == Status::Degassing || now.hasData()) {
+                if (error) *error = s.name + " has changed since it was loaded (it has an analysis now or is running).";
+                return false;
+            }
+            if (!now.ownerSlug.isEmpty() && now.ownerSlug != userSlug() && !m_admin) {
+                if (error) *error = s.name + " belongs to another user.";
+                return false;
+            }
+        }
+    }
+    QVector<Sample*> created;   // new samples: their files go again if the start fails
+    for (const auto& r : runs) {
+        const bool fresh = r.first->id.isEmpty();
         if (!saveSample(*r.first, error)) return false;
+        if (fresh) created << r.first;
+    }
     QVector<QPair<int, Sample>> list;
     for (const auto& r : runs) list << qMakePair(r.second, *r.first);
-    if (!m_analyser->startPorts(list, error)) return false;
+    if (!m_analyser->startPorts(list, error)) {
+        for (Sample* s : created) {
+            QFile::remove(s->path);
+            s->id.clear();
+            s->path.clear();
+        }
+        return false;
+    }
     for (const auto& r : runs) {
         Sample& s = *r.first;
         const int port = r.second;

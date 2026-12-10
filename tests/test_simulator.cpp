@@ -131,6 +131,66 @@ private slots:
         QCOMPARE(again.points.last().n, done.points.last().n);
     }
 
+    // Starting several ports at once (review 2026-12-10): one sample on two ports, a stale loaded copy, another
+    // user's sample and a failed start that would leave empty files behind are all refused
+    void startChecks() {
+        QTemporaryDir dir;
+        Session s(dir.path());
+        s.setUser("Test User", "test-user", false);
+        QString e;
+        QVERIFY(s.connectInstruments("sim", "sim", &e));
+        Sample a = s.newSample("alumina");
+        a.massBefore = 0.2;
+        QVERIFY(s.saveSample(a, &e));
+        Sample twin = a;
+        QVERIFY(!s.startAnalyses({{&a, 1}, {&twin, 2}}, &e));
+        QVERIFY2(e.contains("two ports"), qPrintable(e));
+        QVERIFY(!s.analyser()->state().ports[0].busy());
+        // a copy loaded earlier; meanwhile the sample was measured (saved with points): the copy must not overwrite it
+        Sample stale = a;
+        Point p;
+        p.x = 0.1, p.p = 76, p.p0 = 760, p.n = 5;
+        a.points << p;
+        a.status = Status::Complete;
+        QVERIFY(s.saveSample(a, &e));
+        QVERIFY(!s.startAnalyses({{&stale, 1}}, &e));
+        QVERIFY2(e.contains("changed"), qPrintable(e));
+        Sample disk;
+        QVERIFY(Sample::load(a.path, &disk));
+        QCOMPARE(disk.points.size(), 1);
+        // another user's sample (left loaded by the previous user)
+        Sample other = s.newSample("silica");
+        other.massBefore = 0.1;
+        QVERIFY(s.saveSample(other, &e));
+        s.setUser("Second User", "second-user", false);
+        QVERIFY(!s.startAnalyses({{&other, 1}}, &e));
+        QVERIFY2(e.contains("another user"), qPrintable(e));
+        // a start the instrument refuses: the new sample's file is removed again (no empty copies on retries)
+        Sample busy = s.newSample("busy");
+        busy.massBefore = 0.1;
+        QVERIFY2(s.startAnalysis(busy, 2, &e), qPrintable(e));
+        Sample fresh = s.newSample("fresh");
+        fresh.massBefore = 0.1;
+        const int before = int(s.samples().size());
+        QVERIFY(!s.startAnalyses({{&fresh, 2}}, &e));
+        QVERIFY(fresh.id.isEmpty() && fresh.path.isEmpty());
+        QCOMPARE(int(s.samples().size()), before);
+    }
+
+    void gasRefusedWhileDegassing() {
+        QTemporaryDir dir;
+        Session s(dir.path());
+        QString e;
+        QVERIFY(s.connectInstruments("sim", "sim", &e));
+        Sample d = s.newSample("pulp");
+        d.massBefore = 0.1;
+        QVERIFY2(s.startDegas(d, 1, &e), qPrintable(e));
+        s.advanceSimulation(60);
+        QVERIFY(!s.degasser()->setGas(1, false, &e));
+        QVERIFY2(e.contains("degassing"), qPrintable(e));
+        QVERIFY2(s.degasser()->setGas(2, true, &e), qPrintable(e));
+    }
+
     void stopAndSkip() {
         QTemporaryDir dir;
         Session s(dir.path());

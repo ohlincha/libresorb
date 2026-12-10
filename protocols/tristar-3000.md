@@ -49,7 +49,8 @@ first 1024 bytes; the following parts carry the rest.
 4. Channel 1, type `0E`: the calibration, 67 bytes (answer `65`). The bytes are the calibration file's record that
    starts 19 bytes after the last `SUBSET1024` in the file (`<serial>.CAL`, or the software's current copy
    `hardware\cal<serial>.dat`); checked identical to a recorded `0E`. LibreSorb sends it after every connect when a
-   calibration file is set (Administration ▸ Settings) and *Control* is on.
+   calibration file is set (Administration ▸ Settings) and *Control* is on; when *Control* is switched on or the file
+   changes while connected, at the next status that shows the instrument idle (never during a run).
 5. Channel 1, type `00`, polled: the status (answer `64`, 276 bytes), below.
 
 A reconnection repeats 1, 2 and 4. A lost link never ends a run: the analysis goes on in the instrument and its points
@@ -88,7 +89,7 @@ and C the gas's non-ideality.
 | `20 <mask> 00` | suspend |
 | `21 <mask> 00` | resume |
 | `22 <mask> 00` | cancel; nothing else is sent (no valve commands) |
-| `11` | sign-off once the status shows 4 (finished): the run state returns to 0 |
+| `11` | sign-off once the status shows 4 (finished): the run state returns to 0. LibreSorb sends it only for a run it started or took up again, once all its points are fetched and saved; again after 20 s if the status still shows 4 |
 
 `<mask>`: 1, 2, 4 for ports 1–3. All ports of a run start together with one `0F` + `10`; no port can join a running
 analysis.

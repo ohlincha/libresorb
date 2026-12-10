@@ -168,6 +168,8 @@ static int shadow(const QStringList& a) {
     if (sub == "build") {
         QVector<int> ports;
         for (const QString& p : opts(a, "--port")) ports << p.toInt();
+        if (!ports.isEmpty() && ports.size() != samples.size())
+            return print(fail(QStringLiteral("give one --port per sample (%1 samples, %2 ports)").arg(samples.size()).arg(ports.size())));
         const QVector<cmd::PortRun> runs = runsFor(ports);
         const QString bad = cmd::checkStart(runs);
         const QVector<cmd::Record> r = cmd::buildScript(runs);
@@ -205,7 +207,12 @@ static int shadow(const QStringList& a) {
             QJsonObject o{{"t", m.t}, {"channel", m.channel}, {"recorded", cmd::hex(m.data)}};
             if (type >= cmd::kSkip && type <= cmd::kCancel && m.data.size() >= 2) {
                 static const char* names[] = {"skip", "suspend", "resume", "cancel"};
-                const QByteArray ours = cmd::portMessage(type, quint8(m.data[1]));
+                // the recorded byte is a port mask (1, 2, 4 and their sums): rebuilt from LibreSorb's mask per port
+                const quint8 mask = quint8(m.data[1]);
+                QByteArray ours = cmd::portMessage(type, 1);
+                ours[1] = 0;
+                for (int p = 1; p <= 3; ++p)
+                    if (mask & cmd::portMask(p)) ours[1] = char(quint8(ours[1]) | cmd::portMask(p));
                 o["command"] = names[type - cmd::kSkip];
                 o["libresorb"] = cmd::hex(ours);
                 o["same"] = ours == m.data;
@@ -240,11 +247,17 @@ static int shadow(const QStringList& a) {
     QJsonArray starts;
     for (const QByteArray& theirs : scripts) {
         const QVector<int> ports = cmd::scriptPorts(theirs);   // the ports the recorded start is for
+        QJsonArray pl;
+        for (int p : ports) pl.append(p);
+        if (ports.size() != samples.size()) {   // one sample file per recorded port, in port order
+            starts.append(QJsonObject{{"ports", pl}, {"identical", false}, {"same_apart_from_unused_slots", false},
+                                      {"problem", QStringLiteral("the recorded start is for %1 port(s); %2 sample file(s) given")
+                                                      .arg(ports.size()).arg(samples.size())}});
+            continue;
+        }
         const QByteArray ours = cmd::conditionsMessage(runsFor(ports));
         const cmd::ScriptCompare c = cmd::compareScripts(ours, theirs);
         QJsonObject o = compareJson(c, all);
-        QJsonArray pl;
-        for (int p : ports) pl.append(p);
         o["ports"] = pl;
         o["identical"] = ours == theirs;
         o["same_apart_from_unused_slots"] = c.differences() == 0;

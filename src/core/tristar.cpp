@@ -209,7 +209,7 @@ Status parseStatus(const QByteArray& msg) {
     for (int i = 0; i < 3; ++i) s.port[i] = f32(msg, 11 + 4 * i);
     s.servo = f32(msg, 23);
     s.run = quint8(msg[100]);
-    s.logCount = quint8(msg[124]);
+    s.logCount = qFromLittleEndian<quint16>(msg.constData() + 124);
     for (int i = 0; i < 3; ++i) {
         PortStatus& p = s.ports[i];
         p.state = quint8(msg[126 + 40 * i]);
@@ -234,7 +234,7 @@ QByteArray makeStatus(const Status& s) {
         qToLittleEndian(u, d.data() + 3 + 4 * i);
     }
     d[100] = char(s.run);
-    d[124] = char(s.logCount);
+    qToLittleEndian(quint16(s.logCount), d.data() + 124);
     for (int i = 0; i < 3; ++i) {
         const PortStatus& p = s.ports[i];
         d[126 + 40 * i] = char(p.state);
@@ -305,6 +305,8 @@ QByteArray calibrationFromFile(const QString& path, QString* error) {
 // ---------------------------------------------------------------- driver
 
 namespace {
+constexpr qint64 kStartGrace = 30000;     // ms after a start in which an idle status may predate the start
+constexpr qint64 kSignOffRetry = 20000;   // ms: 11 sent again if the instrument still shows the end
 // The instrument's step numbers as seen in one run on port 1 (2026-12-10); unknown ones are shown as numbers
 Phase phaseOf(const PortStatus& p, bool measuredFs, bool desorbing) {
     if (p.phase == 0x0E) return desorbing ? Phase::Desorption : Phase::Adsorption;
@@ -365,20 +367,29 @@ void SerialAnalyser::lostLink(const QString& note) {
     emit changed();
 }
 
+// Control on while connected: the calibration goes out at the next status that shows the instrument idle (never
+// during a run); control off: nothing more is written, a calibration waiting for its answer included
 void SerialAnalyser::setControl(bool on) {
     m_control = on;
-    if (on && m_stage == Stage::Poll && !m_calibrated && !m_calibration.isEmpty()) {   // as on connecting
-        m_stage = Stage::Calibration;
+    if (!on && m_stage == Stage::Calibration) {
+        m_stage = Stage::Poll;
         m_tries = 0;
-        sendMessage(1, QByteArray(1, 0x0E) + m_calibration);
     }
     if (m_st.connected && m_stage == Stage::Poll) m_st.note = on ? QString() : "Monitoring only";
     emit changed();
 }
 
 void SerialAnalyser::setCalibration(const QByteArray& block) {
-    m_calibration = block.size() == 67 ? block : QByteArray();
-    m_calibrated = false;
+    const QByteArray b = block.size() == 67 ? block : QByteArray();
+    if (b != m_calibration) m_calibrated = false;   // the same block once accepted needs no new 0E
+    m_calibration = b;
+}
+
+void SerialAnalyser::sendCalibration() {
+    m_stage = Stage::Calibration;
+    m_tries = 0;
+    sendMessage(1, QByteArray(1, 0x0E) + m_calibration);
+    m_st.note = "Sending the calibration";
 }
 
 bool SerialAnalyser::controlReady(QString* error) const {
@@ -448,13 +459,16 @@ bool SerialAnalyser::startPorts(const QVector<QPair<int, Sample>>& runs, QString
         if (error) *error = "The start was not sent.";
         return false;
     }
-    m_signedOff = false;
+    m_ownRun = true;
+    m_signOffAt = 0;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
     for (const auto& x : runs) {
         const int port = x.first;
         const Sample& sample = x.second;
         Run& r = m_run[port - 1];
         r = Run();
         r.active = true;
+        r.startedAt = now;
         r.sampleId = sample.id;
         r.sampleName = sample.name;
         r.steps = sample.method.stepNames();
@@ -482,6 +496,8 @@ void SerialAnalyser::adopt(int port, const Sample& sample) {
     Run& r = m_run[port - 1];
     r = Run();
     r.active = true;
+    r.adopted = true;
+    m_ownRun = true;
     r.sampleId = sample.id;
     r.sampleName = sample.name;
     r.steps = sample.method.stepNames();
@@ -500,6 +516,12 @@ void SerialAnalyser::adopt(int port, const Sample& sample) {
     p.phase = Phase::Evacuating;
     p.step = "Taken up again: waiting for the instrument";
     p.canSkip = true;
+    // paused from here before the program closed: Resume, not Pause (the status does not show it)
+    for (int k = int(sample.log.size()) - 1; k >= 0; --k)
+        if (sample.log[k].text == "Paused" || sample.log[k].text == "Resumed") {
+            p.paused = sample.log[k].text == "Paused";
+            break;
+        }
     emit message(QStringLiteral("TriStar: following the run on port %1 again (%2)").arg(port).arg(sample.name), false);
     emit changed();
 }
@@ -591,6 +613,7 @@ void SerialAnalyser::reset() {
     m_stage = Stage::Reset;
     m_statusSeen = false;
     m_calibrated = false;
+    m_signOffAt = 0;
     m_partial.clear();
     m_query.clear();
     sendRaw(0x03E0);
@@ -670,6 +693,9 @@ void SerialAnalyser::onFrame(const Frame& f) {
         sendRaw(0x03FF);
         m_ns = 0;
         m_nr = 30;
+        m_tries = 0;
+        m_statusSeen = false;
+        m_signOffAt = 0;
         m_partial.clear();
         m_query.clear();
         m_calibrated = false;
@@ -718,9 +744,7 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
             emit message("TriStar " + i.application + ", BIOS " + i.bios, false);
             // as the manufacturer's software: the calibration, then polling (monitoring only: nothing is written)
             if (m_control && !m_calibration.isEmpty()) {
-                m_stage = Stage::Calibration;
-                sendMessage(1, QByteArray(1, 0x0E) + m_calibration);
-                m_st.note = "Sending the calibration";
+                sendCalibration();
             } else {
                 m_stage = Stage::Poll;
                 m_st.note = !m_control ? "Monitoring only" : "No calibration file: runs cannot be started";
@@ -765,10 +789,7 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
             const QString t = logText(l);
             emit message("TriStar: " + t, false);
             for (int i = 0; i < kPorts; ++i)
-                if (m_run[i].active) {
-                    if (l.code == 0x0F) m_run[i].fsLog = true;
-                    emit step(i + 1, t);
-                }
+                if (m_run[i].active) emit step(i + 1, t);
         }
         nextQuery();
         return;
@@ -776,9 +797,13 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
     if (type == 0x69 && msg.size() >= 14) {   // free space: port index, f32 warm, u16, f32 cold, u16
         m_query.clear();
         const int i = quint8(msg[1]);
-        if (i >= 0 && i < kPorts && m_run[i].active) {
-            m_run[i].warm = f32(msg, 2);
-            m_run[i].cold = f32(msg, 8);
+        const double warm = f32(msg, 2), cold = f32(msg, 8);
+        if (i >= 0 && i < kPorts && m_run[i].active && !(warm > 0 && cold > 0 && std::isfinite(warm) && std::isfinite(cold))) {
+            if (!m_run[i].fsRetryAt) emit step(i + 1, "The free space read back is not usable yet: asked again");
+            m_run[i].fsRetryAt = QDateTime::currentMSecsSinceEpoch() + 5000;
+        } else if (i >= 0 && i < kPorts && m_run[i].active) {
+            m_run[i].warm = warm;
+            m_run[i].cold = cold;
             emit freeSpace(i + 1, m_run[i].warm, m_run[i].cold);
             emit step(i + 1, QStringLiteral("Free space: warm %1 cm³, cold %2 cm³").arg(m_run[i].warm, 0, 'f', 4).arg(m_run[i].cold, 0, 'f', 4));
         }
@@ -789,6 +814,7 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
 
 void SerialAnalyser::onStatus(const Status& s) {
     const bool first = !m_statusSeen;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
     m_statusSeen = true;
     m_last = s;
     m_st.connected = true;
@@ -797,19 +823,32 @@ void SerialAnalyser::onStatus(const Status& s) {
     m_st.manifold = s.manifold;
     m_st.servo = s.servo;
     if (first && m_logFetched < 0) m_logFetched = s.logCount;   // older entries belong to earlier runs
-    if (s.logCount < m_logFetched) m_logFetched = s.logCount;  // the instrument started its log afresh
+    if (s.logCount < m_logFetched) m_logFetched = 0;            // the instrument started its log afresh: all new
+    // a port with fewer points than LibreSorb holds runs another analysis (the one followed ended and a new one was
+    // started elsewhere meanwhile): its points are not this sample's, and the run is not LibreSorb's to sign off
+    bool foreign = false;
+    for (int i = 0; i < kPorts; ++i)
+        foreign = foreign || (m_run[i].active && s.run != 0 && s.ports[i].points < m_run[i].fetched);
+    if (foreign) {
+        m_ownRun = false;
+        for (int i = 0; i < kPorts; ++i)
+            finishRun(i + 1, false, QStringLiteral("The TriStar runs another analysis now: the run on port %1 ended "
+                                                   "earlier (%2 points received)").arg(i + 1).arg(m_run[i].fetched));
+    }
     for (int i = 0; i < kPorts; ++i) {
         PortState& p = m_st.ports[i];
         const PortStatus& ps = s.ports[i];
         p.pressure = s.port[i];
         Run& r = m_run[i];
         if (!r.active) {
+            p.elsewhere = ps.state == 3 || ps.state == 4;
             if (p.phase != Phase::Stopped && p.phase != Phase::Done) {
                 p.phase = Phase::Idle;
-                p.step = ps.state == 3 ? QStringLiteral("Analysis running (not started here)") : QString();
+                p.step = p.elsewhere ? QStringLiteral("Analysis running (not started here)") : QString();
             }
             continue;
         }
+        p.elsewhere = false;
         if (ps.state == 3) r.seen = true;
         const int adsorption = r.method.adsorptionPoints();
         const bool desorbing = ps.points >= adsorption && adsorption > 0;
@@ -845,30 +884,52 @@ void SerialAnalyser::onStatus(const Status& s) {
     for (int i = 0; i < kPorts; ++i) {
         Run& r = m_run[i];
         if (!r.active || r.fetched < s.ports[i].points) continue;
-        if (s.run == 1 && s.ports[i].state == 0 && r.seen)
+        // all ports of a run are in state 3 from its start: 0 later (or after a reconnection) is a cancelled port
+        if (s.run == 1 && s.ports[i].state == 0 && (r.seen || r.adopted))
             finishRun(i + 1, false, QStringLiteral("Analysis stopped on port %1 (%2 points)").arg(i + 1).arg(r.fetched));
     }
     if (s.run == 4 && allFetched) {
-        if (m_control && !m_signedOff) {
-            sendMessage(1, QByteArray(1, 0x11));   // the sign-off, as the manufacturer's software does
-            m_signedOff = true;
-        }
-        for (int i = 0; i < kPorts; ++i) {
-            Run& r = m_run[i];
-            if (!r.active) continue;
-            const bool complete = !r.cancelled && r.fetched >= r.method.table.size();
-            finishRun(i + 1, complete,
-                      complete ? QStringLiteral("Analysis complete (%1 points)").arg(r.fetched)
-                               : QStringLiteral("Analysis ended on port %1 (%2 of %3 points)").arg(i + 1).arg(r.fetched).arg(r.method.table.size()));
+        // the sign-off frees the instrument's copy of the points: only for LibreSorb's own run, once they are saved
+        const bool hold = m_ownRun && m_control && m_signOffGate && !m_signOffGate();
+        if (hold) {
+            m_st.note = "Saving the points before the sign-off";
+        } else {
+            if (m_st.note == "Saving the points before the sign-off") m_st.note.clear();
+            if (m_ownRun && m_control && (!m_signOffAt || now - m_signOffAt > kSignOffRetry)) {
+                sendMessage(1, QByteArray(1, 0x11));   // the sign-off, as the manufacturer's software does
+                m_signOffAt = now;
+            }
+            for (int i = 0; i < kPorts; ++i) {
+                Run& r = m_run[i];
+                if (!r.active) continue;
+                const bool complete = !r.cancelled && r.fetched >= r.method.table.size();
+                finishRun(i + 1, complete,
+                          complete ? QStringLiteral("Analysis complete (%1 points)").arg(r.fetched)
+                                   : QStringLiteral("Analysis ended on port %1 (%2 of %3 points)").arg(i + 1).arg(r.fetched).arg(r.method.table.size()));
+            }
         }
     } else if (s.run == 0) {
-        m_signedOff = false;
+        m_signOffAt = 0;
+        bool waiting = false;
         for (int i = 0; i < kPorts; ++i) {   // finished and signed off elsewhere, or not running when taken up again
             Run& r = m_run[i];
-            if (r.active && (r.seen || !first))
+            if (!r.active) continue;
+            // a status asked for before the start was sent (or the instrument still reading the script) shows idle
+            const bool late = !r.adopted && now - r.startedAt > kStartGrace;
+            if (r.seen || (r.adopted && !first))
                 finishRun(i + 1, false, QStringLiteral("The TriStar is idle: the run on port %1 ended (%2 points received)").arg(i + 1).arg(r.fetched));
+            else if (late)
+                finishRun(i + 1, false, QStringLiteral("The TriStar did not start the run on port %1").arg(i + 1));
+            else
+                waiting = true;
         }
+        if (!waiting) m_ownRun = false;
     }
+    // control on while connected (or a new calibration file): sent once the instrument is idle, never during a run
+    bool active = false;
+    for (const Run& r : m_run) active = active || r.active;
+    if (m_control && m_stage == Stage::Poll && !m_calibrated && !m_calibration.isEmpty() && s.run == 0 && !active)
+        sendCalibration();
     if (!m_control) m_st.note = s.run ? "Analysis running, monitoring only" : "Monitoring only";
     emit changed();
 }
@@ -882,7 +943,11 @@ void SerialAnalyser::nextQuery() {
         const Run& r = m_run[i];
         if (!r.active) continue;
         const bool needFs = r.method.freeSpace == "measured" && std::isnan(r.cold);
-        if (needFs && (r.fsLog || m_last.ports[i].points > r.fetched)) {
+        // asked once the port is on its isotherm (all its free space measured) or has points: the instrument's log
+        // entry "free space measured" comes per measurement, not per port, and an earlier answer can be stale
+        const PortStatus& ps = m_last.ports[i];
+        if (needFs && (ps.phase == 0x0E || ps.points > r.fetched)) {
+            if (QDateTime::currentMSecsSinceEpoch() < r.fsRetryAt) continue;
             q = QByteArray(1, 0x15) + char(i);
         } else if (!needFs && m_last.ports[i].points > r.fetched) {
             q = QByteArray(4, 0);
@@ -923,7 +988,8 @@ void SerialAnalyser::onPoint(const PointReply& rp) {
     pt.p0 = p0;
     pt.x = rp.p / p0;
     pt.t = rp.minutes;
-    pt.desorption = rp.index >= m.adsorptionPoints();
+    // the instrument's count of adsorption points when it has more than planned (extra doses), else the method's
+    pt.desorption = rp.index >= std::max(m.adsorptionPoints(), m_last.ports[i].adsorption);
     pt.n = smp::quantityAdsorbed(rp.p, rp.dosed, r.warm, r.cold, m.gas.bathK, m.gas.nonideality, r.mass);
     pt.dosed = rp.dosed;
     emit pointMeasured(rp.port, pt);

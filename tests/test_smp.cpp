@@ -205,6 +205,12 @@ private slots:
         QVERIFY(std::abs(r.bet.vm - vm) < 1e-6);
     }
 
+    void roomTemperature() {   // a bath at 298 K: no cold zone to correct for, not a division by zero
+        const double n = smp::quantityAdsorbed(100, 5, 10, 10, 298.0, 1e-5, 0.5);
+        QVERIFY(std::isfinite(n));
+        QVERIFY(std::abs(n - (5 - 100 / 760.0 * 10) / 0.5) < 1e-9);
+    }
+
     void rejectsOtherFiles() {
         Sample s;
         QString e;

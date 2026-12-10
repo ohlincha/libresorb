@@ -49,6 +49,17 @@ private slots:
         QVERIFY(found);
     }
 
+    void tableCap() {   // the 0x20 record holds 1000 points: a longer table is refused, not cut
+        AnalysisMethod m = AnalysisMethod::betSixPoint();
+        m.table.clear();
+        for (int i = 0; i < 1001; ++i) m.table << TablePoint{0.001 + 0.0009 * i, false, {}, 0};
+        QVERIFY(m.check().isEmpty());
+        const QString bad = cmd::checkStart({cmd::PortRun{1, m, 0.1}});
+        QVERIFY2(bad.contains("1000"), qPrintable(bad));
+        m.table.removeLast();
+        QVERIFY(cmd::checkStart({cmd::PortRun{1, m, 0.1}}).isEmpty());
+    }
+
     void portMessages() {
         QCOMPARE(cmd::portMessage(cmd::kSkip, 1), QByteArray::fromHex("1f0100"));
         QCOMPARE(cmd::portMessage(cmd::kCancel, 3), QByteArray::fromHex("220400"));   // a bit mask: port 3 = 04
