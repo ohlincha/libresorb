@@ -1,5 +1,7 @@
 #include "gui/adminwindow.h"
 
+#include "core/tristar.h"
+
 #include "core/session.h"
 #include "core/users.h"
 #include "gui/theme.h"
@@ -14,6 +16,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QFileInfo>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
@@ -577,6 +580,32 @@ QWidget* AdminWindow::buildSettings() {
         m_controlChanged = true;              // applied at once, also during runs; the ports stay open
     });
     f->addRow("Control", control);
+    // the TriStar's calibration file, sent after each connect (as the manufacturer's software does)
+    auto* calRow = new QHBoxLayout;
+    auto* calPath = new QLabel(m_settings->value("instruments/calibration").toString().isEmpty()
+                                   ? QStringLiteral("None")
+                                   : QFileInfo(m_settings->value("instruments/calibration").toString()).fileName());
+    calPath->setToolTip(m_settings->value("instruments/calibration").toString());
+    auto* calPick = button("Choose…");
+    calPick->setToolTip("The TriStar's current calibration file from the manufacturer's software (hardware folder, "
+                        "cal<serial>.dat or <serial>.cal). Needed to start runs.");
+    connect(calPick, &QPushButton::clicked, this, [this, calPath] {
+        const QString f = QFileDialog::getOpenFileName(this, "TriStar calibration file", m_settings->value("instruments/calibration").toString(),
+                                                       "Calibration files (*.cal *.CAL *.dat);;All files (*)");
+        if (f.isEmpty()) return;
+        QString e;
+        if (tristar::calibrationFromFile(f, &e).isEmpty()) {
+            QMessageBox::warning(this, "Calibration", e);
+            return;
+        }
+        m_settings->setValue("instruments/calibration", f);
+        calPath->setText(QFileInfo(f).fileName());
+        calPath->setToolTip(f);
+        m_controlChanged = true;
+    });
+    calRow->addWidget(calPath, 1);
+    calRow->addWidget(calPick);
+    f->addRow("Calibration", calRow);
     // auto sign-out
     auto* idle = new QComboBox;
     idle->setMaximumWidth(260);

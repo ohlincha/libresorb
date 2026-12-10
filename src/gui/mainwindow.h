@@ -8,6 +8,7 @@
 #include "core/sample.h"
 
 #include <QHash>
+#include <QMap>
 #include <QMainWindow>
 #include <QPointer>
 
@@ -87,6 +88,7 @@ private:
     bool confirmEndRuns(const QString& what);
     void startDegas();
     void startAnalysis();
+    void stationGas(bool open);
     void loadDegasMethods();
     void loadAnalysisMethods();
     void importSmp();
@@ -112,6 +114,7 @@ private:
     qint64 m_lastInput = 0;
     bool m_signedIn = false;
     QString m_connectError;   // the last connection's problem, if any
+    QMap<int, sorb::Sample> m_ready;   // ports loaded and waiting to start together (analysers that start all ports at once)
 
     // header
     Dot *m_tsDot = nullptr, *m_spDot = nullptr;
