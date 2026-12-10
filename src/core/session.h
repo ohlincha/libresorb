@@ -60,6 +60,7 @@ public:
     bool startAnalysis(Sample& s, int port, QString* error);
     // several ports in one go (the TriStar starts all its ports together): (sample, port) pairs
     bool startAnalyses(const QVector<QPair<Sample*, int>>& runs, QString* error);
+    bool checkAnalysis(const Sample& s, QString* error) const;   // the sample can be analysed (name, mass, method)
     bool skipDegas(int station, QString* error);
     bool stopDegas(int station, QString* error);
     bool clearStation(int station, QString* error);
@@ -96,7 +97,6 @@ private:
     Sample* live(const QString& id);
     void persist(const QString& id);
     void closeStaleRuns();   // samples left running by a closed program: taken up again on the real instruments
-    bool checkAnalysis(const Sample& s, QString* error) const;
 
     QString m_root, m_user, m_slug;
     bool m_admin = false;

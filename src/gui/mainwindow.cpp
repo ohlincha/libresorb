@@ -250,6 +250,22 @@ void MainWindow::buildMenus() {
             refresh();
         }
     });
+    // a free degas station: gas flow and a held temperature (the station selected on the Degas page)
+    QMenu* station = inst->addMenu("Degas station");
+    station->addAction("Gas flow on", this, [this] { stationGas(true); });
+    station->addAction("Gas flow off", this, [this] { stationGas(false); });
+    station->addAction("Heat to…", this, [this] {
+        Degasser* d = m_session->degasser();
+        if (!d) return;
+        bool ok = false;
+        const int t = QInputDialog::getInt(this, "Degas station", QStringLiteral("Station %1: hold at (°C)").arg(m_station + 1), 100, 20, 400, 5, &ok);
+        QString e;
+        if (ok && !d->setTemperature(m_station + 1, t, &e)) QMessageBox::warning(this, "Degas station", e);
+    });
+    station->addAction("Heater off", this, [this] {
+        QString e;
+        if (Degasser* d = m_session->degasser(); d && !d->setTemperature(m_station + 1, 20, &e)) QMessageBox::warning(this, "Degas station", e);
+    });
     QMenu* methods = menuBar()->addMenu("&Methods");
     methods->addAction("Analysis method of the selected port…", this, &MainWindow::openMethodEditor);
     methods->addAction("Open my methods folder", this, [this] {
@@ -1421,8 +1437,10 @@ void MainWindow::refreshAnalysis() {
         else if (p.busy()) setBadge(m_ptBadge[i], phaseText(p.phase), "now");
         else if (p.phase == Phase::Done) setBadge(m_ptBadge[i], "Complete", "ok");
         else if (p.phase == Phase::Stopped) setBadge(m_ptBadge[i], "Stopped", "stop");
+        else if (m_ready.contains(i + 1)) setBadge(m_ptBadge[i], "Loaded", "now");
         else setBadge(m_ptBadge[i], "Free", "");
-        QString text = p.busy() ? p.step : p.phase == Phase::Idle ? (p.step.isEmpty() ? QStringLiteral("Choose a degassed sample") : p.step) : QString();
+        if (m_ready.contains(i + 1) && !p.busy()) m_ptTitle[i]->setText(QStringLiteral("%1 · %2").arg(i + 1).arg(m_ready[i + 1].name));
+        QString text = m_ready.contains(i + 1) && !p.busy() ? QStringLiteral("Starts with the other loaded ports") : p.busy() ? p.step : p.phase == Phase::Idle ? (p.step.isEmpty() ? QStringLiteral("Choose a degassed sample") : p.step) : QString();
         if (p.busy() && std::isfinite(p.minutesLeft)) text += " · " + minutesText(p.minutesLeft) + " left";
         if (!p.busy() && std::isfinite(p.pressure) && !a->canControl()) text += QStringLiteral(" %1 mmHg").arg(p.pressure, 0, 'f', 2);
         m_ptText[i]->setText(text);
@@ -2303,6 +2321,16 @@ void MainWindow::startDegas() {
                        ? chosen.name
                        : s.degas.summary();
     s.plannedPort = m_dgPlanned->currentIndex();
+    // stages are usually in rising temperature: a fall often means rows entered in the wrong order
+    for (int i = 1; i < s.degas.stages.size(); ++i)
+        if (s.degas.stages[i].temp < s.degas.stages[i - 1].temp) {
+            if (QMessageBox::question(this, "Degas",
+                                      QStringLiteral("Stage %1 is cooler than stage %2 (%3 °C after %4 °C). The stages run from the top row "
+                                                     "down: is this the order you want?")
+                                          .arg(i + 1).arg(i).arg(s.degas.stages[i].temp).arg(s.degas.stages[i - 1].temp)) != QMessageBox::Yes)
+                return;
+            break;
+        }
     if (s.name.isEmpty()) {
         QMessageBox::warning(this, "Degas", "Give the sample a name.");
         m_dgName->setFocus();
@@ -2316,6 +2344,11 @@ void MainWindow::startDegas() {
     keepUsedMethod("degas", s.degas.name, s.degas.toJson());
     m_degasFormKey.clear();
     refresh();
+}
+
+void MainWindow::stationGas(bool open) {
+    QString e;
+    if (Degasser* d = m_session->degasser(); d && !d->setGas(m_station + 1, open, &e)) QMessageBox::warning(this, "Degas station", e);
 }
 
 void MainWindow::startAnalysis() {
@@ -2345,6 +2378,62 @@ void MainWindow::startAnalysis() {
     }
     if (m_anHaveEdited) s.method = m_anEdited;
     QString e;
+    Analyser* a = m_session->analyser();
+    bool running = false;
+    if (a)
+        for (const PortState& p : a->state().ports) running |= p.busy();
+    // an analyser that starts all its ports at once (no port can join a run): the other ports are loaded first
+    if (a && a->startsTogether() && !running) {
+        if (!m_session->checkAnalysis(s, &e)) {
+            QMessageBox::warning(this, "Analysis", e);
+            return;
+        }
+        m_ready[m_port + 1] = s;
+        int free = 0;
+        for (int i = 0; i < kPorts; ++i) free += !m_ready.contains(i + 1);
+        QStringList names;
+        for (int p : m_ready.keys()) names << QString::number(p);
+        const QString which = (m_ready.size() == 1 ? "port " : "ports ") + names.join(m_ready.size() == 2 ? " and " : ", ");
+        if (free) {
+            QMessageBox q(QMessageBox::Question, "Analysis",
+                          "All ports start together, and no port can be added once the analysis runs. Load another port "
+                          "first, or start now?", QMessageBox::NoButton, this);
+            auto* go = q.addButton("Start " + which, QMessageBox::AcceptRole);
+            auto* more = q.addButton("Load another port", QMessageBox::ActionRole);
+            q.addButton(QMessageBox::Cancel);
+            q.exec();
+            if (q.clickedButton() == more) {
+                for (int i = 0; i < kPorts; ++i)
+                    if (!m_ready.contains(i + 1)) {
+                        selectPort(i);
+                        break;
+                    }
+                m_anFormKey.clear();
+                refresh();
+                return;
+            }
+            if (q.clickedButton() != go) {
+                m_ready.remove(m_port + 1);
+                refresh();
+                return;
+            }
+        }
+        QVector<QPair<Sample*, int>> runs;
+        QVector<Sample> keep;
+        keep.reserve(m_ready.size());
+        for (auto it = m_ready.begin(); it != m_ready.end(); ++it) keep << it.value();
+        int k = 0;
+        for (auto it = m_ready.begin(); it != m_ready.end(); ++it) runs << qMakePair(&keep[k++], it.key());
+        if (!m_session->startAnalyses(runs, &e)) {
+            QMessageBox::warning(this, "Analysis", e);
+            return;
+        }
+        for (const Sample& r : keep) keepUsedMethod("analysis", r.method.name, r.method.toJson());
+        m_ready.clear();
+        m_anFormKey.clear();
+        refresh();
+        return;
+    }
     if (!m_session->startAnalysis(s, m_port + 1, &e)) {
         QMessageBox::warning(this, "Analysis", e);
         return;
@@ -2635,7 +2724,10 @@ void MainWindow::openAdmin(int tab) {
     AdminWindow w(m_session, m_settings, this);
     w.showTab(tab);
     w.exec();
-    if (w.controlChanged()) m_session->setControl(m_settings->value("instruments/control", true).toBool());
+    if (w.controlChanged()) {
+        m_session->setCalibrationFile(m_settings->value("instruments/calibration").toString());
+        m_session->setControl(m_settings->value("instruments/control", true).toBool());
+    }
     if (!w.instrumentsChanged()) return refresh();
     bool running = false;
     if (m_session->analyser())
@@ -2658,8 +2750,8 @@ void MainWindow::closeEvent(QCloseEvent* e) {
     // the data are saved after every point; the question is only whether the runs may go on without LibreSorb
     const QString text = m_session->simulated()
                              ? QStringLiteral("%1 simulated run(s) in progress. Quit? They will be marked as stopped.").arg(runs)
-                             : QStringLiteral("%1 run(s) in progress. They continue on the instruments, but LibreSorb records no "
-                                              "further data until it is started again. Quit?").arg(runs);
+                             : QStringLiteral("%1 run(s) in progress. They continue on the instruments; LibreSorb fetches the "
+                                              "points measured meanwhile when it is started again. Quit?").arg(runs);
     if (runs && !qEnvironmentVariableIsSet("LIBRESORB_SHOT") && QMessageBox::question(this, "Quit", text) != QMessageBox::Yes) {
         e->ignore();
         return;
@@ -2675,7 +2767,8 @@ void MainWindow::connectFromSettings() {
     const QString a = m_settings->value("instruments/tristar").toString(), d = m_settings->value("instruments/smartprep").toString();
     if (a.isEmpty() && d.isEmpty()) return connectSimulator();
     m_session->setControl(m_settings->value("instruments/control", true).toBool());
-    QString e;
+    QString e, ce;
+    if (!m_session->setCalibrationFile(m_settings->value("instruments/calibration").toString(), &ce)) e = "Calibration: " + ce;
     if (!m_session->connectInstruments(a, d, &e) && e.isEmpty()) e = QStringLiteral("Not connected.");
     m_connectError = e;   // shown in the status bar; a dialog only when asked from the menu
     refresh();
