@@ -1,6 +1,6 @@
 # To do
 
-## User feedback, 2026-12-04 (Andre, simulator mode, v0.3.1)
+## User feedback, 2026-12-04 (André, simulator mode, v0.3.1)
 
 Not entirely clear how to use (he doesn't know the original software either).
 
@@ -17,3 +17,9 @@ Not entirely clear how to use (he doesn't know the original software either).
 - [x] Ship example files to load (synthetic is fine), e.g. one per IUPAC type, plus a low-area pulp.
 - [x] **Can't connect/disconnect the instruments** (in simulator mode; check whether the controls are hidden/disabled there or broken, and make the state clear either way).
 - [x] Make the workflow self-explanatory (numbered steps in the empty plots; more after the next round of feedback) (first-run hints or clearer steps: sample → mass → degas → analysis).
+
+## Overview page (André, 2026-12-10, low priority)
+
+One read-only page with all 6 SmartPrep stations and 3 TriStar ports: one tile each with state, stage, temperature
+or pressure and time left; clicking a tile opens it in Degas or Analysis. No scrolling; Degas and Analysis stay as
+they are.
