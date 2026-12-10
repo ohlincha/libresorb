@@ -6,10 +6,11 @@
 // logged when the operator presses the button and compared byte for byte with what the instrument's own software
 // sends (recordings of that software at work). Nothing here writes to a port.
 //
-// TriStar analysis start: message 0x0F carries a script (records u16 op | u16 length | data), then message 0x10
-// starts it. The record layouts are protocols/tristar-3000.md ("Analysis script"): verified fields come from the
-// analysis method, the rest are fixed values seen in every recorded start. Some bytes vary between recorded starts
-// with no setting behind them (left-over memory in the other program); the comparison ignores them.
+// TriStar analysis start: message 0x0F carries a script (records u16 op | u16 length | data) for every port that
+// starts, then message 0x10 starts it. All ports start together; none can be added while a run goes on. The record
+// layouts are protocols/tristar-3000.md ("Analysis script"): the fields come from the analysis method, the rest are
+// fixed values seen in every recorded start. Several records hold one value per port; the manufacturer's software
+// leaves the slots of unused ports as they were in its memory, LibreSorb writes zeros, and the comparison ignores them.
 #include "core/sample.h"
 
 #include <QByteArray>
@@ -21,10 +22,6 @@ namespace sorb::cmd {
 // ---------------------------------------------------------------- TriStar
 enum : quint8 { kConditions = 0x0F, kStart = 0x10, kSkip = 0x1F, kSuspend = 0x20, kResume = 0x21, kCancel = 0x22 };
 
-// The instrument PC's program and the copy in the virtual machine order two records differently
-enum Layout { kLayoutPc = 0, kLayoutVm = 1 };
-QString layoutName(Layout l);
-
 struct Record {
     quint16 op = 0;
     QByteArray data;
@@ -33,11 +30,23 @@ QVector<Record> parseScript(const QByteArray& msg);    // msg = 0x0F message (ty
 QByteArray scriptBytes(const QVector<Record>& r);      // without the type byte
 QString opName(quint16 op);
 
-// the start: 0x0F with the script for one port (1–3); mass in g
-QVector<Record> buildScript(const AnalysisMethod& m, double mass, int port, Layout layout = kLayoutPc);
-QByteArray conditionsMessage(const AnalysisMethod& m, double mass, int port, Layout layout = kLayoutPc);   // 0F + script
+// One port of a start: port 1–3, the sample's method and mass (g)
+struct PortRun {
+    int port = 1;
+    AnalysisMethod method;
+    double mass = 0;
+};
+// "" when these ports can start together on the real instrument, else why not (the settings the ports share must be
+// the same; "calculated" free space is not supported)
+QString checkStart(const QVector<PortRun>& runs);
+// the start: 0x0F with the script for the ports (sorted by port), then 0x10
+QVector<Record> buildScript(const QVector<PortRun>& runs);
+QByteArray conditionsMessage(const QVector<PortRun>& runs);   // 0F + script
+QVector<Record> buildScript(const AnalysisMethod& m, double mass, int port);   // one port
+QByteArray conditionsMessage(const AnalysisMethod& m, double mass, int port);
 QByteArray startMessage();                                                       // 10
-QByteArray portMessage(quint8 type, int port);   // 1F/20/21/22 <port> 00 (port 1 seen on the wire; 2 and 3 assumed)
+quint8 portMask(int port);                       // 1, 2, 4 for ports 1–3 (verified on the instrument, 2026-12-10)
+QByteArray portMessage(quint8 type, int port);   // 1F/20/21/22 <port mask> 00
 quint16 calcMask(const TablePoint& p, bool topAdsorption);
 
 // One compared field of a script
@@ -53,10 +62,11 @@ struct ScriptCompare {
     QVector<FieldDiff> fields;     // named fields
     int fixedSame = 0, fixedDifferent = 0;   // the other bytes
     QStringList fixedDiffs;        // "Terminate +5: 00 ≠ 01"
-    Layout layout = kLayoutPc;
     int differences() const;
 };
-ScriptCompare compareScripts(const QByteArray& ours, const QByteArray& theirs, Layout layout = kLayoutPc);
+ScriptCompare compareScripts(const QByteArray& ours, const QByteArray& theirs);
+// the ports a recorded start is for (its port-state record): 1–3
+QVector<int> scriptPorts(const QByteArray& msg);
 
 // Messages the PC sent, decoded from a byte stream (frames, sequence numbers, compression, long messages)
 struct Message {

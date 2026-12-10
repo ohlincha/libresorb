@@ -11,24 +11,21 @@ namespace sorb::cmd {
 
 namespace {
 
-// Fixed record contents seen in every recorded start (port 3); the builder then sets the fields it knows.
-// two layouts of the evacuation and P0-interval records: the instrument PC's program (recorded 2026-12-04, the
-// default) and the copy tested in a virtual machine (14 recorded starts); the other records are the same in both
-const char* kEvacTemplatePc =
-    "190000000000000000a0400000000000000000000048420000a04000000000000000000000f0410000803f0ad7233c0a00680100000200"
-    "007a4301001400cdcc4c3d00000000";
-const char* kP0IntervalTemplatePc = "0100000040834478000000000000003e44a69bc43a0ad7233c";
-const char* kEvacTemplate =
-    "1c0000000000004b92941357120000 0000a0400000484217024692e49b0a000000a0400000f0410000803f0ad7233c0a00680100000200007a43"
-    "01001400cdcc4c3d00000000";
-const char* kEvacP0Template =
+// Fixed record contents, as the instrument PC's software sends them (recorded 2026-12-10: nine starts on ports 1, 2,
+// 1+2 and 1+2+3); the builder writes the fields. Slots of unused ports are zero here (left-over memory there).
+// Evacuation (70 bytes): +0 port mask, +7/+11/+15 evacuation rate per port (f32 mmHg/s), +19 50.0, +23/+27/+31
+// unrestricted-from per port (mmHg), +49 time (u32 s), +53 stage (2 first, 1 after the free space).
+const char* kEvac =
+    "00000000000000" "000000000000000000000000" "00004842" "000000000000000000000000"
+    "0000f0410000803f0ad7233c0a00" "00000000" "00" "00007a4301001400cdcc4c3d00000000";
+const char* kEvacP0 =
     "100000000000000000484200004842000048420000484200007a4400007a4400007a440000f0410000803f0ad7233c0a0000000000000000"
     "7a4301001400cdcc4c3d00000000";
-const char* kLeakTemplate = "04000200000000002c0100000800000000009a99193e030108070a00";
-const char* kFillP0Template = "080000004067442c010ad7233c0000803e0100";
-const char* kWarmFsTemplate = "02000048440200180000001e000000";
-const char* kP0IntervalTemplate = "040000004083440000000078000000 3e44a69bc43a0ad7233c";
-const char* kTerminateTemplate = "000c0000009643000016440100000043440000484401000000803f";
+const char* kFillP0 = "080000004067442c010ad7233c0000803e0100";
+const char* kWarmFs = "00000048440200180000001e000000";
+// P0 at intervals (25 bytes): +0 port mask, +3 1050.0, +7/+9/+11 interval per port (u16 min), +13 760.0
+const char* kP0Interval = "00000000408344" "000000000000" "00003e44" "a69bc43a0ad7233c";
+const char* kTerminate = "00000000009643000016440100000043440000484401000000803f";
 
 QByteArray tpl(const char* h) { return QByteArray::fromHex(QByteArray(h).replace(" ", "")); }
 
@@ -52,60 +49,68 @@ QByteArray f32s(std::initializer_list<float> v) {
     return d;
 }
 
-// Fields the comparison names. 'b' u8, 'h' u16, 'i' u32, 'f' f32, 'x' bytes (ignored span, size in .size);
-// ignore: varies with no setting behind it. layout: -1 both, else Layout.
+// Fields the comparison names. 'b' u8, 'h' u16, 'i' u32, 'f' f32; ignore: a slot the software did not clear.
 struct Spec {
-    quint16 op;
-    int variant;   // for 0x11: 0 = sample side, 1 = P0 side (mask 0x10 only); -1 any
     int offset;
     char type;
-    const char* name;
+    QString name;
     bool ignore = false;
-    int layout = -1;
-    int size = 0;
 };
-const Spec kSpecs[] = {
-    {0x08, -1, 0, 'b', "port 1 state"}, {0x08, -1, 1, 'b', "port 2 state"}, {0x08, -1, 2, 'b', "port 3 state"},
-    {0x0A, -1, 0, 'f', "mass port 1 (g)"}, {0x0A, -1, 4, 'f', "mass port 2 (g)"}, {0x0A, -1, 8, 'f', "mass port 3 (g)"},
-    {0x0B, -1, 0, 'b', "port index"}, {0x0B, -1, 1, 'f', "warm free space (cm³)"}, {0x0B, -1, 5, 'f', "cold free space (cm³)"},
-    {0x0C, -1, 0, 'b', "port index"}, {0x0C, -1, 1, 'f', "bath temperature (K)"}, {0x0C, -1, 5, 'f', "non-ideality (1/mmHg)"},
-    {0x0D, -1, 0, 'b', "port index"}, {0x0D, -1, 1, 'f', "P0 (mmHg)"},
-    {0x11, 0, 0, 'b', "port mask"}, {0x11, 0, 49, 'i', "evacuation time (s)"}, {0x11, 0, 53, 'b', "stage"},
-    {0x11, 0, 7, 'f', "evacuation rate (mmHg/s)", false, kLayoutPc}, {0x11, 0, 11, 'x', "(left-over memory)", true, kLayoutPc, 8},
-    {0x11, 0, 23, 'f', "unrestricted from (mmHg)", false, kLayoutPc}, {0x11, 0, 27, 'x', "(left-over memory)", true, kLayoutPc, 8},
-    {0x11, 0, 13, 'h', "(left-over memory)", true, kLayoutVm}, {0x11, 0, 15, 'f', "evacuation rate (mmHg/s)", false, kLayoutVm},
-    {0x11, 0, 29, 'b', "(left-over memory)", true, kLayoutVm}, {0x11, 0, 31, 'f', "unrestricted from (mmHg)", false, kLayoutVm},
-    {0x11, 1, 0, 'b', "port mask"},
-    {0x18, -1, 0, 'b', "port mask"}, {0x18, -1, 2, 'b', "port index"}, {0x18, -1, 4, 'i', "(left-over memory)", true},
-    {0x18, -1, 8, 'i', "duration (s)"}, {0x18, -1, 18, 'f', "limit (mmHg)"}, {0x18, -1, 23, 'b', "test kind"},
-    {0x19, -1, 0, 'b', "port index"}, {0x1A, -1, 0, 'b', "port index"}, {0x1A, -1, 1, 'h', "time (s)"},
-    {0x1E, -1, 0, 'b', "port mask"},
-    {0x1E, -1, 7, 'h', "P0 interval (min)", false, kLayoutPc}, {0x1E, -1, 9, 'i', "(left-over memory)", true, kLayoutPc},
-    {0x1E, -1, 7, 'i', "(left-over memory)", true, kLayoutVm}, {0x1E, -1, 11, 'h', "P0 interval (min)", false, kLayoutVm},
-    {0x20, -1, 0, 'b', "port index"}, {0x20, -1, 5, 'f', "maximum manifold pressure (mmHg)"},
-    {0x20, -1, 10, 'h', "adsorption points"}, {0x20, -1, 12, 'h', "points"},
-    {0x20, -1, 6014, 'h', "equilibration interval (s)"}, {0x20, -1, 6016, 'f', "P/P0 for the minimum delay"},
-    {0x20, -1, 6020, 'h', "minimum equilibration delay (s)"}, {0x20, -1, 6025, 'b', "first dose on"},
-    {0x20, -1, 6026, 'f', "first dose (cm³ STP)"}, {0x20, -1, 6030, 'b', "dose limit on"},
-    {0x20, -1, 6031, 'f', "maximum volume increment (cm³ STP)"}, {0x20, -1, 6035, 'f', "relative tolerance"},
-    {0x20, -1, 6039, 'f', "absolute tolerance (mmHg)"},
-    {0x22, -1, 1, 'b', "port mask"},
-};
+QVector<Spec> specsFor(quint16 op, const QByteArray& theirs) {
+    QVector<Spec> v;
+    const quint8 used = theirs.isEmpty() ? 7 : quint8(theirs[0]) & 7;
+    auto perPort = [&](int at, int step, char t, const QString& what) {
+        for (int k = 0; k < 3; ++k)
+            v << Spec{at + step * k, t, QStringLiteral("%1, port %2").arg(what).arg(k + 1), !(used & (1 << k))};
+    };
+    switch (op) {
+    case 0x08: for (int k = 0; k < 3; ++k) v << Spec{k, 'b', QStringLiteral("port %1 state").arg(k + 1)}; break;
+    case 0x0A: for (int k = 0; k < 3; ++k) v << Spec{4 * k, 'f', QStringLiteral("mass port %1 (g)").arg(k + 1)}; break;
+    case 0x0B: v << Spec{0, 'b', "port index"} << Spec{1, 'f', "warm free space (cm³)"} << Spec{5, 'f', "cold free space (cm³)"}; break;
+    case 0x0C: v << Spec{0, 'b', "port index"} << Spec{1, 'f', "bath temperature (K)"} << Spec{5, 'f', "non-ideality (1/mmHg)"}; break;
+    case 0x0D: v << Spec{0, 'b', "port index"} << Spec{1, 'f', "P0 (mmHg)"}; break;
+    case 0x11:
+        v << Spec{0, 'b', "port mask"};
+        if (used) {   // not the P0 tube's evacuation (mask 0x10)
+            perPort(7, 4, 'f', "evacuation rate (mmHg/s)");
+            perPort(23, 4, 'f', "unrestricted from (mmHg)");
+            v << Spec{49, 'i', "evacuation time (s)"} << Spec{53, 'b', "stage"};
+        }
+        break;
+    case 0x18:
+        v << Spec{0, 'b', "port mask"};
+        perPort(4, 2, 'h', "duration (s)");
+        perPort(10, 4, 'f', "limit (mmHg)");
+        v << Spec{23, 'b', "test kind"};
+        break;
+    case 0x19: v << Spec{0, 'b', "port index"}; break;
+    case 0x1A: v << Spec{0, 'b', "port index"} << Spec{1, 'h', "time (s)"}; break;
+    case 0x1E: v << Spec{0, 'b', "port mask"}; perPort(7, 2, 'h', "P0 interval (min)"); break;
+    case 0x20:
+        v << Spec{0, 'b', "port index"} << Spec{5, 'f', "maximum manifold pressure (mmHg)"} << Spec{10, 'h', "adsorption points"}
+          << Spec{12, 'h', "points"} << Spec{6014, 'h', "equilibration interval (s)"} << Spec{6016, 'f', "P/P0 for the minimum delay"}
+          << Spec{6020, 'h', "minimum equilibration delay (s)"} << Spec{6025, 'b', "first dose on"}
+          << Spec{6026, 'f', "first dose (cm³ STP)"} << Spec{6030, 'b', "dose limit on"}
+          << Spec{6031, 'f', "maximum volume increment (cm³ STP)"} << Spec{6035, 'f', "relative tolerance"}
+          << Spec{6039, 'f', "absolute tolerance (mmHg)"};
+        break;
+    case 0x22: v << Spec{1, 'b', "port mask"}; break;
+    default: break;
+    }
+    return v;
+}
 constexpr int kTableAt = 14, kMasksAt = 4014, kTableCap = 1000, kIsoLen = 6046;
 
 int sizeOf(char t) { return t == 'b' ? 1 : t == 'h' ? 2 : 4; }
-int sizeOf(const Spec& s) { return s.type == 'x' ? s.size : sizeOf(s.type); }
 QString val(const QByteArray& d, int o, char t) {
     if (o + sizeOf(t) > d.size()) return "–";
     switch (t) {
     case 'b': return QString::number(quint8(d[o]));
     case 'h': return QString::number(qFromLittleEndian<quint16>(d.constData() + o));
     case 'i': return QString::number(qFromLittleEndian<quint32>(d.constData() + o));
-    case 'x': return QString::fromLatin1(d.mid(o, 8).toHex(' '));
     default: return QString::number(getF(d, o), 'g', 7);
     }
 }
-int variantOf(const Record& r) { return r.op == 0x11 && !r.data.isEmpty() && quint8(r.data[0]) == 0x10 ? 1 : 0; }
 
 QString ordinal(int k) {
     static const char* o[] = {"1st", "2nd", "3rd", "4th", "5th", "6th"};
@@ -113,8 +118,6 @@ QString ordinal(int k) {
 }
 
 }  // namespace
-
-QString layoutName(Layout l) { return l == kLayoutPc ? QStringLiteral("instrument PC") : QStringLiteral("virtual machine"); }
 
 QString hex(const QByteArray& b, int max) {
     QString s = QString::fromLatin1(b.left(max).toHex(' '));
@@ -183,133 +186,208 @@ quint16 calcMask(const TablePoint& p, bool topAdsorption) {
     return m;
 }
 
-QVector<Record> buildScript(const AnalysisMethod& m, double mass, int port, Layout layout) {
-    const int idx = std::clamp(port, 1, 3) - 1;
-    const quint8 bit = quint8(1 << idx);
+QString checkStart(const QVector<PortRun>& runs) {
+    if (runs.isEmpty() || runs.size() > 3) return "Choose one to three ports.";
+    int seen = 0;
+    for (const PortRun& r : runs) {
+        if (r.port < 1 || r.port > 3) return QStringLiteral("There is no port %1.").arg(r.port);
+        if (seen & (1 << r.port)) return QStringLiteral("Port %1 is chosen twice.").arg(r.port);
+        seen |= 1 << r.port;
+        const AnalysisMethod& m = r.method;
+        if (m.freeSpace != "measured" && m.freeSpace != "entered")
+            return QStringLiteral("Port %1: free space \"%2\" is not supported; choose measured or entered.").arg(r.port).arg(m.freeSpace);
+        if (m.p0Mode != "intervals" && m.p0Mode != "entered")
+            return QStringLiteral("Port %1: P0 \"%2\" is not supported; choose measured at intervals or entered.").arg(r.port).arg(m.p0Mode);
+        if (!(r.mass > 0)) return QStringLiteral("Port %1: enter the sample mass.").arg(r.port);
+        const QString bad = m.check();
+        if (!bad.isEmpty()) return QStringLiteral("Port %1: %2").arg(r.port).arg(bad);
+    }
+    // the ports share the manifold, the dewar and the P0 tube: these settings are one for all
+    const AnalysisMethod& a = runs[0].method;
+    for (const PortRun& r : runs) {
+        const AnalysisMethod& m = r.method;
+        auto differs = [&](const QString& what) {
+            return QStringLiteral("Ports %1 and %2 must have the same %3 to start together.").arg(runs[0].port).arg(r.port).arg(what);
+        };
+        if (m.gas.formula != a.gas.formula || m.gas.name != a.gas.name) return differs("adsorptive");
+        if (qAbs(m.gas.bathK - a.gas.bathK) > 1e-6) return differs("bath temperature");
+        if (qAbs(m.evacTimeH - a.evacTimeH) > 1e-9) return differs("evacuation time");
+        if (m.leakTest != a.leakTest) return differs("leak test setting");
+        if (m.freeSpace != a.freeSpace) return differs("free-space setting");
+        if (m.freeSpace == "measured") {
+            if (qAbs(m.fsEvacTimeH - a.fsEvacTimeH) > 1e-9) return differs("free-space evacuation time");
+            if (m.lowerDewar != a.lowerDewar) return differs("dewar setting");
+            if (m.outgasTest != a.outgasTest) return differs("outgas test setting");
+        }
+        if (m.p0Mode != a.p0Mode) return differs("P0 setting");
+    }
+    return {};
+}
+
+QVector<Record> buildScript(const QVector<PortRun>& runs0) {
+    QVector<PortRun> runs = runs0;
+    std::sort(runs.begin(), runs.end(), [](const PortRun& x, const PortRun& y) { return x.port < y.port; });
+    QVector<Record> r;
+    if (runs.isEmpty()) return r;
+    const AnalysisMethod& m = runs[0].method;   // the shared settings (checkStart)
+    quint8 ports = 0;
+    for (const PortRun& x : runs) ports |= portMask(x.port);
     const bool p0Tube = m.p0Mode != "entered";
     const bool measuredFs = m.freeSpace == "measured";
-    QVector<Record> r;
+    auto idx = [](const PortRun& x) { return std::clamp(x.port, 1, 3) - 1; };
     auto add = [&](quint16 op, const QByteArray& d = {}) { r << Record{op, d}; };
     float masses[3] = {1.0f, 1.0f, 1.0f};
-    masses[idx] = float(mass > 0 ? mass : 1.0);
+    for (const PortRun& x : runs) masses[idx(x)] = float(x.mass > 0 ? x.mass : 1.0);
     add(0x0A, f32s({masses[0], masses[1], masses[2]}));
     QByteArray st(3, 0);
-    st[idx] = 3;
+    for (const PortRun& x : runs) st[idx(x)] = 3;
     add(0x08, st);
-    QByteArray fs(9, 0);
-    fs[0] = char(idx);
-    putF(fs, 1, float(m.warmFs));
-    putF(fs, 5, float(m.coldFs));
-    add(0x0B, fs);
-    QByteArray gas(13, 0);
-    gas[0] = char(idx);
-    putF(gas, 1, float(m.gas.bathK));
-    putF(gas, 5, float(m.gas.nonideality));
-    add(0x0C, gas);
-    QByteArray p0(5, 0);
-    p0[0] = char(idx);
-    putF(p0, 1, float(m.p0));
-    add(0x0D, p0);
-
+    for (const PortRun& x : runs) {
+        QByteArray fs(9, 0);
+        fs[0] = char(idx(x));
+        putF(fs, 1, float(x.method.warmFs));
+        putF(fs, 5, float(x.method.coldFs));
+        add(0x0B, fs);
+        QByteArray gas(13, 0);
+        gas[0] = char(idx(x));
+        putF(gas, 1, float(x.method.gas.bathK));
+        putF(gas, 5, float(x.method.gas.nonideality));
+        add(0x0C, gas);
+    }
+    for (const PortRun& x : runs) {
+        QByteArray p0(5, 0);
+        p0[0] = char(idx(x));
+        putF(p0, 1, float(x.method.p0));
+        add(0x0D, p0);
+    }
     auto evac = [&](quint8 mask, double hours, quint8 stage) {
-        QByteArray d = tpl(layout == kLayoutPc ? kEvacTemplatePc : kEvacTemplate);
+        QByteArray d = tpl(kEvac);
         d[0] = char(mask);
-        if (layout == kLayoutPc) {
-            putF(d, 7, float(m.evacRate));
-            putF(d, 23, float(m.unrestrictedFrom));
-        } else {
-            d[13] = d[14] = 0;
-            putF(d, 15, float(m.evacRate));
-            putF(d, 31, float(m.unrestrictedFrom));
+        for (const PortRun& x : runs) {
+            putF(d, 7 + 4 * idx(x), float(x.method.evacRate));
+            // fast evacuation: unrestricted from atmospheric pressure (1000 mmHg in the start, as sent 2026-12-10)
+            putF(d, 23 + 4 * idx(x), float(x.method.fastEvac ? 1000.0 : x.method.unrestrictedFrom));
         }
         putI(d, 49, quint32(std::lround(hours * 3600)));
         d[53] = char(stage);
         add(0x11, d);
     };
-    auto test = [&](int seconds, float limit, quint8 kind) {
-        QByteArray d = tpl(kLeakTemplate);
-        d[0] = char(bit);
-        d[2] = char(idx);
-        putI(d, 8, quint32(seconds));
-        putF(d, 18, limit);
-        d[23] = char(kind);
+    auto test = [&](bool outgas) {
+        QByteArray d(28, 0);
+        d[0] = char(ports);
+        putH(d, 2, 2);
+        for (const PortRun& x : runs) {
+            putH(d, 4 + 2 * idx(x), quint16(outgas ? x.method.outgasTestS : x.method.leakTestS));
+            putF(d, 10 + 4 * idx(x), outgas ? 0.025f : 0.15f);
+        }
+        d[22] = 3;
+        d[23] = char(outgas ? 9 : 1);
+        d[24] = 8;
+        d[25] = 7;
+        d[26] = 10;
         add(0x18, d);
     };
-    evac(quint8(bit | 0x10 | (p0Tube ? 0x08 : 0)), m.evacTimeH, 2);
-    if (m.leakTest) test(m.leakTestS, 0.15f, 1);
-    if (p0Tube) add(0x1C, tpl(kFillP0Template));
+    evac(quint8(ports | 0x10 | (p0Tube ? 0x08 : 0)), m.evacTimeH, 2);
+    if (m.leakTest) test(false);
+    if (p0Tube) add(0x1C, tpl(kFillP0));
     if (measuredFs) {
-        if (p0Tube) add(0x11, tpl(kEvacP0Template));
-        QByteArray w = tpl(kWarmFsTemplate);
-        w[0] = char(idx);
-        add(0x19, w);
+        if (p0Tube) add(0x11, tpl(kEvacP0));
+        for (const PortRun& x : runs) {
+            QByteArray w = tpl(kWarmFs);
+            w[0] = char(idx(x));
+            add(0x19, w);
+        }
         add(0x09);
         add(0x0F);
-        QByteArray c(3, 0);
-        c[0] = char(idx);
-        putH(c, 1, 30);
-        add(0x1A, c);
+        for (const PortRun& x : runs) {
+            QByteArray c(3, 0);
+            c[0] = char(idx(x));
+            putH(c, 1, 30);
+            add(0x1A, c);
+        }
         add(0x09);
         if (m.lowerDewar) add(0x10);
-        evac(bit, m.fsEvacTimeH, 1);
+        evac(ports, m.fsEvacTimeH, 1);
         if (m.lowerDewar) add(0x0F);
-        if (m.outgasTest) test(m.outgasTestS, 0.025f, 9);
+        if (m.outgasTest) test(true);
     } else {
         add(0x0F);
     }
     if (p0Tube && m.p0Mode == "intervals") {
-        QByteArray d = tpl(layout == kLayoutPc ? kP0IntervalTemplatePc : kP0IntervalTemplate);
-        d[0] = char(bit);
-        putH(d, layout == kLayoutPc ? 7 : 11, quint16(m.p0IntervalMin));
+        QByteArray d = tpl(kP0Interval);
+        d[0] = char(ports);
+        for (const PortRun& x : runs) putH(d, 7 + 2 * idx(x), quint16(x.method.p0IntervalMin));
         add(0x1E, d);
     }
-    // the isotherm: header, P/P0 table, calculation masks, equilibration and dosing
-    QByteArray iso(kIsoLen, 0);
-    iso[0] = char(idx);
-    putF(iso, 5, 1050.0f);
-    const int n = std::min<int>(int(m.table.size()), kTableCap);
-    int top = -1;
-    for (int i = 0; i < n; ++i)
-        if (!m.table[i].desorption) top = i;
-    putH(iso, 10, quint16(m.adsorptionPoints()));
-    putH(iso, 12, quint16(n));
-    for (int i = 0; i < n; ++i) {
-        putF(iso, kTableAt + 4 * i, float(m.table[i].x));
-        putH(iso, kMasksAt + 2 * i, calcMask(m.table[i], i == top));
+    // the isotherms: header, P/P0 table, calculation masks, equilibration and dosing
+    for (const PortRun& x : runs) {
+        const AnalysisMethod& mm = x.method;
+        QByteArray iso(kIsoLen, 0);
+        iso[0] = char(idx(x));
+        putF(iso, 5, 1050.0f);
+        const int n = std::min<int>(int(mm.table.size()), kTableCap);
+        int top = -1;
+        for (int i = 0; i < n; ++i)
+            if (!mm.table[i].desorption) top = i;
+        putH(iso, 10, quint16(mm.adsorptionPoints()));
+        putH(iso, 12, quint16(n));
+        for (int i = 0; i < n; ++i) {
+            putF(iso, kTableAt + 4 * i, float(mm.table[i].x));
+            putH(iso, kMasksAt + 2 * i, calcMask(mm.table[i], i == top));
+        }
+        const double g = double(float(x.mass > 0 ? x.mass : 1.0));   // the mass as sent (f32), then the product rounded once
+        putH(iso, 6014, quint16(mm.equilS));
+        putF(iso, 6016, 0.995f);
+        putH(iso, 6020, quint16(mm.minDelayS));
+        iso[6025] = char(mm.firstDose ? 1 : 0);
+        putF(iso, 6026, float(mm.firstDoseAmount * g));
+        iso[6030] = char(mm.firstDose || mm.maxIncrement ? 1 : 0);   // set with the first dose in every recorded start
+        putF(iso, 6031, float(mm.maxIncrementAmount * g));
+        putF(iso, 6035, float(mm.tolRel / 100.0));
+        putF(iso, 6039, float(mm.tolAbs));
+        add(0x20, iso);
     }
-    const double g = double(float(mass > 0 ? mass : 1.0));   // the mass as sent (f32), then the product rounded once
-    putH(iso, 6014, quint16(m.equilS));
-    putF(iso, 6016, 0.995f);
-    putH(iso, 6020, quint16(m.minDelayS));
-    iso[6025] = char(m.firstDose ? 1 : 0);
-    putF(iso, 6026, float(m.firstDoseAmount * g));
-    iso[6030] = char(m.firstDose || m.maxIncrement ? 1 : 0);   // set with the first dose in every recorded start
-    putF(iso, 6031, float(m.maxIncrementAmount * g));
-    putF(iso, 6035, float(m.tolRel / 100.0));
-    putF(iso, 6039, float(m.tolAbs));
-    add(0x20, iso);
     add(0x09);
     add(0x7FF4);
     QByteArray fin(3, 0);
-    fin[idx] = 4;
+    for (const PortRun& x : runs) fin[idx(x)] = 4;
     add(0x08, fin);
-    QByteArray t = tpl(kTerminateTemplate);
-    t[1] = char(bit | (p0Tube ? 0x08 : 0));
+    QByteArray t = tpl(kTerminate);
+    t[1] = char(ports | (p0Tube ? 0x08 : 0));
     add(0x22, t);
     return r;
 }
 
-QByteArray conditionsMessage(const AnalysisMethod& m, double mass, int port, Layout layout) {
-    return QByteArray(1, char(kConditions)) + scriptBytes(buildScript(m, mass, port, layout));
+QByteArray conditionsMessage(const QVector<PortRun>& runs) {
+    return QByteArray(1, char(kConditions)) + scriptBytes(buildScript(runs));
+}
+
+QVector<Record> buildScript(const AnalysisMethod& m, double mass, int port) { return buildScript({PortRun{port, m, mass}}); }
+
+QByteArray conditionsMessage(const AnalysisMethod& m, double mass, int port) {
+    return conditionsMessage({PortRun{port, m, mass}});
 }
 
 QByteArray startMessage() { return QByteArray(1, char(kStart)); }
 
+quint8 portMask(int port) { return quint8(1 << (std::clamp(port, 1, 3) - 1)); }
+
 QByteArray portMessage(quint8 type, int port) {
     QByteArray b(3, 0);
     b[0] = char(type);
-    b[1] = char(port);
+    b[1] = char(portMask(port));
     return b;
+}
+
+QVector<int> scriptPorts(const QByteArray& msg) {
+    QVector<int> ports;
+    for (const Record& r : parseScript(msg))
+        if (r.op == 0x08 && r.data.size() == 3) {
+            for (int i = 0; i < 3; ++i)
+                if (r.data[i] == 3) ports << i + 1;
+            break;
+        }
+    return ports;
 }
 
 int ScriptCompare::differences() const {
@@ -318,10 +396,9 @@ int ScriptCompare::differences() const {
     return n;
 }
 
-ScriptCompare compareScripts(const QByteArray& oursMsg, const QByteArray& theirsMsg, Layout layout) {
+ScriptCompare compareScripts(const QByteArray& oursMsg, const QByteArray& theirsMsg) {
     const QVector<Record> a = parseScript(oursMsg), b = parseScript(theirsMsg);
     ScriptCompare c;
-    c.layout = layout;
     auto seq = [](const QVector<Record>& r) {
         QStringList s;
         for (const Record& x : r) s << (x.op == 0x7FF4 ? QStringLiteral("END") : QStringLiteral("%1").arg(x.op, 2, 16, QChar('0')).toUpper());
@@ -363,10 +440,8 @@ ScriptCompare compareScripts(const QByteArray& oursMsg, const QByteArray& theirs
             continue;
         }
         QVector<bool> named(da.size(), false);
-        const int var = variantOf(b[ib]);
-        for (const Spec& s : kSpecs) {
-            if (s.op != any.op || (s.variant >= 0 && s.variant != var) || (s.layout >= 0 && s.layout != layout)) continue;
-            const int sz = sizeOf(s);
+        for (const Spec& s : specsFor(any.op, db)) {
+            const int sz = sizeOf(s.type);
             if (s.offset + sz > da.size()) continue;
             for (int i = 0; i < sz; ++i) named[s.offset + i] = true;
             FieldDiff f{where + QStringLiteral(" +%1").arg(s.offset), s.name, val(da, s.offset, s.type), val(db, s.offset, s.type)};

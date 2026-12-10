@@ -47,15 +47,12 @@ private slots:
         for (const cmd::FieldDiff& f : c.fields)
             if (f.kind == cmd::FieldDiff::Different) found = f.name.startsWith("equilibration interval") && f.ours == "10" && f.theirs == "5";
         QVERIFY(found);
-        // the two record layouts differ only where they should
-        const cmd::ScriptCompare v = cmd::compareScripts(cmd::conditionsMessage(m, 0.05, 1, cmd::kLayoutVm),
-                                                         cmd::conditionsMessage(m, 0.05, 1, cmd::kLayoutVm), cmd::kLayoutVm);
-        QCOMPARE(v.differences(), 0);
     }
 
     void portMessages() {
         QCOMPARE(cmd::portMessage(cmd::kSkip, 1), QByteArray::fromHex("1f0100"));
-        QCOMPARE(cmd::portMessage(cmd::kCancel, 3), QByteArray::fromHex("220300"));
+        QCOMPARE(cmd::portMessage(cmd::kCancel, 3), QByteArray::fromHex("220400"));   // a bit mask: port 3 = 04
+        QCOMPARE(cmd::portMessage(cmd::kSuspend, 2), QByteArray::fromHex("200200"));
         QCOMPARE(cmd::startMessage(), QByteArray::fromHex("10"));
     }
 

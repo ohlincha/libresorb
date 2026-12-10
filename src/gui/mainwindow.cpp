@@ -1571,7 +1571,9 @@ void MainWindow::showAnalysisMethod() {
 void MainWindow::refreshAnalysisForm() {
     const AnalysisMethod m = m_anHaveEdited ? m_anEdited : AnalysisMethod::fullIsotherm();
     m_anGas->setText(QStringLiteral("%1 at %2 K").arg(m.gas.formula).arg(m.gas.bathK, 0, 'f', 1));
-    m_anFs->setText(m.freeSpace == "measured" ? QStringLiteral("Measured (helium)") : QStringLiteral("Entered %1 / %2 cm³").arg(m.warmFs).arg(m.coldFs));
+    m_anFs->setText(m.freeSpace == "measured"     ? QStringLiteral("Measured (helium)")
+                    : m.freeSpace == "calculated" ? QStringLiteral("Calculated: not available, edit the method")
+                                                  : QStringLiteral("Entered %1 / %2 cm³").arg(m.warmFs).arg(m.coldFs));
     m_anP0->setText(m.p0Mode == "intervals" ? QStringLiteral("Measured every %1 min").arg(m.p0IntervalMin) : QStringLiteral("Entered %1 mmHg").arg(m.p0));
     m_anPoints->setText(m.pointsSummary());
     m_anPoints->setWordWrap(true);
