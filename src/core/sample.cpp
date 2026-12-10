@@ -349,7 +349,11 @@ Status statusFromText(const QString& s) {
 QJsonObject Sample::toJson() const {
     QJsonArray pts, p0, trace, lg;
     for (const Point& p : points)
-        pts.append(QJsonArray{p.x, p.p, p.p0, p.n, p.t, p.desorption ? 1 : 0});
+    {
+        QJsonArray row{p.x, p.p, p.p0, p.n, p.t, p.desorption ? 1 : 0};
+        if (!std::isnan(p.dosed)) row.append(p.dosed);
+        pts.append(row);
+    }
     for (const QPointF& q : p0Readings) p0.append(QJsonArray{q.x(), q.y()});
     for (const QPointF& q : degasTrace) trace.append(QJsonArray{q.x(), q.y()});
     for (const LogEntry& e : log) lg.append(QJsonArray{iso(e.t), e.text});
@@ -371,7 +375,7 @@ QJsonObject Sample::toJson() const {
             {"analysis", QJsonObject{{"method", method.toJson()}, {"port", port}, {"start", iso(start)}, {"end", iso(end)},
                                      {"instrument", instrument}, {"free_space_warm_cm3", jnum(warmFs)},
                                      {"free_space_cold_cm3", jnum(coldFs)}, {"p0_min_mmHg", p0},
-                                     {"points_columns", "P/P0, P mmHg, P0 mmHg, quantity cm3/g STP, time min, desorption"},
+                                     {"points_columns", "P/P0, P mmHg, P0 mmHg, quantity cm3/g STP, time min, desorption[, gas dosed cm3 STP]"},
                                      {"points", pts}}},
             {"report", report.toJson()},
             {"log", lg}};
@@ -409,7 +413,8 @@ Sample Sample::fromJson(const QJsonObject& o) {
     for (const QJsonValue& v : a["p0_min_mmHg"].toArray()) s.p0Readings << QPointF(v[0].toDouble(), v[1].toDouble());
     for (const QJsonValue& v : a["points"].toArray()) {
         const QJsonArray r = v.toArray();
-        s.points.append({r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble(), r[4].toDouble(), r[5].toInt() != 0});
+        s.points.append({r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble(), r[4].toDouble(), r[5].toInt() != 0,
+                         r.size() > 6 ? r[6].toDouble() : NAN});
     }
     s.report = ReportSettings::fromJson(o["report"].toObject());
     for (const QJsonValue& v : o["log"].toArray()) s.log.append({fromIso(v[0]), v[1].toString()});

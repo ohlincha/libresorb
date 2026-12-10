@@ -53,6 +53,17 @@ public:
     virtual bool canControl() const = 0;
     virtual AnalyserState state() const = 0;
     virtual bool start(int port, const Sample& sample, QString* error) = 0;   // port 1–3
+    // true: all ports start in one go and none can be added while a run goes on (the TriStar); startPorts() then
+    // starts them together
+    virtual bool startsTogether() const { return false; }
+    virtual bool startPorts(const QVector<QPair<int, Sample>>& runs, QString* error) {
+        for (const auto& r : runs)
+            if (!start(r.first, r.second, error)) return false;
+        return true;
+    }
+    // a run on the real instrument that LibreSorb was not connected to (program closed, cable pulled): take it up
+    // again; the points it already has are not fetched again
+    virtual void adopt(int port, const Sample& sample) { Q_UNUSED(port); Q_UNUSED(sample); }
     virtual bool skip(int port, QString* error) = 0;
     virtual bool stop(int port, QString* error) = 0;
     // ends the isotherm after the points measured so far and finishes the run normally (complete, not stopped)
@@ -102,6 +113,7 @@ public:
     virtual bool skip(int station, QString* error) = 0;
     virtual bool stop(int station, QString* error) = 0;
     virtual bool clear(int station, QString* error) = 0;   // a finished station becomes free
+    virtual void adopt(int station, const Sample& sample) { Q_UNUSED(station); Q_UNUSED(sample); }   // see Analyser::adopt
     virtual void close() {}
 
 signals:

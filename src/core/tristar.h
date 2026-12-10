@@ -6,11 +6,16 @@
 // RESET is W=03E0, its answer W=03FF. Payloads over 128 bytes are compressed with a predictor (RFC 1978 style).
 // Messages over 1024 data bytes: first part = type, u32 total length, 1024 bytes; then raw 1024-byte parts.
 //
-// Monitoring sends only the link reset, the version query (channel 0, type 04) and the status poll (channel 1,
-// type 00). With control on (Administration ▸ Settings, since 0.8.2) it also sends the analysis commands the
-// manufacturer's software sends: the conditions (0F, a long compressed message), start (10), skip (1F), suspend (20),
-// resume (21) and cancel (22, then 11 and "close all valves" 01 ff 3f 00 00, as that software does). checkMessage()
-// refuses everything else (calibration, servo, single valves, the dewar on its own).
+// Monitoring sends the link reset, the version query (channel 0, type 04), the status poll (channel 1, type 00) and
+// the read-backs: a point (1E), a log entry (12) and the measured free space (15). With control on (Administration ▸
+// Settings) it also sends what the manufacturer's software sends to run an analysis (recorded 2026-12-10): the
+// calibration on connecting (0E, from the lab's calibration file), the conditions (0F, one message for all ports that
+// start), start (10), skip (1F), suspend (20), resume (21), cancel (22) and the sign-off at the end (11).
+// checkMessage() refuses everything else (single valves, the dewar on its own, servo).
+//
+// The analysis runs inside the instrument: the PC only polls, fetches the points and log entries as their counts in
+// the status grow, and signs off (11) when the instrument reports the run finished. A broken link or a closed program
+// does not stop it: LibreSorb reconnects, takes the run up again (adopt) and fetches the points it missed.
 #include "core/instruments.h"
 #include "core/portkeeper.h"
 
@@ -57,14 +62,44 @@ struct Info {          // channel 0 type 05
 };
 Info parseInfo(const QByteArray& msg);   // msg starts with the type byte 05
 
+struct PortStatus {    // one port's block in the status (40 bytes from 126, 166, 206)
+    int state = 0;       // 0 idle (or cancelled while others run), 3 running, 4 finished
+    int phase = 0;       // 0x0E isotherm, 0x0C terminating, 0x0F/1 suspended (seen; others unknown)
+    int step = 0;        // the instrument's step number (27 leak test, 18 end evacuation, …)
+    int points = 0;      // points measured so far (u16 at 264, 268, 272)
+    int adsorption = 0;  // of which adsorption points (u16 at 266, …)
+};
 struct Status {        // channel 1 type 64, 276 bytes
     unsigned valves = 0;
     float temperature = NAN, manifold = NAN, port[3] = {NAN, NAN, NAN}, servo = NAN;
-    int logCount = 0, step = 0;
+    int logCount = 0, step = 0;   // step: port 1's step number (kept for older callers)
     bool ok = false;
+    int run = 0;                  // byte 100: 0 idle, 1 running, 3 terminating, 4 finished (the PC signs off with 11)
+    PortStatus ports[3];
 };
 Status parseStatus(const QByteArray& msg);   // msg starts with the type byte 64
 QByteArray makeStatus(const Status& s);      // for tests
+
+struct PointReply {    // 72: a measured point
+    int port = 0;      // 1–3
+    int index = 0;     // 0-based
+    float p = NAN;     // mmHg
+    float dosed = NAN; // total gas dosed into the tube, cm³ STP
+    quint32 minutes = 0;
+    bool ok = false;
+};
+PointReply parsePoint(const QByteArray& msg);
+struct LogReply {      // 66: an entry of the instrument's log
+    int index = 0, a = 0, code = 0;
+    double seconds = 0;          // since the start (the instrument counts 0.01 s)
+    float values[4] = {0, 0, 0, 0};
+    bool ok = false;
+};
+LogReply parseLog(const QByteArray& msg);
+QString logText(const LogReply& l);   // "Free space measured: …" or "Instrument log entry 0x17 …"
+// The calibration the analyser needs after every connect (0E): 67 bytes from the lab's calibration file
+// (the manufacturer's .CAL / cal<serial>.dat: the block after "SUBSET1024"); empty with the reason if not found.
+QByteArray calibrationFromFile(const QString& path, QString* error);
 
 class SerialAnalyser : public Analyser {
     Q_OBJECT
@@ -73,14 +108,19 @@ public:
     ~SerialAnalyser() override;
     bool simulated() const override { return false; }
     bool canControl() const override { return m_control; }
+    bool startsTogether() const override { return true; }
     void setControl(bool on);   // off: each command is built, logged (shadow) and refused
+    // the 67-byte calibration block sent after each connect (control on); empty: none, starts are refused
+    void setCalibration(const QByteArray& block);
     AnalyserState state() const override { return m_st; }
     bool start(int port, const Sample& sample, QString* error) override;
+    bool startPorts(const QVector<QPair<int, Sample>>& runs, QString* error) override;
     bool skip(int port, QString* error) override;
     bool stop(int port, QString* error) override;
     bool finish(int port, QString* error) override;
     bool pause(int port, QString* error) override;
     bool resume(int port, QString* error) override;
+    void adopt(int port, const Sample& sample) override;
     void close() override;
     bool open(QString* error);
 
@@ -89,13 +129,15 @@ signals:
     void shadow(const QString& what, const QByteArray& message);   // built, not sent
 
 private:
-    bool refuse(QString* error);
     void sendRaw(quint16 w, const QByteArray& payload = {});
     bool sendMessage(int channel, const QByteArray& msg);
     void reset();
     void onRead();
     void onFrame(const Frame& f);
     void onMessage(int channel, const QByteArray& msg);
+    void onStatus(const Status& s);
+    void onPoint(const PointReply& r);
+    void nextQuery();
     void tick();
     PortKeeper* m_keep = nullptr;
     QSerialPort* m_port = nullptr;   // m_keep's
@@ -105,20 +147,36 @@ private:
     void lostLink(const QString& note);
     QTimer m_timer;
     int m_ns = 0, m_nr = 30;
-    enum class Stage { Reset, Info, Poll, Halted } m_stage = Stage::Reset;
+    enum class Stage { Reset, Info, Calibration, Poll, Halted } m_stage = Stage::Reset;
     int m_tries = 0;
     qint64 m_lastSent = 0, m_lastHeard = 0;
     struct Partial { quint8 type; QByteArray data; quint32 total; };
     QMap<int, Partial> m_partial;
     AnalyserState m_st;
     bool m_control = false;
+    QByteArray m_calibration;
+    bool m_calibrated = false;       // 0E sent and answered since the link was (re)established
     bool controlReady(QString* error) const;
     bool runningOn(int port, QString* error) const;
-    // a run LibreSorb started: the instrument's step number is shown until the run's data can be read back
-    struct Run { bool active = false; bool seenStep = false; QString sampleId, sampleName; QStringList steps; };
+    // a run LibreSorb started or took up again: what it needs to fetch and compute the points
+    struct Run {
+        bool active = false, seen = false, cancelled = false, fsLog = false;
+        QString sampleId, sampleName;
+        QStringList steps;
+        AnalysisMethod method;
+        double mass = NAN;
+        int fetched = 0;             // points received
+        double warm = NAN, cold = NAN;
+        bool p0Noted = false;
+    };
     Run m_run[kPorts];
-    int m_lastStep = 0;
-    bool m_statusSeen = false;       // a status read since the link was (re)established: m_lastStep is current
+    Status m_last;
+    bool m_statusSeen = false;       // a status read since the link was (re)established
+    int m_logFetched = -1;           // log entries read (-1: not known yet: the old ones are not read)
+    QByteArray m_query;              // the read-back waiting for its answer (1E, 12, 15), empty: none
+    qint64 m_queryAt = 0;
+    bool m_signedOff = false;        // 11 sent for the run that finished
+    void finishRun(int port, bool complete, const QString& text);
 };
 
 }  // namespace sorb::tristar

@@ -8,5 +8,8 @@ namespace sorb::smp {
 
 bool read(const QString& path, Sample* sample, QString* error);
 bool parse(const QByteArray& data, Sample* sample, QString* error);   // the file name is not set
+// The quantity adsorbed (cm³/g STP) from the pressure P (mmHg) and the gas dosed into the tube (cm³ STP): the free space
+// (warm and cold, cm³) at P with the non-ideality correction, as the manufacturer's reports (checked against them)
+double quantityAdsorbed(double p, double dosed, double warm, double cold, double bathK, double nonideality, double mass);
 
 }  // namespace sorb::smp

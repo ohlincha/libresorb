@@ -81,7 +81,10 @@ private slots:
         QVERIFY(tristar::checkMessage(0, 0x04, nullptr));
         QVERIFY(tristar::checkMessage(1, 0x00, nullptr));
         QString why;
-        for (quint8 t : {0x01, 0x02, 0x03, 0x07, 0x0E, 0x0F, 0x10, 0x12, 0x1F, 0x20, 0x22}) QVERIFY(!tristar::checkMessage(1, t, &why));
+        for (quint8 t : {0x00, 0x12, 0x15, 0x1E}) QVERIFY(tristar::checkMessage(1, t, nullptr));   // status and read-backs
+        for (quint8 t : {0x01, 0x02, 0x03, 0x07, 0x0E, 0x0F, 0x10, 0x11, 0x1F, 0x20, 0x22}) QVERIFY(!tristar::checkMessage(1, t, &why));
+        for (quint8 t : {0x0E, 0x0F, 0x10, 0x11, 0x1F, 0x20, 0x21, 0x22}) QVERIFY(tristar::checkMessage(1, t, nullptr, true));
+        for (quint8 t : {0x01, 0x02, 0x03, 0x07}) QVERIFY(!tristar::checkMessage(1, t, nullptr, true));   // valves, servo, dewar
         for (quint8 t : {0x00, 0x02, 0x06, 0x08, 0x0A}) QVERIFY(!tristar::checkMessage(0, t, &why));
         QVERIFY(why.startsWith("refused"));
     }
