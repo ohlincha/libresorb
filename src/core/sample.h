@@ -121,6 +121,7 @@ struct Point {
     double n = 0;      // cm³/g STP
     double t = 0;      // minutes from the start
     bool desorption = false;
+    double dosed = NAN; // total gas dosed into the tube, cm³ STP, as the instrument reports it (real runs)
 };
 
 struct LogEntry {

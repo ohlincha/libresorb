@@ -2,6 +2,11 @@
 // silence, recovers when the degasser answers again, and reconnects after the cable is pulled and plugged back.
 #include "core/smartprep.h"
 #include "core/tristar.h"
+#include "core/commands.h"
+#include "core/smp.h"
+
+#include <QtEndian>
+#include <cstring>
 
 #include <QProcess>
 #include <QSerialPort>
@@ -57,14 +62,28 @@ public:
 
 
 // a TriStar link layer: answers link resets, the version request and status polls; can go silent, restart (ask for
-// a reset itself) or send corrupted frames
+// a reset itself) or send corrupted frames. It also plays a run the way the instrument did on 2026-12-10: takes the
+// calibration (0E → 65) and the conditions (0F, long and compressed) and start (10), counts points and log entries
+// in the status, answers the read-backs (1E → 72, 12 → 66, 15 → 69), cancels ports (22 <mask>) and waits for the
+// sign-off (11) when finished (status byte 100 = 4).
 class FakeTriStar : public QObject {
 public:
     bool answer = true;
-    int step = 0;                    // the instrument's step number (0: no analysis)
+    int step = 0;                    // port 1's step number
+    int run = 0;                     // status byte 100
+    int state[3] = {0, 0, 0};
+    struct Pt { float p, q; quint32 min; };
+    QVector<Pt> pts[3];
+    struct Log { quint16 a, code; float v[4]; };
+    QVector<Log> log;
+    float warm[3] = {7.5f, 7.6f, 7.7f}, cold[3] = {23.0f, 23.5f, 24.0f};
+    QByteArray calibration, conditions;
+    QVector<QByteArray> received;    // every whole message from the PC on channel 1, but status polls
     QSerialPort port;
     tristar::Deframer deframer;
     int ns = 0, nr = 30;
+    QMap<int, QPair<quint8, QByteArray>> partial;
+    quint32 partialTotal = 0;
     explicit FakeTriStar(const QString& path) {
         port.setPortName(path);
         port.setBaudRate(19200);
@@ -79,27 +98,108 @@ public:
                 }
                 if (f.payload.isEmpty()) continue;
                 nr = f.ns;
-                if (f.channel == 0 && quint8(f.payload[0]) == 0x04) {
-                    QByteArray info(1 + 81, 0);
-                    info[0] = 0x05;
-                    info[1] = 1;   // ready
-                    info[2] = 1;   // application
-                    info.replace(1 + 49, 5, "V6.06");
-                    send(0, info);
-                } else if (f.channel == 1 && quint8(f.payload[0]) == 0x00) {
-                    tristar::Status st;
-                    st.temperature = 27.5f, st.manifold = 0.01f;
-                    for (float& p : st.port) p = 0.01f;
-                    st.servo = 0;
-                    st.step = step;
-                    send(1, tristar::makeStatus(st));
+                QByteArray m = f.payload;
+                if (partial.contains(f.channel)) {
+                    auto& pp = partial[f.channel];
+                    pp.second += m;
+                    if (quint32(pp.second.size()) < partialTotal) continue;
+                    m = QByteArray(1, char(pp.first)) + pp.second;
+                    partial.remove(f.channel);
+                } else if (m.size() == 1029 && qFromLittleEndian<quint32>(m.constData() + 1) > 1024) {
+                    partialTotal = qFromLittleEndian<quint32>(m.constData() + 1);
+                    partial[f.channel] = {quint8(m[0]), m.mid(5)};
+                    continue;
                 }
+                handle(f.channel, m);
             }
         });
     }
+    void handle(int channel, const QByteArray& m) {
+        const quint8 t = quint8(m[0]);
+        if (channel == 0 && t == 0x04) {
+            QByteArray info(1 + 81, 0);
+            info[0] = 0x05;
+            info[1] = 1;   // ready
+            info[2] = 1;   // application
+            info.replace(1 + 49, 5, "V6.06");
+            send(0, info);
+            return;
+        }
+        if (channel != 1) return;
+        if (t != 0x00) received << m;
+        if (t == 0x00) {
+            tristar::Status st;
+            st.temperature = 27.5f, st.manifold = 0.01f;
+            for (float& p : st.port) p = 0.01f;
+            st.servo = 0;
+            st.step = step;
+            st.run = run;
+            st.logCount = int(log.size());
+            for (int i = 0; i < 3; ++i) {
+                st.ports[i].state = state[i];
+                st.ports[i].phase = state[i] == 3 && !pts[i].isEmpty() ? 0x0E : 0;
+                st.ports[i].points = int(pts[i].size());
+            }
+            send(1, tristar::makeStatus(st));
+        } else if (t == 0x0E) {
+            calibration = m.mid(1);
+            send(1, QByteArray(1, 0x65));
+        } else if (t == 0x0F) {
+            conditions = m;
+        } else if (t == 0x10) {
+            run = 1;
+            for (int p : cmd::scriptPorts(conditions)) state[p - 1] = 3;
+        } else if (t == 0x1E && m.size() == 4) {
+            const int i = quint8(m[1]), n = qFromLittleEndian<quint16>(m.constData() + 2);
+            if (i > 2 || n >= pts[i].size()) return;
+            QByteArray r(16, 0);
+            r[0] = 0x72;
+            r[1] = char(i);
+            qToLittleEndian(quint16(n), r.data() + 2);
+            std::memcpy(r.data() + 4, &pts[i][n].p, 4);
+            std::memcpy(r.data() + 8, &pts[i][n].q, 4);
+            qToLittleEndian(pts[i][n].min, r.data() + 12);
+            send(1, r);
+        } else if (t == 0x12 && m.size() == 3) {
+            const int n = qFromLittleEndian<quint16>(m.constData() + 1);
+            if (n >= log.size()) return;
+            QByteArray r(27, 0);
+            r[0] = 0x66;
+            qToLittleEndian(quint16(n), r.data() + 1);
+            qToLittleEndian(log[n].a, r.data() + 3);
+            qToLittleEndian(log[n].code, r.data() + 5);
+            std::memcpy(r.data() + 11, log[n].v, 16);
+            send(1, r);
+        } else if (t == 0x15 && m.size() == 2) {
+            const int i = quint8(m[1]);
+            QByteArray r(14, 0);
+            r[0] = 0x69;
+            r[1] = char(i);
+            std::memcpy(r.data() + 2, &warm[i], 4);
+            std::memcpy(r.data() + 8, &cold[i], 4);
+            send(1, r);
+        } else if (t == 0x22 && m.size() == 3) {
+            const int mask = quint8(m[1]);
+            for (int i = 0; i < 3; ++i)
+                if (mask & (1 << i)) state[i] = 0;
+            log << Log{7, 0x11, {0, 0, 0, 0}};
+            if (!state[0] && !state[1] && !state[2]) finishAll();
+        } else if (t == 0x11) {
+            run = 0;
+            for (int i = 0; i < 3; ++i) state[i] = 0, pts[i].clear();
+        }
+    }
+    void finishAll() {
+        run = 4;
+        for (int i = 0; i < 3; ++i)
+            if (state[i] == 3) state[i] = 4;
+    }
     void send(int channel, const QByteArray& msg) {
-        port.write(tristar::frame(tristar::word(channel, ns, nr), msg));
-        ns = (ns + 1) % 31;
+        const auto parts = tristar::messageParts(msg);
+        for (const auto& p : parts) {
+            port.write(tristar::frame(tristar::word(channel, ns, nr, p.first), p.second));
+            ns = (ns + 1) % 31;
+        }
     }
     void restart() {   // power-cycled: asks the PC for a link reset
         ns = 0, nr = 30;
@@ -215,15 +315,85 @@ private slots:
         QVERIFY(!a.skip(1, &e));                         // nothing running
         QVERIFY2(e.contains("Nothing is running"), qPrintable(e));
         dev->step = 12;
-        QTest::qWait(1500);                              // a status with the step
+        dev->run = 1;
+        dev->state[0] = 3;
+        QTest::qWait(1500);                              // a status with a run
         Sample s;
         s.id = "s1";
         s.name = "alumina";
         s.massBefore = 0.15;
+        s.method = AnalysisMethod::betSixPoint();
         QVERIFY(!a.start(2, s, &e));
         QVERIFY2(e.contains("already running"), qPrintable(e));
         QVERIFY(!a.stop(4, &e));
         QVERIFY2(e.contains("no port 4"), qPrintable(e));
+        a.close();
+        delete dev;
+        pull(c);
+    }
+
+    // A run on ports 1 and 3 started together, as the manufacturer's software does it: calibration on connecting, one
+    // start message, the free space and points read back as their counts grow, port 3 cancelled (bit mask 04) while
+    // port 1 goes on, the sign-off (11) once the instrument reports the end, and the quantity adsorbed computed here
+    void triStarRun() {
+        QProcess* c = cable();
+        auto* dev = new FakeTriStar(m_dir.filePath("b"));
+        QVERIFY(dev->open());
+        tristar::SerialAnalyser a(m_dir.filePath("a"));
+        a.setControl(true);
+        QByteArray cal(67, 0);
+        for (int i = 0; i < 67; ++i) cal[i] = char(i * 7);
+        a.setCalibration(cal);
+        QString e;
+        QVERIFY2(a.open(&e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(a.state().connected, 8000);
+        QTRY_COMPARE_WITH_TIMEOUT(dev->calibration, cal, 5000);
+        QTest::qWait(1200);
+        Sample s1, s3;
+        s1.id = "s1", s1.name = "alumina", s1.massBefore = 0.2;
+        s3.id = "s3", s3.name = "silica", s3.massBefore = 0.1;
+        AnalysisMethod m = AnalysisMethod::betSixPoint();
+        m.table = {TablePoint{0.1, false, {}, 0}, TablePoint{0.2, false, {}, 0}};
+        m.p0Mode = "entered";
+        m.p0 = 750;
+        s1.method = s3.method = m;
+        QSignalSpy points(&a, &Analyser::pointMeasured), ended(&a, &Analyser::finished);
+        QVERIFY2(a.startPorts({{1, s1}, {3, s3}}, &e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(dev->run, 1, 5000);
+        QCOMPARE(cmd::scriptPorts(dev->conditions), (QVector<int>{1, 3}));
+        QCOMPARE(dev->conditions, cmd::conditionsMessage({cmd::PortRun{1, m, 0.2}, cmd::PortRun{3, m, 0.1}}));
+        QVERIFY(!a.start(2, s1, &e));                   // no port can be added to a running analysis
+        QVERIFY2(e.contains("already running"), qPrintable(e));
+        // free space measured, then a point on each port
+        dev->log << FakeTriStar::Log{1, 0x0F, {1, 0, 0, 0}};
+        dev->pts[0] << FakeTriStar::Pt{75.0f, 3.0f, 40};
+        dev->pts[2] << FakeTriStar::Pt{76.0f, 2.0f, 41};
+        QTRY_COMPARE_WITH_TIMEOUT(points.count(), 2, 8000);
+        for (const QList<QVariant>& p : points) {
+            const int port = p.at(0).toInt();
+            const Point pt = p.at(1).value<Point>();
+            const int i = port - 1;
+            const double expect = smp::quantityAdsorbed(pt.p, pt.dosed, dev->warm[i], dev->cold[i], m.gas.bathK, m.gas.nonideality,
+                                                         port == 1 ? 0.2 : 0.1);
+            QVERIFY(qAbs(pt.n - expect) < 1e-9);
+            QVERIFY(qAbs(pt.x - pt.p / 750.0) < 1e-9);
+        }
+        // stop port 3: 22 04, the port goes idle while port 1 continues
+        QVERIFY2(a.stop(3, &e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(dev->received.contains(QByteArray::fromHex("220400")), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 1, 5000);
+        QCOMPARE(ended.at(0).at(0).toInt(), 3);
+        QCOMPARE(ended.at(0).at(1).toBool(), false);
+        // port 1's second point, then the instrument finishes: the point is fetched before the sign-off
+        dev->pts[0] << FakeTriStar::Pt{150.0f, 3.5f, 55};
+        dev->finishAll();
+        QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 2, 8000);
+        QCOMPARE(points.count(), 3);
+        QCOMPARE(ended.at(1).at(0).toInt(), 1);
+        QCOMPARE(ended.at(1).at(1).toBool(), true);     // all points of the table
+        QTRY_COMPARE_WITH_TIMEOUT(dev->run, 0, 3000);   // signed off
+        QVERIFY(dev->received.contains(QByteArray(1, 0x11)));
+        QVERIFY(!dev->received.contains(QByteArray::fromHex("01ff3f0000")));   // no valve commands
         a.close();
         delete dev;
         pull(c);

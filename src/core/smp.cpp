@@ -244,12 +244,12 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
         for (int i = 0; i < pts.size(); ++i) {
             const Rec& r = pts[i];
             if (!(r.p > 0 && r.p < 2000) || !(mass > 0) || !fsOk) continue;
-            const double vabt = (o.coldFs - o.warmFs) / (1 - T / 298.0);
             Point p;
             p.x = r.x;
             p.p = r.p;
             p.p0 = r.x > 0 ? r.p / r.x : NAN;
-            p.n = (r.q - r.p / 760.0 * (o.coldFs + r.p * vabt * C)) / mass;
+            p.n = quantityAdsorbed(r.p, r.q, o.warmFs, o.coldFs, T, C, mass);
+            p.dosed = r.q;
             p.t = r.t;
             p.desorption = i > top;
             o.points << p;
@@ -271,6 +271,14 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
     o.status = Status::Imported;
     if (o.points.isEmpty()) o.note("Imported without measured points");
     return true;
+}
+
+double quantityAdsorbed(double p, double dosed, double warm, double cold, double bathK, double nonideality, double mass) {
+    if (!(mass > 0) || std::isnan(warm) || std::isnan(cold)) return NAN;
+    const double T = bathK > 0 ? bathK : 77.3;
+    const double C = std::isnan(nonideality) ? 0 : nonideality;
+    const double vabt = (cold - warm) / (1 - T / 298.0);
+    return (dosed - p / 760.0 * (cold + p * vabt * C)) / mass;
 }
 
 bool read(const QString& path, Sample* s, QString* error) {
