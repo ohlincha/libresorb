@@ -159,6 +159,7 @@ bool SerialDegasser::start(int station, const Sample& sample, QString* error) {
     Prog& p = m_prog[station - 1];
     p = Prog();
     p.active = true;
+    p.command = c;
     p.sampleId = sample.id;
     p.sampleName = sample.name;
     p.start = QDateTime::currentMSecsSinceEpoch();
@@ -249,6 +250,10 @@ bool SerialDegasser::setGas(int station, bool open, QString* error) {
         if (error) *error = !m_st.connected ? QStringLiteral("The SmartPrep is not connected.") : QStringLiteral("There is no such station.");
         return false;
     }
+    if (m_prog[station - 1].active || m_st.stations[station - 1].busy()) {   // the degas sets its own gas flow
+        if (error) *error = QStringLiteral("Station %1 is degassing.").arg(station);
+        return false;
+    }
     m_queue << c;
     emit message(QStringLiteral("SmartPrep: gas flow %1 on station %2").arg(open ? "on" : "off").arg(station), false);
     return true;
@@ -308,6 +313,8 @@ void SerialDegasser::send(const QByteArray& c) {
     }
     if (!m_port->isOpen()) return;
     const QByteArray f = frame('0', c);
+    if (c.startsWith("DEG") && c.size() > 3 && c[3] >= '0' && c[3] < '0' + kStations && m_prog[c[3] - '0'].command == c)
+        m_prog[c[3] - '0'].sentAt = QDateTime::currentMSecsSinceEpoch();
     m_pending = c;
     m_port->write(f);
     emit traffic(true, f);
@@ -354,7 +361,7 @@ void SerialDegasser::onRead() {
             parseVersions(body, &boot, &app);
             m_st.firmware = app.isEmpty() ? "boot " + boot : app;
             // switched on, its program not started: start it as the manufacturer's software does, then ask again
-            if (app.isEmpty() && QDateTime::currentMSecsSinceEpoch() - m_exeAt > 15000) {
+            if (!boot.isEmpty() && app.isEmpty() && QDateTime::currentMSecsSinceEpoch() - m_exeAt > 15000) {   // not on a garbled answer
                 m_exeAt = QDateTime::currentMSecsSinceEpoch();
                 m_queue.prepend("EXE");
                 emit message("SmartPrep: starting its program (EXE)", false);
@@ -384,18 +391,31 @@ void SerialDegasser::onRead() {
                 if (g.active && r.mode == 'F' && !g.cancel) {   // ran to its end
                     g.active = false;
                     g.ended = StationPhase::Done;
-                    s.phase = StationPhase::Done;
+                    s.phase = ph == StationPhase::Free ? StationPhase::Done : ph;   // cooling still shown as such
                     emit finished(i + 1, true, "Degas complete");
                     continue;
                 }
                 if (g.active && g.adopted && !g.seenHeating && r.heater == 'I') {   // ended while LibreSorb was away
+                    // no end flag to go by (it shows for one poll): the programme's length, unless the flag says
+                    // it was cancelled (K)
                     const double ran = (QDateTime::currentMSecsSinceEpoch() - g.start) / 60000.0;
-                    const bool complete = std::isfinite(g.plannedMin) && ran >= g.plannedMin;
+                    const bool complete = std::isfinite(g.plannedMin) && ran >= g.plannedMin && r.mode != 'K';
                     g.active = false;
                     g.ended = complete ? StationPhase::Done : StationPhase::Stopped;
                     s.phase = g.ended;
                     emit finished(i + 1, complete, complete ? "Degas complete (it ended while LibreSorb was disconnected)"
                                                             : "Degas ended while LibreSorb was disconnected");
+                    continue;
+                }
+                // a start that never reached the degasser (dropped with the link, or lost on the line): the station
+                // stays idle; it is not left "in use" for ever
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                if (g.active && !g.adopted && !g.seenHeating && !g.cancel && r.heater == 'I' && r.mode != 'S' &&
+                    !m_queue.contains(g.command) && m_pending != g.command && (!g.sentAt || now - g.sentAt > 30000)) {
+                    g.active = false;
+                    g.ended = StationPhase::Free;
+                    s.phase = StationPhase::Free;
+                    emit finished(i + 1, false, "The degas did not start (the start did not reach the SmartPrep)");
                     continue;
                 }
                 if (!g.active) {

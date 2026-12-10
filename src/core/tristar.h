@@ -21,6 +21,7 @@
 
 #include <QByteArray>
 #include <QTimer>
+#include <functional>
 
 class QSerialPort;
 
@@ -112,6 +113,9 @@ public:
     void setControl(bool on);   // off: each command is built, logged (shadow) and refused
     // the 67-byte calibration block sent after each connect (control on); empty: none, starts are refused
     void setCalibration(const QByteArray& block);
+    // asked before the sign-off (11) that frees the instrument's copy of the points: false holds it (the points are
+    // not all saved on the PC yet); asked again at every status
+    void setSignOffGate(std::function<bool()> gate) { m_signOffGate = std::move(gate); }
     AnalyserState state() const override { return m_st; }
     bool start(int port, const Sample& sample, QString* error) override;
     bool startPorts(const QVector<QPair<int, Sample>>& runs, QString* error) override;
@@ -160,7 +164,10 @@ private:
     bool runningOn(int port, QString* error) const;
     // a run LibreSorb started or took up again: what it needs to fetch and compute the points
     struct Run {
-        bool active = false, seen = false, cancelled = false, fsLog = false;
+        bool active = false, seen = false, cancelled = false;
+        bool adopted = false;        // taken up again after a reconnection (not started in this connection)
+        qint64 startedAt = 0;        // the start was sent (ms); an idle status within kStartGrace is not the end
+        qint64 fsRetryAt = 0;        // a free space read back unusable: asked again from then
         QString sampleId, sampleName;
         QStringList steps;
         AnalysisMethod method;
@@ -175,7 +182,10 @@ private:
     int m_logFetched = -1;           // log entries read (-1: not known yet: the old ones are not read)
     QByteArray m_query;              // the read-back waiting for its answer (1E, 12, 15), empty: none
     qint64 m_queryAt = 0;
-    bool m_signedOff = false;        // 11 sent for the run that finished
+    bool m_ownRun = false;           // the instrument's run is one LibreSorb started or took up (11 is ours to send)
+    qint64 m_signOffAt = 0;          // 11 sent (ms); sent again if the instrument still shows the end later
+    std::function<bool()> m_signOffGate;
+    void sendCalibration();
     void finishRun(int port, bool complete, const QString& text);
 };
 

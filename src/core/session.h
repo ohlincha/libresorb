@@ -6,6 +6,7 @@
 #include "core/sample.h"
 
 #include <QHash>
+#include <QSet>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
@@ -95,7 +96,9 @@ private:
     bool openTraffic();
     void onShadow(const QString& device, const QString& what, const QByteArray& message);
     Sample* live(const QString& id);
-    void persist(const QString& id);
+    bool persist(const QString& id);
+    bool saveUnsaved();                     // saves again the live samples whose last save failed; true: all saved
+    QSet<QString> m_unsaved;                // live samples whose last save failed (the instrument keeps its copy)
     void closeStaleRuns();   // samples left running by a closed program: taken up again on the real instruments
 
     QString m_root, m_user, m_slug;

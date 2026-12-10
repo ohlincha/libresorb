@@ -199,6 +199,8 @@ QString checkStart(const QVector<PortRun>& runs) {
         if (m.p0Mode != "intervals" && m.p0Mode != "entered")
             return QStringLiteral("Port %1: P0 \"%2\" is not supported; choose measured at intervals or entered.").arg(r.port).arg(m.p0Mode);
         if (!(r.mass > 0)) return QStringLiteral("Port %1: enter the sample mass.").arg(r.port);
+        if (r.method.table.size() > kTableCap)
+            return QStringLiteral("Port %1: at most %2 points in the pressure table.").arg(r.port).arg(kTableCap);
         const QString bad = m.check();
         if (!bad.isEmpty()) return QStringLiteral("Port %1: %2").arg(r.port).arg(bad);
     }

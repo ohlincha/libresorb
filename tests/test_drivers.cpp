@@ -77,6 +77,18 @@ private slots:
         QCOMPARE(i.application, QString("APP 6.06x"));
     }
 
+    void statusLogCount() {   // u16 at 124: the 256th log entry does not wrap to 0
+        tristar::Status st;
+        st.logCount = 300;
+        st.ports[1].points = 7;
+        st.ports[1].adsorption = 5;
+        const tristar::Status back = tristar::parseStatus(tristar::makeStatus(st));
+        QVERIFY(back.ok);
+        QCOMPARE(back.logCount, 300);
+        QCOMPARE(back.ports[1].points, 7);
+        QCOMPARE(back.ports[1].adsorption, 5);
+    }
+
     void tristarAllowlist() {
         QVERIFY(tristar::checkMessage(0, 0x04, nullptr));
         QVERIFY(tristar::checkMessage(1, 0x00, nullptr));

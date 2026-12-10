@@ -169,7 +169,10 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     connect(m_session, &Session::sampleChanged, this, [this](const QString& id) {
         if (m_res.id == id && m_stack->currentIndex() == 1 && m_views->currentIndex() == 2) refreshResult();
     });
-    connect(m_session, &Session::instrumentsChanged, this, &MainWindow::refresh);
+    connect(m_session, &Session::instrumentsChanged, this, [this] {
+        m_ready.clear();   // loaded ports belong to the connection they were loaded on
+        refresh();
+    });
     connect(m_session, &Session::message, this, [this](const QString& t, bool err) {
         statusBar()->showMessage(t, err ? 15000 : 6000);
     });
@@ -252,11 +255,12 @@ void MainWindow::buildMenus() {
     });
     // a free degas station: gas flow and a held temperature (the station selected on the Degas page)
     QMenu* station = inst->addMenu("Degas station");
+    m_stationMenu = station;
     station->addAction("Gas flow on", this, [this] { stationGas(true); });
     station->addAction("Gas flow off", this, [this] { stationGas(false); });
     station->addAction("Heat to…", this, [this] {
         Degasser* d = m_session->degasser();
-        if (!d) return;
+        if (!d || !m_signedIn) return;
         bool ok = false;
         const int t = QInputDialog::getInt(this, "Degas station", QStringLiteral("Station %1: hold at (°C)").arg(m_station + 1), 100, 20, 400, 5, &ok);
         QString e;
@@ -264,6 +268,7 @@ void MainWindow::buildMenus() {
     });
     station->addAction("Heater off", this, [this] {
         QString e;
+        if (!m_signedIn) return;
         if (Degasser* d = m_session->degasser(); d && !d->setTemperature(m_station + 1, 20, &e)) QMessageBox::warning(this, "Degas station", e);
     });
     QMenu* methods = menuBar()->addMenu("&Methods");
@@ -1277,6 +1282,7 @@ void MainWindow::refreshHeader() {
     m_userChip->setVisible(m_signedIn && !m_session->userName().isEmpty());
     m_userChip->setText(m_session->isAdmin() ? QStringLiteral("Admin") : m_session->userName());
     for (QAbstractButton* b : m_viewGroup->buttons()) b->setEnabled(m_stack->currentIndex() == 1);
+    if (m_stationMenu) m_stationMenu->setEnabled(m_signedIn);
     if (a) {
         const AnalyserState s = a->state();
         m_status1->setText(QStringLiteral("Manifold %1 mmHg · %2 °C").arg(num(s.manifold, 2), num(s.temperature, 1)));
@@ -1435,9 +1441,10 @@ void MainWindow::refreshAnalysis() {
         if (p.phase == Phase::Adsorption || p.phase == Phase::Desorption)
             setBadge(m_ptBadge[i], QStringLiteral("Point %1 of %2").arg(p.point).arg(p.total), "now");
         else if (p.busy()) setBadge(m_ptBadge[i], phaseText(p.phase), "now");
+        else if (m_ready.contains(i + 1)) setBadge(m_ptBadge[i], "Loaded", "now");
         else if (p.phase == Phase::Done) setBadge(m_ptBadge[i], "Complete", "ok");
         else if (p.phase == Phase::Stopped) setBadge(m_ptBadge[i], "Stopped", "stop");
-        else if (m_ready.contains(i + 1)) setBadge(m_ptBadge[i], "Loaded", "now");
+        else if (p.elsewhere) setBadge(m_ptBadge[i], "In use", "now");
         else setBadge(m_ptBadge[i], "Free", "");
         if (m_ready.contains(i + 1) && !p.busy()) m_ptTitle[i]->setText(QStringLiteral("%1 · %2").arg(i + 1).arg(m_ready[i + 1].name));
         QString text = m_ready.contains(i + 1) && !p.busy() ? QStringLiteral("Starts with the other loaded ports") : p.busy() ? p.step : p.phase == Phase::Idle ? (p.step.isEmpty() ? QStringLiteral("Choose a degassed sample") : p.step) : QString();
@@ -1509,6 +1516,9 @@ void MainWindow::refreshAnalysis() {
                     const bool degassed = s.status == Status::Degassed;
                     const bool candidate = degassed || s.status == Status::New || s.status == Status::Stopped;
                     if (!candidate || degassed != (pass == 0)) continue;
+                    bool loaded = false;   // on another port already, waiting to start
+                    for (auto it = m_ready.begin(); it != m_ready.end(); ++it) loaded |= it.key() != m_port + 1 && it.value().id == s.id;
+                    if (loaded) continue;
                     m_anSample->addItem(QStringLiteral("%1 · %2").arg(s.name, degassed ? QStringLiteral("degassed") : statusText(s.status).toLower()), s.id);
                 }
             m_anSample->addItem("New sample (degassed elsewhere)", QStringLiteral("new"));
@@ -2347,6 +2357,7 @@ void MainWindow::startDegas() {
 }
 
 void MainWindow::stationGas(bool open) {
+    if (!m_signedIn) return;   // not from the sign-in page
     QString e;
     if (Degasser* d = m_session->degasser(); d && !d->setGas(m_station + 1, open, &e)) QMessageBox::warning(this, "Degas station", e);
 }
@@ -2394,15 +2405,16 @@ void MainWindow::startAnalysis() {
         QStringList names;
         for (int p : m_ready.keys()) names << QString::number(p);
         const QString which = (m_ready.size() == 1 ? "port " : "ports ") + names.join(m_ready.size() == 2 ? " and " : ", ");
-        if (free) {
+        {   // always asked, also with every port loaded: Cancel unloads this port
             QMessageBox q(QMessageBox::Question, "Analysis",
-                          "All ports start together, and no port can be added once the analysis runs. Load another port "
-                          "first, or start now?", QMessageBox::NoButton, this);
+                          free ? "All ports start together, and no port can be added once the analysis runs. Load another "
+                                 "port first, or start now?"
+                               : "All ports start together. Start now?", QMessageBox::NoButton, this);
             auto* go = q.addButton("Start " + which, QMessageBox::AcceptRole);
-            auto* more = q.addButton("Load another port", QMessageBox::ActionRole);
+            QAbstractButton* more = free ? q.addButton("Load another port", QMessageBox::ActionRole) : nullptr;
             q.addButton(QMessageBox::Cancel);
             q.exec();
-            if (q.clickedButton() == more) {
+            if (more && q.clickedButton() == more) {
                 for (int i = 0; i < kPorts; ++i)
                     if (!m_ready.contains(i + 1)) {
                         selectPort(i);
@@ -2425,7 +2437,9 @@ void MainWindow::startAnalysis() {
         int k = 0;
         for (auto it = m_ready.begin(); it != m_ready.end(); ++it) runs << qMakePair(&keep[k++], it.key());
         if (!m_session->startAnalyses(runs, &e)) {
+            m_ready.remove(m_port + 1);   // unloaded, to be corrected and loaded again; the other ports stay loaded
             QMessageBox::warning(this, "Analysis", e);
+            refresh();
             return;
         }
         for (const Sample& r : keep) keepUsedMethod("analysis", r.method.name, r.method.toJson());
@@ -2674,6 +2688,7 @@ void MainWindow::onSignIn(const User& u, bool admin) {
     QString e;
     if (!m_recorder->signIn(u.name, u.slug, u.group, admin, &e)) statusBar()->showMessage(e, 8000);
     m_signedIn = true;
+    m_ready.clear();
     m_stack->setCurrentIndex(1);
     m_anHaveEdited = false;
     m_res = Sample();
@@ -2688,6 +2703,7 @@ void MainWindow::signOut(const QString& how) {
     m_recorder->signOut(how);
     m_session->clearUser();
     m_signedIn = false;
+    m_ready.clear();   // the next user does not start this user's loaded samples
     m_login->reload(m_session->dataRoot(), "TriStar 3000 and SmartPrep");
     m_stack->setCurrentIndex(0);
     refreshHeader();
@@ -2724,9 +2740,9 @@ void MainWindow::openAdmin(int tab) {
     AdminWindow w(m_session, m_settings, this);
     w.showTab(tab);
     w.exec();
-    if (w.controlChanged()) {
-        m_session->setCalibrationFile(m_settings->value("instruments/calibration").toString());
+    if (w.controlChanged()) {   // control first: with control off nothing is written, the calibration included
         m_session->setControl(m_settings->value("instruments/control", true).toBool());
+        m_session->setCalibrationFile(m_settings->value("instruments/calibration").toString());
     }
     if (!w.instrumentsChanged()) return refresh();
     bool running = false;
@@ -2767,9 +2783,10 @@ void MainWindow::connectFromSettings() {
     const QString a = m_settings->value("instruments/tristar").toString(), d = m_settings->value("instruments/smartprep").toString();
     if (a.isEmpty() && d.isEmpty()) return connectSimulator();
     m_session->setControl(m_settings->value("instruments/control", true).toBool());
-    QString e, ce;
+    QString e, ce, ie;
     if (!m_session->setCalibrationFile(m_settings->value("instruments/calibration").toString(), &ce)) e = "Calibration: " + ce;
-    if (!m_session->connectInstruments(a, d, &e) && e.isEmpty()) e = QStringLiteral("Not connected.");
+    if (!m_session->connectInstruments(a, d, &ie) && ie.isEmpty()) ie = QStringLiteral("Not connected.");
+    if (!ie.isEmpty()) e = e.isEmpty() ? ie : e + "\n" + ie;
     m_connectError = e;   // shown in the status bar; a dialog only when asked from the menu
     refresh();
 }

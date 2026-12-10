@@ -3,6 +3,7 @@
 #include "core/smartprep.h"
 #include "core/tristar.h"
 #include "core/commands.h"
+#include "core/session.h"
 #include "core/smp.h"
 
 #include <QtEndian>
@@ -23,6 +24,8 @@ public:
     bool app = true;                 // false: just switched on, its program not started (QRY: "App=" empty)
     QVector<QByteArray> commands;    // everything but STT
     int dropCan = 0, cans = 0;
+    int dropDeg = 0;                 // DEG lost on the line: no answer, nothing starts
+    bool garbledQry = false;         // QRY answered with neither Boot= nor App=
     QByteArray station[6] = {" 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA"};
     QSerialPort port;
     explicit FakeSmartPrep(const QString& path) {
@@ -46,6 +49,10 @@ public:
                     if (m >= 0) st = st.left(m) + "M0";
                     r = "0";
                 }
+                if (c.startsWith("0DEG") && c.size() > 4 && dropDeg > 0) {
+                    --dropDeg;
+                    continue;
+                }
                 if (c.startsWith("0DEG") && c.size() > 4) {
                     station[c[4] - '0'] = "120 120CD0S100MA";
                     r = "0";
@@ -63,6 +70,7 @@ public:
                     for (const QByteArray& st : station) r += st + ":";
                 }
                 else if (c == "0GSN") r = "0263";
+                else if (c == "0QRY" && garbledQry) r = "0xq#";
                 else if (c == "0QRY") r = app ? "0Boot=1.00:App=1.04" : "0Boot=1.00:App=";
                 if (!r.isEmpty()) port.write(";" + r + ";");
             }
@@ -89,6 +97,9 @@ public:
     struct Log { quint16 a, code; float v[4]; };
     QVector<Log> log;
     float warm[3] = {7.5f, 7.6f, 7.7f}, cold[3] = {23.0f, 23.5f, 24.0f};
+    int adsorption[3] = {0, 0, 0};   // the status's count of adsorption points
+    int startDelay = 0;              // ms from 10 until the status shows the run
+    int dropSignOff = 0;             // sign-offs (11) lost on the line
     QByteArray calibration, conditions;
     QVector<QByteArray> received;    // every whole message from the PC on channel 1, but status polls
     QSerialPort port;
@@ -151,6 +162,7 @@ public:
                 st.ports[i].state = state[i];
                 st.ports[i].phase = state[i] == 3 && !pts[i].isEmpty() ? 0x0E : 0;
                 st.ports[i].points = int(pts[i].size());
+                st.ports[i].adsorption = adsorption[i];
             }
             send(1, tristar::makeStatus(st));
         } else if (t == 0x0E) {
@@ -159,8 +171,12 @@ public:
         } else if (t == 0x0F) {
             conditions = m;
         } else if (t == 0x10) {
-            run = 1;
-            for (int p : cmd::scriptPorts(conditions)) state[p - 1] = 3;
+            auto go = [this] {
+                run = 1;
+                for (int p : cmd::scriptPorts(conditions)) state[p - 1] = 3;
+            };
+            if (startDelay) QTimer::singleShot(startDelay, this, go);
+            else go();
         } else if (t == 0x1E && m.size() == 4) {
             const int i = quint8(m[1]), n = qFromLittleEndian<quint16>(m.constData() + 2);
             if (i > 2 || n >= pts[i].size()) return;
@@ -197,6 +213,10 @@ public:
             log << Log{7, 0x11, {0, 0, 0, 0}};
             if (!state[0] && !state[1] && !state[2]) finishAll();
         } else if (t == 0x11) {
+            if (dropSignOff > 0) {
+                --dropSignOff;
+                return;
+            }
             run = 0;
             for (int i = 0; i < 3; ++i) state[i] = 0, pts[i].clear();
         }
@@ -244,7 +264,54 @@ class TestReconnect : public QObject {
         p->waitForFinished();
         delete p;
     }
+    static QByteArray testCalibration() {
+        QByteArray cal(67, 0);
+        for (int i = 0; i < 67; ++i) cal[i] = char(i * 7);
+        return cal;
+    }
+    static AnalysisMethod twoPoints(const QString& fs = "entered") {
+        AnalysisMethod m = AnalysisMethod::betSixPoint();
+        m.table = {TablePoint{0.1, false, {}, 0}, TablePoint{0.2, false, {}, 0}};
+        m.p0Mode = "entered";
+        m.p0 = 750;
+        m.freeSpace = fs;
+        m.warmFs = 7, m.coldFs = 22;
+        return m;
+    }
+    // a driver with control and a calibration, connected to a fresh fake instrument
+    struct Rig {
+        QProcess* cable;
+        FakeTriStar* dev;
+        tristar::SerialAnalyser* a;
+    };
+    Rig rig(bool control = true) {
+        Rig r;
+        r.cable = cable();
+        r.dev = new FakeTriStar(m_dir.filePath("b"));
+        r.dev->open();
+        r.a = new tristar::SerialAnalyser(m_dir.filePath("a"));
+        r.a->setControl(control);
+        r.a->setCalibration(testCalibration());
+        m_rigs << r;
+        return r;
+    }
+    void done(Rig& r) {
+        for (int i = 0; i < m_rigs.size(); ++i)
+            if (m_rigs[i].a == r.a) m_rigs.remove(i);
+        r.a->close();
+        delete r.a;
+        delete r.dev;
+        pull(r.cable);
+    }
+    QVector<Rig> m_rigs;   // not yet torn down (a failed check leaves the test early)
+    static int count(const QVector<QByteArray>& v, const QByteArray& m) { return int(std::count(v.begin(), v.end(), m)); }
 private slots:
+    void cleanup() {
+        while (!m_rigs.isEmpty()) {
+            Rig r = m_rigs.first();
+            done(r);
+        }
+    }
     void initTestCase() {
         m_socat = QStandardPaths::findExecutable("socat");
         if (m_socat.isEmpty()) QSKIP("socat not installed");
@@ -437,6 +504,7 @@ private slots:
         dev->station[0] = " 60  20OCMF1";             // the end flag
         QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 5000);
         QCOMPARE(done.at(0).at(1).toBool(), true);
+        QCOMPARE(d.state().stations[0].phase, StationPhase::Cool);   // complete, still cooling
         QTRY_COMPARE_WITH_TIMEOUT(int(dev->commands.count("CLR0")), 2, 5000);
         QVERIFY(d.setGas(2, true, &e));
         QVERIFY(d.setTemperature(3, 35, &e));
@@ -479,6 +547,250 @@ private slots:
         QCOMPARE(d.state().stations[1].phase, StationPhase::Stopped);   // stays until cleared
         QVERIFY(d.clear(2, &e));
         QCOMPARE(d.state().stations[1].phase, StationPhase::Free);
+        d.close();
+        delete dev;
+        pull(c);
+    }
+
+    // review 2026-12-10: a status asked for before the start was sent shows the instrument idle; the instrument may
+    // also take a while to show the run. Neither ends the run that was just started.
+    void triStarStartTakesTime() {
+        Rig r = rig();
+        r.dev->startDelay = 2500;
+        QString e;
+        QVERIFY2(r.a->open(&e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->calibration, testCalibration(), 8000);
+        QTest::qWait(1200);
+        Sample s;
+        s.id = "s1", s.name = "alumina", s.massBefore = 0.2, s.method = twoPoints();
+        QSignalSpy points(r.a, &Analyser::pointMeasured), ended(r.a, &Analyser::finished);
+        QVERIFY2(r.a->startPorts({{1, s}}, &e), qPrintable(e));
+        QTest::qWait(3500);
+        QCOMPARE(ended.count(), 0);
+        QCOMPARE(r.dev->run, 1);
+        r.dev->pts[0] << FakeTriStar::Pt{75.0f, 3.0f, 40};
+        QTRY_COMPARE_WITH_TIMEOUT(points.count(), 1, 5000);
+        done(r);
+    }
+
+    // A run finished on the instrument that LibreSorb neither started nor took up: its points are not signed off
+    // (11 would free them before their owner fetched them)
+    void triStarForeignRunNotSignedOff() {
+        Rig r = rig();
+        r.dev->run = 4;
+        r.dev->state[0] = 4;
+        r.dev->pts[0] << FakeTriStar::Pt{75.0f, 3.0f, 40} << FakeTriStar::Pt{150.0f, 3.5f, 55};
+        QString e;
+        QVERIFY2(r.a->open(&e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(r.a->state().connected, 8000);
+        QTest::qWait(3000);
+        QVERIFY(!r.dev->received.contains(QByteArray(1, 0x11)));
+        QCOMPARE(r.dev->run, 4);
+        QCOMPARE(r.dev->pts[0].size(), 2);
+        QVERIFY(r.a->state().ports[0].elsewhere);
+        done(r);
+    }
+
+    // Control switched on during a run (or a new calibration file): the calibration waits until the instrument is idle
+    void triStarCalibrationWaitsForIdle() {
+        Rig r = rig(false);
+        r.dev->run = 1;
+        r.dev->state[0] = 3;
+        QString e;
+        QVERIFY2(r.a->open(&e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(r.a->state().connected, 8000);
+        QTest::qWait(1200);
+        r.a->setControl(true);
+        QTest::qWait(2000);
+        QVERIFY(r.dev->calibration.isEmpty());
+        r.dev->run = 0;
+        r.dev->state[0] = 0;
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->calibration, testCalibration(), 5000);
+        done(r);
+    }
+
+    // Taken up again after a reconnection: a port with fewer points than the sample has runs someone else's analysis
+    // (nothing fetched into the sample, no sign-off); a port cancelled while LibreSorb was away ends at once; a run
+    // paused from LibreSorb comes back paused
+    void triStarTakenUpAgain() {
+        Rig r = rig();
+        r.dev->run = 1;
+        r.dev->state[0] = 3;
+        r.dev->pts[0] << FakeTriStar::Pt{75.0f, 3.0f, 40} << FakeTriStar::Pt{150.0f, 3.5f, 55};
+        Sample s;
+        s.id = "s1", s.name = "alumina", s.massBefore = 0.2, s.method = twoPoints();
+        s.method.table << TablePoint{0.3, false, {}, 0} << TablePoint{0.4, false, {}, 0} << TablePoint{0.5, false, {}, 0}
+                       << TablePoint{0.6, false, {}, 0};
+        for (int i = 0; i < 5; ++i) s.points << Point();
+        QSignalSpy ended(r.a, &Analyser::finished);
+        QString e;
+        QVERIFY2(r.a->open(&e), qPrintable(e));
+        r.a->adopt(1, s);
+        QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 1, 8000);
+        QCOMPARE(ended.at(0).at(1).toBool(), false);
+        QTest::qWait(1000);
+        r.dev->finishAll();
+        QTest::qWait(2500);
+        QCOMPARE(r.dev->run, 4);   // not signed off
+        for (const QByteArray& m : r.dev->received) QVERIFY(quint8(m[0]) != 0x1E && quint8(m[0]) != 0x11);
+        done(r);
+
+        Rig q = rig();
+        q.dev->run = 1;
+        q.dev->state[0] = 0;   // port 1 cancelled while away, port 2 goes on
+        q.dev->state[1] = 3;
+        Sample s1, s2;
+        s1.id = "s1", s1.name = "one", s1.massBefore = 0.2, s1.method = twoPoints();
+        s2 = s1;
+        s2.id = "s2", s2.name = "two";
+        s2.note("Paused");
+        QSignalSpy ended2(q.a, &Analyser::finished);
+        QVERIFY2(q.a->open(&e), qPrintable(e));
+        q.a->adopt(1, s1);
+        q.a->adopt(2, s2);
+        QVERIFY(q.a->state().ports[1].paused);
+        QTRY_COMPARE_WITH_TIMEOUT(ended2.count(), 1, 8000);
+        QCOMPARE(ended2.at(0).at(0).toInt(), 1);
+        QTest::qWait(1500);
+        QCOMPARE(ended2.count(), 1);
+        done(q);
+    }
+
+    // Measured free space on two ports: read back only once a port is on its isotherm (a log entry is not enough);
+    // an unusable answer is asked again; the instrument's adsorption count decides the branch
+    void triStarFreeSpaceAndBranch() {
+        Rig r = rig();
+        QString e;
+        QVERIFY2(r.a->open(&e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->calibration, testCalibration(), 8000);
+        QTest::qWait(1200);
+        Sample s1, s2;
+        s1.id = "s1", s1.name = "one", s1.massBefore = 0.2, s1.method = twoPoints("measured");
+        s2 = s1;
+        s2.id = "s2", s2.name = "two";
+        QSignalSpy points(r.a, &Analyser::pointMeasured);
+        QVERIFY2(r.a->startPorts({{1, s1}, {2, s2}}, &e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->run, 1, 5000);
+        r.dev->log << FakeTriStar::Log{1, 0x0F, {1, 0, 0, 0}};
+        QTest::qWait(2000);
+        for (const QByteArray& m : r.dev->received) QVERIFY(quint8(m[0]) != 0x15);
+        r.dev->cold[0] = 0;   // not usable
+        r.dev->pts[0] << FakeTriStar::Pt{75.0f, 3.0f, 40};
+        QTRY_VERIFY_WITH_TIMEOUT(r.dev->received.contains(QByteArray::fromHex("1500")), 5000);
+        QTest::qWait(1500);
+        QCOMPARE(points.count(), 0);
+        QVERIFY(count(r.dev->received, QByteArray::fromHex("1500")) <= 2);   // not asked again at once
+        r.dev->cold[0] = 23.0f;
+        QTRY_COMPARE_WITH_TIMEOUT(points.count(), 1, 10000);
+        QVERIFY(!r.dev->received.contains(QByteArray::fromHex("1501")));   // port 2 has no points, not on its isotherm
+        // an extra adsorption point: the third point (index 2) is adsorption by the instrument's count
+        r.dev->adsorption[0] = 3;
+        r.dev->pts[0] << FakeTriStar::Pt{150.0f, 3.5f, 55} << FakeTriStar::Pt{300.0f, 4.0f, 70};
+        QTRY_COMPARE_WITH_TIMEOUT(points.count(), 3, 8000);
+        QCOMPARE(points.at(2).at(1).value<Point>().desorption, false);
+        done(r);
+    }
+
+    // A sign-off lost on the line is sent again while the instrument still shows the end
+    void triStarSignOffResent() {
+        Rig r = rig();
+        r.dev->dropSignOff = 1;
+        QString e;
+        QVERIFY2(r.a->open(&e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->calibration, testCalibration(), 8000);
+        QTest::qWait(1200);
+        Sample s;
+        s.id = "s1", s.name = "alumina", s.massBefore = 0.2, s.method = twoPoints();
+        s.method.table.removeLast();
+        QVERIFY2(r.a->startPorts({{1, s}}, &e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->run, 1, 5000);
+        r.dev->pts[0] << FakeTriStar::Pt{75.0f, 3.0f, 40};
+        r.dev->finishAll();
+        QTRY_COMPARE_WITH_TIMEOUT(count(r.dev->received, QByteArray(1, 0x11)), 1, 5000);
+        QCOMPARE(r.dev->run, 4);
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->run, 0, 30000);
+        QCOMPARE(count(r.dev->received, QByteArray(1, 0x11)), 2);
+        done(r);
+    }
+
+    // The points could not be saved (a full or read-only disk): no sign-off, the instrument keeps its copy until
+    // they are saved
+    void sessionSignOffWaitsForSave() {
+        QTemporaryDir root;
+        QFile cal(root.filePath("TEST.CAL"));
+        QVERIFY(cal.open(QIODevice::WriteOnly));
+        QByteArray head("SUBSET1024");
+        head += QByteArray(8, 0) + QByteArray(1, 1);
+        cal.write(head + testCalibration());
+        cal.close();
+        QProcess* c = cable();
+        auto* dev = new FakeTriStar(m_dir.filePath("b"));
+        QVERIFY(dev->open());
+        {
+            Session ses(root.filePath("data"));
+            ses.setUser("Test User", "test-user", false);
+            ses.setControl(true);
+            QString e;
+            QVERIFY2(ses.setCalibrationFile(cal.fileName(), &e), qPrintable(e));
+            ses.connectInstruments(m_dir.filePath("a"), "", &e);
+            QTRY_COMPARE_WITH_TIMEOUT(dev->calibration, testCalibration(), 8000);
+            QTest::qWait(1200);
+            Sample s = ses.newSample("alumina");
+            s.massBefore = 0.2;
+            s.method = twoPoints();
+            QVERIFY2(ses.startAnalysis(s, 1, &e), qPrintable(e));
+            QTRY_COMPARE_WITH_TIMEOUT(dev->run, 1, 5000);
+            const QString dir = QFileInfo(s.path).absolutePath();
+            QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+            dev->pts[0] << FakeTriStar::Pt{75.0f, 3.0f, 40} << FakeTriStar::Pt{150.0f, 3.5f, 55};
+            dev->finishAll();
+            QTest::qWait(3000);
+            QVERIFY(!dev->received.contains(QByteArray(1, 0x11)));
+            QCOMPARE(dev->run, 4);
+            QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+            QTRY_COMPARE_WITH_TIMEOUT(dev->run, 0, 5000);
+            Sample saved;
+            QVERIFY(Sample::load(s.path, &saved));
+            QCOMPARE(saved.points.size(), 2);
+            QCOMPARE(saved.status, Status::Complete);
+        }
+        delete dev;
+        pull(c);
+    }
+
+    // A start that never reaches the degasser does not leave the station "in use"; a garbled version answer does not
+    // restart the degasser's program; a degas taken up again that was cancelled (K) is not complete
+    void smartPrepLostStart() {
+        QProcess* c = cable();
+        auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
+        dev->garbledQry = true;
+        dev->dropDeg = 1;
+        dev->station[2] = " 25   0CIMK0 3";
+        QVERIFY(dev->open());
+        smartprep::SerialDegasser d(m_dir.filePath("a"));
+        d.setControl(true);
+        Sample old;
+        old.id = "old", old.name = "taken up";
+        old.degasStart = QDateTime::currentDateTime().addSecs(-6 * 3600);
+        QSignalSpy ended(&d, &Degasser::finished);
+        QString e;
+        QVERIFY2(d.open(&e), qPrintable(e));
+        d.adopt(3, old);
+        QTRY_VERIFY_WITH_TIMEOUT(d.state().connected, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 1, 5000);
+        QCOMPARE(ended.at(0).at(0).toInt(), 3);
+        QCOMPARE(ended.at(0).at(1).toBool(), false);
+        Sample s;
+        s.id = "s1", s.name = "silica";
+        QVERIFY2(d.start(1, s, &e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 2, 45000);
+        QCOMPARE(ended.at(1).at(0).toInt(), 1);
+        QCOMPARE(ended.at(1).at(1).toBool(), false);
+        QCOMPARE(d.state().stations[0].phase, StationPhase::Free);
+        QVERIFY(!dev->commands.contains("EXE"));
+        QVERIFY2(d.start(1, s, &e), qPrintable(e));   // the station is free again
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[0].phase, StationPhase::Soak, 5000);
+        QVERIFY(!d.setGas(1, false, &e));                // degassing: its gas is the programme's
         d.close();
         delete dev;
         pull(c);

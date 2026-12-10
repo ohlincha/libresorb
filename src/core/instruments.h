@@ -31,6 +31,7 @@ struct PortState {
     bool canSkip = false;       // a wait that Skip wait may end now
     bool canFinish = false;     // Finish now may end the isotherm here (points measured, driver supports it)
     bool paused = false;
+    bool elsewhere = false;     // an analysis on this port that LibreSorb does not follow (started by other software)
     bool busy() const { return phase != Phase::Idle && phase != Phase::Done && phase != Phase::Stopped; }
 };
 

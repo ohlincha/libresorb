@@ -71,6 +71,8 @@ private:
         int lastMinute = -1;
         bool adopted = false;
         double plannedMin = NAN;                     // the programme's length (taken up again: was it complete?)
+        QByteArray command;                          // the DEG of this start
+        qint64 sentAt = 0;                           // DEG written to the line (0: not yet, or dropped with the link)
     };
     bool stationReady(int station, QString* error) const;   // a station, connected, a programme on it
     void queueCancels();                                     // (again) every cancel not acknowledged
