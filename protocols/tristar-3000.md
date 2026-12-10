@@ -43,79 +43,99 @@ first 1024 bytes; the following parts carry the rest.
 1. Reset the link (`03E0` → `03FF`).
 2. Channel 0, type `04`: the analyser answers type `05`: its state, whether the controller program is loaded, the
    BIOS version (text) and the controller program's version.
-3. If the controller program is not loaded (after the analyser is switched on), the PC loads it. **LibreSorb does
-   not do this yet.** It shows "The instrument's control program is not loaded" and stops; start the manufacturer's
-   software once to load it. Whether the program is loaded again on every start, or only when the versions differ,
-   is to be checked on the instrument.
-4. Channel 1, type `0E`: the calibration (answer `65`). Not sent by LibreSorb 0.1.
-5. Channel 1, type `00`, polled: the status (answer `64`, 276 bytes): valves, the analyser's temperature,
-   manifold and port pressures, servo position, the log count and the analysis step.
+3. If the controller program is not loaded (after the analyser is switched on), the PC loads it. LibreSorb does not:
+   start the manufacturer's software once to load it. When the program is loaded, the manufacturer's software does not
+   load it again (seen 2026-12-10).
+4. Channel 1, type `0E`: the calibration, 67 bytes (answer `65`). The bytes are the calibration file's record that
+   starts 19 bytes after the last `SUBSET1024` in the file (`<serial>.CAL`, or the software's current copy
+   `hardware\cal<serial>.dat`); checked identical to a recorded `0E`. LibreSorb sends it after every connect when a
+   calibration file is set (Administration ▸ Settings) and *Control* is on.
+5. Channel 1, type `00`, polled: the status (answer `64`, 276 bytes), below.
 
-## Control messages (built by LibreSorb, not sent)
+A reconnection repeats 1, 2 and 4. A lost link never ends a run: the analysis goes on in the instrument and its points
+are fetched when the link is back.
 
-Seen on the wire from the manufacturer's software (channel 1):
+## Status (type `64`)
+
+| Offset | What |
+|---|---|
+| 100 | run state: 0 idle, 1 running, 3 terminating, 4 finished (waits for the PC's `11`, then 0) |
+| 124 | u16 log count |
+| 126 + 40·k | port k (0–2), 40 bytes: state (3 running, 4 finished, 0 idle or cancelled), phase (`0E` isotherm, `0C` terminating), step (21–31 evacuation, 18 end of evacuation, 27 leak test) |
+| 264 + 4·k | u16 points measured on port k; +2 the adsorption points |
+
+Port 1's fields were seen in recordings; ports 2 and 3 follow the same layout (inferred, to be checked).
+
+## Read-backs (channel 1)
+
+| PC | Answer |
+|---|---|
+| `1E <k> <u16 n>` | `72 <k> <u16 n>` f32 pressure (mmHg), f32 quantity dosed (cm³ STP), u32 minutes: point n of port k |
+| `12 <u16 n>` | `66 <u16 n> <u16 a> <u16 code> <u32 time, 0.01 s>` 4 × f32: log entry n. Codes: `0F` free space, `11` cancel, `12` suspend, `13` resume, `14` skip. `a` is not yet understood. |
+| `15 <k>` | `69 <k>` f32 warm free space, u16, f32 cold free space, u16 |
+
+The quantity adsorbed (cm³/g STP) is computed on the PC, as the manufacturer's software does (checked against its
+files): n = (Q − P/760 · (cold + P · V · C)) / mass, with V = (cold − warm)/(1 − T/298), T the bath temperature
+and C the gas's non-ideality.
+
+## Control messages
 
 | Bytes | Action |
 |---|---|
-| `0F` + script | the analysis conditions for one port (below) |
-| `10` | start the conditions just sent |
-| `1F <port> 00` | skip the current step |
-| `20 <port> 00` | suspend |
-| `21 <port> 00` | resume (inferred, not yet seen) |
-| `22 <port> 00` | cancel; the software then sent `11` and `01 ff 3f 00 00` (close all valves) |
+| `0F` + script | the conditions for all ports of the run (below) |
+| `10` | start |
+| `1F <mask> 00` | skip the current step |
+| `20 <mask> 00` | suspend |
+| `21 <mask> 00` | resume |
+| `22 <mask> 00` | cancel; nothing else is sent (no valve commands) |
+| `11` | sign-off once the status shows 4 (finished): the run state returns to 0 |
 
-`<port>` was 1 for port 1; ports 2 and 3 are assumed to be 2 and 3 (to be checked).
+`<mask>`: 1, 2, 4 for ports 1–3. All ports of a run start together with one `0F` + `10`; no port can join a running
+analysis.
 
 ### The analysis script (type `0F`)
 
-A list of records `u16 op | u16 length | data`, run in order by the analyser after `10`. Little-endian; floats are
-32-bit. Records the manufacturer's software writes, in this order:
+Long messages: type, u32 total length, then the bytes in parts of 1024. The script is a list of records
+`u16 op | u16 length | data`, run in order by the analyser after `10`. Little-endian; floats are 32-bit.
 
 | op | data | what |
 |---|---|---|
 | `0A` | 3 × f32 | sample mass per port (g; 1.0 for unused ports) |
 | `08` | 3 × u8 | port state: 3 = in analysis (start), 4 = finished (after the end) |
-| `0B` | u8 port index (0–2), f32 warm, f32 cold | entered free space (cm³) |
-| `0C` | u8 port index, f32 bath T (K), f32 non-ideality (1/mmHg), f32 0 | bath and gas |
-| `0D` | u8 port index, f32 | P0 estimate (mmHg) |
-| `11` | 70 bytes: port mask, evacuation rate, unrestricted-from, time (u32 s at +49), stage | evacuate |
-| `18` | 28 bytes: port mask, port index, duration (u32 s at +8), limit (f32 at +18), kind (1 leak, 9 outgas) | leak or outgas test |
+| `0B` | u8 port index (0–2), f32 warm, f32 cold | entered free space (cm³), one per port |
+| `0C` | u8 port index, f32 bath T (K), f32 non-ideality (1/mmHg), f32 0 | bath and gas, one per port |
+| `0D` | u8 port index, f32 | P0 estimate (mmHg), one per port |
+| `11` | 70 bytes: port mask (+0), rates f32 per port (+7), 50.0 (+19), unrestricted-from f32 per port (+23), time u32 s (+49), stage (+53) | evacuate |
+| `18` | 28 bytes: port mask, u16 2, duration u16 per port (+4), limit f32 per port (+10; 0.15 leak, 0.025 outgas), 03, kind (1 leak, 9 outgas), `08 07 0a 00` | leak or outgas test |
 | `1C` | 19 bytes | fill the P0 tube |
-| `19` | 15 bytes, port index first | warm free space (helium) |
+| `19` | 15 bytes, port index first | warm free space (helium), one per port |
 | `0F` / `10` | — | raise / lower the dewar |
-| `1A` | u8 port index, u16 30 | cold free space |
+| `1A` | u8 port index, u16 30 | cold free space, one per port |
 | `09` | — | synchronise ports |
-| `1E` | 25 bytes: port mask, interval (u16 min) | P0 at intervals |
-| `20` | 6046 bytes: port index, f32 1050, u16 adsorption points (+10), u16 points (+12), f32 P/P0 × 1000 (+14), u16 calculation flags × 1000 (+4014), equilibration interval (u16 s, +6014), 0.995 and minimum delay (u16 s), first-dose flags and amounts × mass, relative and absolute tolerance | the isotherm |
+| `1E` | 25 bytes: port mask, 1050.0 (+3), interval u16 min per port (+7), 760.0 (+13) | P0 at intervals |
+| `20` | 6046 bytes: port index, f32 1050, u16 adsorption points (+10), u16 points (+12), f32 P/P0 × 1000 (+14), u16 calculation flags × 1000 (+4014), equilibration interval (u16 s, +6014), 0.995 and minimum delay (u16 s), first-dose flags and amounts × mass, relative and absolute tolerance | the isotherm, one per port |
 | `7FF4` | — | end (skip and cancel continue after it) |
 | `22` | 27 bytes, port mask (+ `08` with the P0 tube) at +1 | terminate |
 
-Order: `0A 08 0B 0C 0D 11`, a leak test `18` if set, then with the P0 tube `1C`; with measured free space
-`11 19 09 0F 1A 09` (`10 … 0F` around the next evacuation if the dewar is lowered for it) `11`, an outgas test `18`
-if set; with entered free space only `0F`; `1E` for P0 at intervals; `20 09 7FF4 08 22`.
+Order, for the ports of the run: `0A 08 [0B 0C]×ports 0D×ports 11 18 1C [11 P0] 19×ports 09 0F 1A×ports 09 [10] 11
+[0F] 18 1E 20×ports 09 7FF4 08 22` (the bracketed and test records as the method sets them). The per-port fields of
+`11`, `18` and `1E` hold a value for each port; the slots of unused ports hold whatever was in the software's memory,
+and LibreSorb writes zeros there.
 
 Calculation flags per point: 1 BET, 2 Langmuir, 4 t-plot, 8 αs, 0x20 BJH adsorption, 0x40 BJH desorption,
 0x80 Dubinin, 0x200 total pore volume. Port mask: 1, 2, 4 for ports 1–3, 8 the P0 tube, 0x10 the manifold.
 
-Some bytes differ between two starts with the same settings: memory the software did not clear. The comparison
-ignores them. The instrument PC's software and a copy tested in a virtual machine place the evacuation rate and the
-P0 interval at different offsets in `11` and `1E`; LibreSorb uses the instrument PC's layout (one recorded start) and
-the comparison tries both. Checked: 14 starts from the virtual machine and one from the instrument PC give the same
-bytes as LibreSorb's, except two: "calculated" free space (not modelled) and one file whose P0 tube was left out for
-a reason not yet known.
+Checked on 2026-12-10 against nine starts of the manufacturer's software on the instrument PC (one to three ports):
+LibreSorb's script is the same byte for byte (a three-port start, 18 764 bytes) or the same apart from the unused
+ports' slots. Not supported: "calculated" free space (from the sample density).
 
-`LibreSorbCLI shadow compare --smp FILE.SMP --recording SESSION` compares a recorded start with LibreSorb's.
+`LibreSorbCLI shadow compare --smp A.SMP [--smp B.SMP …] --recording SESSION` compares a recorded start with
+LibreSorb's (one sample file per port, in port order).
 
 ## What LibreSorb sends
 
-Version 0.1 is read-only on the real instrument. It sends only the link reset, acknowledgements, type `04` on
-channel 0 and type `00` on channel 1, and refuses anything else (an allow-list in `src/core/tristar.cpp`).
-Valve, servo, dewar, calibration and analysis commands are never sent. They will be enabled one by one, each
-after a test on the instrument. Since 0.8.0, pressing Start, Skip or Stop on the real instrument builds the command
-(above) and writes it to the traffic log as `"dir": "shadow"`, without sending it.
-
-Since 0.8.2, with *Control* ticked (Administration ▸ Settings), start, skip, suspend, resume and cancel are sent;
-unticked they stay in shadow mode. Resume (`21`) is inferred and still to be recorded. Ending an isotherm early
-(LibreSorb's *Finish now*) has not been recorded from the manufacturer's software, so the real driver refuses it:
-to record, skip during the isotherm in the manufacturer's software and see whether `1F` ends the point or the
-whole isotherm.
+Without *Control* (Administration ▸ Settings): only the link reset, acknowledgements, `04` on channel 0 and the
+status and read-back requests (`00`, `1E`, `12`, `15`) on channel 1; control commands are written to the traffic log
+as `"dir": "shadow"`. With *Control*: also `0E`, `0F`, `10`, `1F`, `20`, `21`, `22` and `11`. Valve, servo, elevator
+and dewar commands are always refused (an allow-list in `src/core/tristar.cpp`). Not yet recorded: the P0 tube's
+readings during a run with liquid nitrogen; LibreSorb uses the entered or estimated P0 until they are known.

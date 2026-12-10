@@ -4,11 +4,11 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Latest release: [0.8.2](https://github.com/ohlincha/libresorb/releases/latest)** (7 December 2026): installers for Windows, macOS and Linux.
+**Latest release: [0.9.0](https://github.com/ohlincha/libresorb/releases/latest)** (10 December 2026): complete control of the TriStar 3000 and the SmartPrep, as recorded from the manufacturer's software; not yet run on the instruments.
 
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
-## Status (0.7.1)
+## Status (0.9.0)
 
 - **Simulator: complete.** The built-in simulator runs everything, without an instrument: six degas stations
   (ramp, soak, cool down), three analysis ports (evacuation, free space, P0, the dosed points and desorption) and
@@ -28,7 +28,16 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   and in the PDF, CSV and JSON. The thresholds are heuristics, listed in `engine/README.md`.
 - **KJS (0.3):** BJH with the Kruk–Jaroniec–Sayari correction (Kelvin radius + t + 0.3 nm, KJS thickness curve)
   for silicas, on the adsorption branch.
-- **Control of the real instruments (0.8.2), untested on the hardware.** With serial ports set (Administration ▸
+- **Complete runs on the real instruments (0.9.0), not yet run on the hardware.** The TriStar's start is built byte
+  for byte as the manufacturer's software builds it from the same method (checked against nine recorded starts of one
+  to three ports). LibreSorb sends the calibration from the lab's calibration file on connecting (Administration ▸
+  Settings ▸ Calibration), starts the loaded ports together (*Load another port* before Start), reads the points,
+  free space and log back as they are measured, computes the quantity adsorbed, and signs off at the end. Skip,
+  suspend, resume and cancel act on one port. The SmartPrep's program is started after power-on, start and end flags
+  are cleared, and a free station's gas and heater can be set (Instrument ▸ Degas station). Runs go on in the
+  instruments when LibreSorb or the link stops; LibreSorb takes them up again when it connects. Still to come: the P0
+  tube's readings (P0 is entered or estimated until they are recorded).
+- **Control of the real instruments (0.8.2).** With serial ports set (Administration ▸
   Settings), the program reads the analyser's and the degasser's status and, with *Control* ticked, starts, skips,
   pauses and stops runs with the commands the manufacturer's software was recorded sending (resume on the TriStar
   is inferred, not yet recorded). Untick *Control* to only watch: the commands then go to the traffic log, not to
@@ -121,10 +130,12 @@ Installers for Windows, macOS and Linux (.deb for Debian 13 and Ubuntu 24.04) ar
 Windows asks to confirm (*More info ▸ Run anyway*); on macOS, right-click ▸ Open the first time.
 
 **Controller program (firmware).** After it is switched on, the TriStar 3000 needs its controller program loaded
-from the PC. That program belongs to the manufacturer and is not included in LibreSorb, so you need your own copy,
-from the manufacturer's software installed for the analyser. LibreSorb does not load it yet: start the
-manufacturer's software once after switching the analyser on, then close it and use LibreSorb. A later version will
-load it from your own installation (you will give the file's location under Administration ▸ Settings).
+from the PC. That program belongs to the manufacturer and is not included in LibreSorb. LibreSorb does not load it:
+start the manufacturer's software once after switching the analyser on, then close it and use LibreSorb.
+
+**Calibration.** Runs need the analyser's calibration file, from the manufacturer's software installed for the
+analyser (`<serial>.CAL`, or its current copy `hardware\cal<serial>.dat`). Choose it under Administration ▸
+Settings; it stays on your computer and is sent to the analyser on connecting.
 
 ## Command line
 
