@@ -78,11 +78,13 @@ public:
     bool skip(int station, QString* error) override;
     bool stop(int station, QString* error) override;
     bool clear(int station, QString* error) override;
+    bool setGas(int station, bool open, QString* error) override;
+    bool setTemperature(int station, int celsius, QString* error) override;
     void setSpeed(double s) { m_speed = s; }
     void advance(double seconds);
 
 private:
-    struct Prog { QVector<DegasStage> stages; double minute = 0; double sinceTrace = 0; };
+    struct Prog { QVector<DegasStage> stages; double minute = 0; double sinceTrace = 0; double hold = NAN; };
     void tick();
     void stepStation(int i, double dtMin);
     DegasserState m_st;

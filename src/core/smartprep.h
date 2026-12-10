@@ -2,9 +2,12 @@
 // SmartPrep degasser over RS-232 (19200 8N1, ASCII). PC: ";<a><CMD><args>;", SmartPrep: "<a><answer>;", a = unit
 // address digit ('0' for the first unit). Stations are 0–5 on the wire. Protocol: protocols/smartprep.md.
 //
-// Monitoring sends only STT (status of six stations), QRY (versions) and GSN (serial number). With control on
-// (Administration ▸ Settings, since 0.8.2) it also sends DEG (start a programme), SKP (next stage) and CAN (cancel).
-// checkCommand() refuses everything else (TMP, VAL: single temperatures and gas valves).
+// Monitoring sends only STT (status of six stations), QRY (versions), GSN (serial number) and EXE (starts the
+// degasser's own program after it was switched on, as the manufacturer's software does when QRY shows no "App=").
+// With control on (Administration ▸ Settings) it also sends DEG (start a programme) followed by CLR, SKP (next
+// stage), CAN (cancel), CLR (clears a station's start or end flag, as that software does), TMP (a station's
+// temperature: heats) and VAL (a station's gas flow). checkCommand() refuses everything else. All verified on the
+// degasser on 2026-12-10.
 #include "core/instruments.h"
 #include "core/portkeeper.h"
 
@@ -25,7 +28,7 @@ struct Record {
     int stage = 0;              // 0-based stage index (D<stage>R / D<stage>S<k>)
     bool soaking = false;
     int soakLeft = 0;           // minutes
-    char mode = '0';
+    char mode = '0';            // the flag after M: 0 none, S started, K skip/cancel seen, F finished (cleared by CLR)
     bool ok = false;
 };
 // "26 20CIM0" -> one record; an STT answer (after the address) holds six, each followed by ':'
@@ -46,6 +49,9 @@ public:
     bool skip(int station, QString* error) override;
     bool stop(int station, QString* error) override;
     bool clear(int station, QString* error) override;
+    bool setGas(int station, bool open, QString* error) override;
+    bool setTemperature(int station, int celsius, QString* error) override;
+    void adopt(int station, const Sample& sample) override;
     void close() override;
     bool open(QString* error);
 
@@ -63,6 +69,8 @@ private:
         QString sampleId, sampleName;
         qint64 start = 0;
         int lastMinute = -1;
+        bool adopted = false;
+        double plannedMin = NAN;                     // the programme's length (taken up again: was it complete?)
     };
     bool stationReady(int station, QString* error) const;   // a station, connected, a programme on it
     void queueCancels();                                     // (again) every cancel not acknowledged
@@ -77,6 +85,7 @@ private:
     QVector<QByteArray> m_queue;
     DegasserState m_st;
     int m_misses = 0;
+    qint64 m_exeAt = 0;                              // EXE sent (the degasser's program takes ~4 s to start)
 };
 
 }  // namespace sorb::smartprep

@@ -11,8 +11,10 @@ namespace sorb::smartprep {
 QByteArray frame(char address, const QByteArray& command) { return ";" + QByteArray(1, address) + command + ";"; }
 
 bool checkCommand(const QByteArray& c, QString* why, bool control) {
-    if (c == "STT" || c == "QRY" || c == "GSN") return true;
-    if (control && (c.startsWith("DEG") || c.startsWith("SKP") || c.startsWith("CAN"))) return true;
+    if (c == "STT" || c == "QRY" || c == "GSN" || c == "EXE") return true;
+    if (control)
+        for (const char* k : {"DEG", "SKP", "CAN", "CLR", "TMP", "VAL"})
+            if (c.startsWith(k)) return true;
     if (why) *why = "refused: " + QString::fromLatin1(c.left(3)) + " is not allowed";
     return false;
 }
@@ -237,6 +239,62 @@ bool SerialDegasser::clear(int station, QString* error) {
     return true;
 }
 
+bool SerialDegasser::setGas(int station, bool open, QString* error) {
+    const QByteArray c = QByteArray("VAL") + char('0' + std::clamp(station, 1, 6) - 1) + (open ? 'O' : 'C');
+    if (!m_control) {
+        emit shadow(QStringLiteral("gas %1, station %2").arg(open ? "on" : "off").arg(station), frame('0', c));
+        return refuse(error);
+    }
+    if (station < 1 || station > kStations || !m_st.connected) {
+        if (error) *error = !m_st.connected ? QStringLiteral("The SmartPrep is not connected.") : QStringLiteral("There is no such station.");
+        return false;
+    }
+    m_queue << c;
+    emit message(QStringLiteral("SmartPrep: gas flow %1 on station %2").arg(open ? "on" : "off").arg(station), false);
+    return true;
+}
+
+bool SerialDegasser::setTemperature(int station, int celsius, QString* error) {
+    const QByteArray c = QByteArray("TMP") + char('0' + std::clamp(station, 1, 6) - 1) + QByteArray::number(celsius);
+    if (!m_control) {
+        emit shadow(QStringLiteral("temperature %1 °C, station %2").arg(celsius).arg(station), frame('0', c));
+        return refuse(error);
+    }
+    if (station < 1 || station > kStations || !m_st.connected) {
+        if (error) *error = !m_st.connected ? QStringLiteral("The SmartPrep is not connected.") : QStringLiteral("There is no such station.");
+        return false;
+    }
+    if (celsius < 20 || celsius > 400) {   // 20: the set-point after a degas (room temperature); 400: as degas methods
+        if (error) *error = "Choose a temperature from 20 to 400 °C.";
+        return false;
+    }
+    if (m_prog[station - 1].active || m_st.stations[station - 1].busy()) {
+        if (error) *error = QStringLiteral("Station %1 is degassing.").arg(station);
+        return false;
+    }
+    m_queue << c;
+    emit message(QStringLiteral("SmartPrep: station %1 set to %2 °C").arg(station).arg(celsius), false);
+    return true;
+}
+
+void SerialDegasser::adopt(int station, const Sample& sample) {
+    if (station < 1 || station > kStations) return;
+    Prog& p = m_prog[station - 1];
+    p = Prog();
+    p.active = true;
+    p.adopted = true;
+    p.sampleId = sample.id;
+    p.sampleName = sample.name;
+    p.start = sample.degasStart.isValid() ? sample.degasStart.toMSecsSinceEpoch() : QDateTime::currentMSecsSinceEpoch();
+    p.plannedMin = sample.degas.totalMinutes(25);
+    StationState& s = m_st.stations[station - 1];
+    s.sampleId = sample.id;
+    s.sampleName = sample.name;
+    s.stages = int(sample.degas.stages.size());
+    emit message(QStringLiteral("SmartPrep: following the degas on station %1 again (%2)").arg(station).arg(sample.name), false);
+    emit changed();
+}
+
 bool SerialDegasser::refuse(QString* error) {
     if (error) *error = "The degasser is connected for monitoring only.";
     return false;
@@ -295,6 +353,15 @@ void SerialDegasser::onRead() {
             QString boot, app;
             parseVersions(body, &boot, &app);
             m_st.firmware = app.isEmpty() ? "boot " + boot : app;
+            // switched on, its program not started: start it as the manufacturer's software does, then ask again
+            if (app.isEmpty() && QDateTime::currentMSecsSinceEpoch() - m_exeAt > 15000) {
+                m_exeAt = QDateTime::currentMSecsSinceEpoch();
+                m_queue.prepend("EXE");
+                emit message("SmartPrep: starting its program (EXE)", false);
+                QTimer::singleShot(5000, this, [this] {
+                    if (!m_queue.contains("QRY")) m_queue << "QRY";
+                });
+            }
         } else if (cmd == "STT") {
             const QVector<Record> rs = parseStatus(body);
             for (int i = 0; i < rs.size(); ++i) {
@@ -309,6 +376,28 @@ void SerialDegasser::onRead() {
                 const StationPhase ph = r.heater == 'D' ? (r.soaking ? StationPhase::Soak : StationPhase::Ramp)
                                       : r.heater == 'C' ? StationPhase::Cool : StationPhase::Free;
                 Prog& g = m_prog[i];
+                // the start and end flags: cleared as the manufacturer's software does
+                if (m_control && (r.mode == 'S' || r.mode == 'F')) {
+                    const QByteArray clr = cmd::stationCommand("CLR", i + 1);
+                    if (!m_queue.contains(clr)) m_queue << clr;
+                }
+                if (g.active && r.mode == 'F' && !g.cancel) {   // ran to its end
+                    g.active = false;
+                    g.ended = StationPhase::Done;
+                    s.phase = StationPhase::Done;
+                    emit finished(i + 1, true, "Degas complete");
+                    continue;
+                }
+                if (g.active && g.adopted && !g.seenHeating && r.heater == 'I') {   // ended while LibreSorb was away
+                    const double ran = (QDateTime::currentMSecsSinceEpoch() - g.start) / 60000.0;
+                    const bool complete = std::isfinite(g.plannedMin) && ran >= g.plannedMin;
+                    g.active = false;
+                    g.ended = complete ? StationPhase::Done : StationPhase::Stopped;
+                    s.phase = g.ended;
+                    emit finished(i + 1, complete, complete ? "Degas complete (it ended while LibreSorb was disconnected)"
+                                                            : "Degas ended while LibreSorb was disconnected");
+                    continue;
+                }
                 if (!g.active) {
                     // a finished or stopped programme stays on show (once the block is cool) until cleared
                     s.phase = ph == StationPhase::Free && g.ended != StationPhase::Free ? g.ended : ph;

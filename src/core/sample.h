@@ -146,6 +146,7 @@ struct Sample {
     QDateTime degasStart, degasEnd;
     QVector<QPointF> degasTrace;   // (minutes, °C)
     bool degasSkipped = false;
+    QString degasInstrument;  // "SmartPrep" or "simulator"
     // analysis
     AnalysisMethod method;
     int port = 0;             // 1–3, 0 = none

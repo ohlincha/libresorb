@@ -370,7 +370,7 @@ QJsonObject Sample::toJson() const {
             {"mass", QJsonObject{{"tube_g", jnum(tubeMass)}, {"before_degas_g", jnum(massBefore)},
                                  {"degassed_g", jnum(massDegassed)}}},
             {"degas", QJsonObject{{"method", degas.toJson()}, {"station", station}, {"planned_port", plannedPort},
-                                  {"start", iso(degasStart)}, {"end", iso(degasEnd)}, {"skipped", degasSkipped},
+                                  {"start", iso(degasStart)}, {"end", iso(degasEnd)}, {"skipped", degasSkipped}, {"instrument", degasInstrument},
                                   {"trace_min_C", trace}}},
             {"analysis", QJsonObject{{"method", method.toJson()}, {"port", port}, {"start", iso(start)}, {"end", iso(end)},
                                      {"instrument", instrument}, {"free_space_warm_cm3", jnum(warmFs)},
@@ -400,6 +400,7 @@ Sample Sample::fromJson(const QJsonObject& o) {
     s.station = d["station"].toInt();
     s.plannedPort = d["planned_port"].toInt();
     s.degasStart = fromIso(d["start"]);
+    s.degasInstrument = d["instrument"].toString();
     s.degasEnd = fromIso(d["end"]);
     s.degasSkipped = d["skipped"].toBool();
     for (const QJsonValue& v : d["trace_min_C"].toArray()) s.degasTrace << QPointF(v[0].toDouble(), v[1].toDouble());
