@@ -28,6 +28,9 @@ public:
     // real instruments: send start, skip, pause and stop (true), or only log the commands (false, monitoring)
     void setControl(bool on);
     bool control() const { return m_control; }
+    // the TriStar's calibration file (the manufacturer's .CAL / cal<serial>.dat), sent after each connect with control
+    // on; empty: none (monitoring works, runs cannot start). Returns false with the reason if it cannot be read.
+    bool setCalibrationFile(const QString& path, QString* error = nullptr);
     void disconnectInstruments();
     Analyser* analyser() const { return m_analyser; }
     Degasser* degasser() const { return m_degasser; }
@@ -55,6 +58,8 @@ public:
 
     bool startDegas(Sample& s, int station, QString* error);
     bool startAnalysis(Sample& s, int port, QString* error);
+    // several ports in one go (the TriStar starts all its ports together): (sample, port) pairs
+    bool startAnalyses(const QVector<QPair<Sample*, int>>& runs, QString* error);
     bool skipDegas(int station, QString* error);
     bool stopDegas(int station, QString* error);
     bool clearStation(int station, QString* error);
@@ -90,7 +95,8 @@ private:
     void onShadow(const QString& device, const QString& what, const QByteArray& message);
     Sample* live(const QString& id);
     void persist(const QString& id);
-    void closeStaleRuns();   // samples left running by a closed program
+    void closeStaleRuns();   // samples left running by a closed program: taken up again on the real instruments
+    bool checkAnalysis(const Sample& s, QString* error) const;
 
     QString m_root, m_user, m_slug;
     bool m_admin = false;
@@ -102,6 +108,7 @@ private:
     QHash<QString, double> m_lastSave;     // trace minute of the last save, by id
     QFile* m_traffic = nullptr;
     bool m_control = true;
+    QByteArray m_calibration;
 };
 
 }  // namespace sorb

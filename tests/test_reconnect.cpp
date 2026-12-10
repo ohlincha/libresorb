@@ -20,6 +20,8 @@ using namespace sorb;
 class FakeSmartPrep : public QObject {
 public:
     bool answer = true;
+    bool app = true;                 // false: just switched on, its program not started (QRY: "App=" empty)
+    QVector<QByteArray> commands;    // everything but STT
     int dropCan = 0, cans = 0;
     QByteArray station[6] = {" 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA"};
     QSerialPort port;
@@ -33,7 +35,17 @@ public:
                 const QByteArray c = buf.mid(buf.startsWith(';') ? 1 : 0, end - (buf.startsWith(';') ? 1 : 0));
                 buf.remove(0, end + 1);
                 if (!answer || c.isEmpty()) continue;
+                if (c != "0STT") commands << c.mid(1);
                 QByteArray r;
+                if (c == "0EXE") {
+                    app = true;
+                    r = "0";
+                } else if (c.startsWith("0CLR") && c.size() == 5) {
+                    QByteArray& st = station[c[4] - '0'];
+                    const int m = st.lastIndexOf('M');
+                    if (m >= 0) st = st.left(m) + "M0";
+                    r = "0";
+                }
                 if (c.startsWith("0DEG") && c.size() > 4) {
                     station[c[4] - '0'] = "120 120CD0S100MA";
                     r = "0";
@@ -51,7 +63,7 @@ public:
                     for (const QByteArray& st : station) r += st + ":";
                 }
                 else if (c == "0GSN") r = "0263";
-                else if (c == "0QRY") r = "0Boot=1.00:App=1.04";
+                else if (c == "0QRY") r = app ? "0Boot=1.00:App=1.04" : "0Boot=1.00:App=";
                 if (!r.isEmpty()) port.write(";" + r + ";");
             }
         });
@@ -395,6 +407,41 @@ private slots:
         QVERIFY(dev->received.contains(QByteArray(1, 0x11)));
         QVERIFY(!dev->received.contains(QByteArray::fromHex("01ff3f0000")));   // no valve commands
         a.close();
+        delete dev;
+        pull(c);
+    }
+
+    // Switched on: EXE starts the degasser's program (as the manufacturer's software); the start and end flags are
+    // cleared with CLR, and a finished programme (flag F) is complete at once
+    void smartPrepStartUpAndFlags() {
+        QProcess* c = cable();
+        auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
+        dev->app = false;
+        QVERIFY(dev->open());
+        smartprep::SerialDegasser d(m_dir.filePath("a"));
+        d.setControl(true);
+        QString e;
+        QVERIFY2(d.open(&e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(dev->commands.contains("EXE"), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().firmware, QString("1.04"), 10000);
+        QSignalSpy done(&d, &Degasser::finished);
+        Sample s;
+        s.id = "s1";
+        s.name = "silica";
+        QVERIFY2(d.start(1, s, &e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(dev->commands.contains("DEG0" + QByteArray::number(s.degas.stages.size())) ||
+                                     std::any_of(dev->commands.begin(), dev->commands.end(), [](const QByteArray& x) { return x.startsWith("DEG0"); }),
+                                 5000);
+        dev->station[0] = "120 120OD0S100MS0 0";      // the start flag
+        QTRY_VERIFY_WITH_TIMEOUT(dev->commands.contains("CLR0"), 5000);
+        dev->station[0] = " 60  20OCMF1";             // the end flag
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 5000);
+        QCOMPARE(done.at(0).at(1).toBool(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(int(dev->commands.count("CLR0")), 2, 5000);
+        QVERIFY(d.setGas(2, true, &e));
+        QVERIFY(d.setTemperature(3, 35, &e));
+        QTRY_VERIFY_WITH_TIMEOUT(dev->commands.contains("VAL1O") && dev->commands.contains("TMP235"), 5000);
+        d.close();
         delete dev;
         pull(c);
     }

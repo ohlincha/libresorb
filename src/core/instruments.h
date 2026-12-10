@@ -114,6 +114,9 @@ public:
     virtual bool stop(int station, QString* error) = 0;
     virtual bool clear(int station, QString* error) = 0;   // a finished station becomes free
     virtual void adopt(int station, const Sample& sample) { Q_UNUSED(station); Q_UNUSED(sample); }   // see Analyser::adopt
+    // a free station: gas flow on/off; heat to a temperature (°C; 20 = heater down to room temperature, as after a degas)
+    virtual bool setGas(int station, bool open, QString* error) = 0;
+    virtual bool setTemperature(int station, int celsius, QString* error) = 0;
     virtual void close() {}
 
 signals:

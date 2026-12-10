@@ -137,9 +137,12 @@ private slots:
     }
 
     void smartprepAllowlist() {
-        for (const char* c : {"STT", "QRY", "GSN"}) QVERIFY(smartprep::checkCommand(c, nullptr));
-        for (const char* c : {"DEG0260 10 150 ", "TMP090", "VAL0O", "VAL0C", "CAN0", "SKP0", "CLR0", "EXE"})
-            QVERIFY(!smartprep::checkCommand(c, nullptr));
+        for (const char* c : {"STT", "QRY", "GSN", "EXE"}) QVERIFY(smartprep::checkCommand(c, nullptr));
+        for (const char* c : {"DEG0260 10 150 ", "TMP090", "VAL0O", "VAL0C", "CAN0", "SKP0", "CLR0"}) {
+            QVERIFY(!smartprep::checkCommand(c, nullptr));        // monitoring only
+            QVERIFY(smartprep::checkCommand(c, nullptr, true));   // control on
+        }
+        QVERIFY(!smartprep::checkCommand("XYZ", nullptr, true));
     }
 };
 

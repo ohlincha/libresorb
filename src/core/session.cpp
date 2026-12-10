@@ -65,6 +65,7 @@ bool Session::connectInstruments(const QString& aPort, const QString& dPort, QSt
         m_analyser = a;
     } else if (!aPort.isEmpty()) {
         auto* a = new tristar::SerialAnalyser(aPort, this);
+        a->setCalibration(m_calibration);
         a->setControl(m_control);
         connect(a, &tristar::SerialAnalyser::traffic, this, [this](bool out, const QByteArray& b) { onTraffic("tristar", out, b); });
         connect(a, &tristar::SerialAnalyser::shadow, this, [this](const QString& what, const QByteArray& b) { onShadow("tristar", what, b); });
@@ -118,10 +119,17 @@ bool Session::connectInstruments(const QString& aPort, const QString& dPort, QSt
 }
 
 void Session::disconnectInstruments() {
-    // running simulated samples end here (the simulator stops with the connection)
+    // running simulated samples end here (the simulator stops with the connection); on the real instruments the runs
+    // go on and are taken up again when LibreSorb connects
     for (auto it = m_live.begin(); it != m_live.end(); ++it) {
         Sample& s = it.value();
-        if (s.status == Status::Analysing || s.status == Status::Degassing) {
+        const bool real = s.status == Status::Analysing ? (m_analyser && !m_analyser->simulated())
+                                                        : (m_degasser && !m_degasser->simulated());
+        if ((s.status == Status::Analysing || s.status == Status::Degassing) && real) {
+            s.note(s.status == Status::Analysing ? "LibreSorb disconnected: the analysis goes on in the TriStar"
+                                                 : "LibreSorb disconnected: the degas goes on in the SmartPrep");
+            s.save();
+        } else if (s.status == Status::Analysing || s.status == Status::Degassing) {
             s.status = s.status == Status::Analysing ? Status::Stopped : (s.hasData() ? Status::Stopped : Status::New);
             s.note(s.status == Status::Stopped ? "Run ended: the instrument was disconnected" : "Degas ended: the degasser was disconnected");
             s.save();
@@ -147,9 +155,34 @@ void Session::disconnectInstruments() {
 }
 
 void Session::closeStaleRuns() {
-    // a sample marked as running that no instrument runs now was left by a program that closed
+    // A sample marked as running that no instrument runs now was left by a program that closed. On the real
+    // instruments the run goes on without the PC: it is taken up again (the driver ends it if the instrument is idle).
+    const bool realA = m_analyser && !m_analyser->simulated(), realD = m_degasser && !m_degasser->simulated();
     for (Sample s : listSamples(m_root, {})) {
-        if ((s.status == Status::Analysing || s.status == Status::Degassing) && !m_live.contains(s.id)) {
+        if (m_live.contains(s.id)) continue;
+        if (s.status == Status::Analysing && realA && s.instrument != "simulator" && s.port >= 1 && s.port <= kPorts &&
+            !m_portSample.contains(s.port)) {
+            s.note("Taken up again after LibreSorb reconnected");
+            m_live[s.id] = s;
+            m_portSample[s.port] = s.id;
+            persist(s.id);
+            m_analyser->adopt(s.port, s);
+            continue;
+        }
+        if (s.status == Status::Degassing && realD && s.degasInstrument != "simulator" && s.station >= 1 &&
+            s.station <= kStations && !m_stationSample.contains(s.station)) {
+            s.note("Taken up again after LibreSorb reconnected");
+            m_live[s.id] = s;
+            m_stationSample[s.station] = s.id;
+            m_lastSave[s.id] = 0;
+            persist(s.id);
+            m_degasser->adopt(s.station, s);
+            continue;
+        }
+        // a real run while the simulator (or nothing) is connected: left as it is, for the next real connection
+        if (s.status == Status::Analysing && s.instrument != "simulator" && !realA) continue;
+        if (s.status == Status::Degassing && !s.degasInstrument.isEmpty() && s.degasInstrument != "simulator" && !realD) continue;
+        if (s.status == Status::Analysing || s.status == Status::Degassing) {
             const bool degas = s.status == Status::Degassing;
             s.status = degas ? Status::New : Status::Stopped;
             s.note(degas ? "Degas record closed: the program was closed during degas"
@@ -157,6 +190,20 @@ void Session::closeStaleRuns() {
             s.save();
         }
     }
+}
+
+bool Session::setCalibrationFile(const QString& path, QString* error) {
+    m_calibration.clear();
+    bool ok = true;
+    if (!path.isEmpty()) {
+        m_calibration = tristar::calibrationFromFile(path, error);
+        ok = !m_calibration.isEmpty();
+    }
+    if (auto* a = qobject_cast<tristar::SerialAnalyser*>(m_analyser.data())) {
+        a->setCalibration(m_calibration);
+        a->setControl(m_control);   // sends it now if connected
+    }
+    return ok;
 }
 
 // ---------------------------------------------------------------- samples
@@ -266,6 +313,7 @@ bool Session::startDegas(Sample& s, int station, QString* error) {
     s.degasEnd = {};
     s.degasTrace.clear();
     s.degasSkipped = false;
+    s.degasInstrument = m_degasser->simulated() ? QStringLiteral("simulator") : m_degasser->state().model;
     s.note(QStringLiteral("Degas started on station %1: %2").arg(station).arg(s.degas.summary()));
     m_live[s.id] = s;
     m_stationSample[station] = s.id;
@@ -323,46 +371,51 @@ void Session::onDegasFinished(int station, bool complete, const QString& text) {
 
 // ---------------------------------------------------------------- analysis
 
-bool Session::startAnalysis(Sample& s, int port, QString* error) {
+bool Session::checkAnalysis(const Sample& s, QString* error) const {
+    auto fail = [&](const QString& e) {
+        if (error) *error = s.name.isEmpty() ? e : s.name + ": " + e;
+        return false;
+    };
+    if (s.name.trimmed().isEmpty()) return fail("Give the sample a name.");
+    if (!(s.mass() > 0)) return fail("Enter the sample mass.");
+    if (s.status == Status::Analysing || s.status == Status::Degassing) return fail("This sample is already running.");
+    // also a stopped analysis: its points are kept, never overwritten
+    if (s.hasData()) return fail("This sample already has an analysis. Make a new sample to measure again.");
+    const QString bad = s.method.check();
+    if (!bad.isEmpty()) return fail(bad);
+    return true;
+}
+
+bool Session::startAnalysis(Sample& s, int port, QString* error) { return startAnalyses({{&s, port}}, error); }
+
+bool Session::startAnalyses(const QVector<QPair<Sample*, int>>& runs, QString* error) {
     if (!m_analyser) {
         if (error) *error = "The analyser is not connected.";
         return false;
     }
-    if (s.name.trimmed().isEmpty()) {
-        if (error) *error = "Give the sample a name.";
-        return false;
+    for (const auto& r : runs)
+        if (!checkAnalysis(*r.first, error)) return false;
+    for (const auto& r : runs)
+        if (!saveSample(*r.first, error)) return false;
+    QVector<QPair<int, Sample>> list;
+    for (const auto& r : runs) list << qMakePair(r.second, *r.first);
+    if (!m_analyser->startPorts(list, error)) return false;
+    for (const auto& r : runs) {
+        Sample& s = *r.first;
+        const int port = r.second;
+        s.port = port;
+        s.status = Status::Analysing;
+        s.start = QDateTime::currentDateTime();
+        s.end = {};
+        s.points.clear();
+        s.p0Readings.clear();
+        s.instrument = m_analyser->simulated() ? QStringLiteral("simulator") : m_analyser->state().model;
+        s.note(QStringLiteral("Analysis started on port %1: %2, %3").arg(port).arg(s.method.name, s.method.pointsSummary()));
+        m_live[s.id] = s;
+        m_portSample[port] = s.id;
+        persist(s.id);
+        emit event({{"kind", "analysis_start"}, {"sample", s.name}, {"id", s.id}, {"port", port}, {"method", s.method.name}});
     }
-    if (!(s.mass() > 0)) {
-        if (error) *error = "Enter the sample mass.";
-        return false;
-    }
-    if (s.status == Status::Analysing || s.status == Status::Degassing) {
-        if (error) *error = "This sample is already running.";
-        return false;
-    }
-    if (s.hasData()) {                    // also a stopped analysis: its points are kept, never overwritten
-        if (error) *error = "This sample already has an analysis. Make a new sample to measure again.";
-        return false;
-    }
-    const QString bad = s.method.check();
-    if (!bad.isEmpty()) {
-        if (error) *error = bad;
-        return false;
-    }
-    if (!saveSample(s, error)) return false;
-    if (!m_analyser->start(port, s, error)) return false;
-    s.port = port;
-    s.status = Status::Analysing;
-    s.start = QDateTime::currentDateTime();
-    s.end = {};
-    s.points.clear();
-    s.p0Readings.clear();
-    s.instrument = m_analyser->simulated() ? QStringLiteral("simulator") : m_analyser->state().model;
-    s.note(QStringLiteral("Analysis started on port %1: %2, %3").arg(port).arg(s.method.name, s.method.pointsSummary()));
-    m_live[s.id] = s;
-    m_portSample[port] = s.id;
-    persist(s.id);
-    emit event({{"kind", "analysis_start"}, {"sample", s.name}, {"id", s.id}, {"port", port}, {"method", s.method.name}});
     return true;
 }
 

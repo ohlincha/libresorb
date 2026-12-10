@@ -483,7 +483,8 @@ void SimDegasser::stepStation(int i, double dtMin) {
             }
         }
     } else {
-        s.temp += (ambient - s.temp) * std::min(1.0, dtMin / 8.0);
+        const double target = std::isnan(g.hold) ? ambient : g.hold;   // a free station held at a temperature
+        s.temp += (target - s.temp) * std::min(1.0, dtMin / 8.0);
         if (s.phase == StationPhase::Cool && s.temp < 50) {
             s.phase = StationPhase::Done;
             s.gas = false;
@@ -512,6 +513,35 @@ void SimDegasser::stepStation(int i, double dtMin) {
         }
         s.minutesLeft = left + (s.phase == StationPhase::Cool ? std::max(0.0, 8.0 * std::log((s.temp - ambient) / 25.0)) : 20.0);
     }
+}
+
+bool SimDegasser::setGas(int station, bool open, QString* error) {
+    if (station < 1 || station > kStations) {
+        if (error) *error = "There is no station " + QString::number(station) + ".";
+        return false;
+    }
+    m_st.stations[station - 1].gas = open;
+    emit changed();
+    return true;
+}
+
+bool SimDegasser::setTemperature(int station, int celsius, QString* error) {
+    if (station < 1 || station > kStations) {
+        if (error) *error = "There is no station " + QString::number(station) + ".";
+        return false;
+    }
+    if (celsius < 20 || celsius > 400) {
+        if (error) *error = "Choose a temperature from 20 to 400 °C.";
+        return false;
+    }
+    if (m_st.stations[station - 1].busy()) {
+        if (error) *error = QStringLiteral("Station %1 is degassing.").arg(station);
+        return false;
+    }
+    m_prog[station - 1].hold = celsius <= 20 ? NAN : double(celsius);
+    m_st.stations[station - 1].setpoint = celsius;
+    emit changed();
+    return true;
 }
 
 bool SimDegasser::start(int station, const Sample& sample, QString* error) {
