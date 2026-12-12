@@ -91,7 +91,7 @@ QByteArray decompress(const QByteArray& data, int passes) {
 bool checkMessage(int channel, quint8 type, QString* why, bool control) {
     if (channel == 0 && type == 0x04) return true;
     if (channel == 1)
-        for (quint8 t : {0x00, 0x1E, 0x12, 0x15})   // status and read-backs
+        for (quint8 t : {0x00, 0x1E, 0x12, 0x15, 0x1C})   // status and read-backs
             if (type == t) return true;
     if (control && channel == 1)
         for (quint8 t : {0x0E, 0x0F, 0x10, 0x1F, 0x20, 0x21, 0x22, 0x11})
@@ -269,6 +269,24 @@ LogReply parseLog(const QByteArray& msg) {
     for (int i = 0; i < 4; ++i) l.values[i] = f32(msg, 11 + 4 * i);
     l.ok = true;
     return l;
+}
+
+P0Reply parseP0(const QByteArray& msg) {
+    P0Reply r;
+    if (msg.size() < 8 || quint8(msg[0]) != 0x70) return r;
+    r.port = quint8(msg[1]) + 1;
+    r.p0 = f32(msg, 4);
+    r.ok = r.port >= 1 && r.port <= 3;
+    return r;
+}
+
+QByteArray makeP0(int port, float p0) {
+    QByteArray d(10, 0);
+    d[0] = char(0x70);
+    d[1] = char(port - 1);
+    qToLittleEndian(p0, d.data() + 4);
+    qToLittleEndian(quint16(40), d.data() + 8);   // as recorded (meaning unknown)
+    return d;
 }
 
 QString logText(const LogReply& l) {
@@ -794,6 +812,23 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
         nextQuery();
         return;
     }
+    if (type == 0x70) {   // measured P0
+        m_query.clear();
+        const P0Reply r = parseP0(msg);
+        if (r.ok && m_run[r.port - 1].active) {
+            Run& run = m_run[r.port - 1];
+            run.p0At = QDateTime::currentMSecsSinceEpoch();
+            if (r.p0 > 100 && r.p0 < 2000 && std::isfinite(r.p0)) {
+                if (!(std::abs(run.p0 - r.p0) < 0.005))
+                    emit step(r.port, QStringLiteral("P₀ measured: %1 mmHg").arg(r.p0, 0, 'f', 2));
+                run.p0 = r.p0;
+            } else {
+                emit step(r.port, "The P₀ read back is not usable: the previous value is kept");
+            }
+        }
+        nextQuery();
+        return;
+    }
     if (type == 0x69 && msg.size() >= 14) {   // free space: port index, f32 warm, u16, f32 cold, u16
         m_query.clear();
         const int i = quint8(msg[1]);
@@ -946,7 +981,19 @@ void SerialAnalyser::nextQuery() {
         // asked once the port is on its isotherm (all its free space measured) or has points: the instrument's log
         // entry "free space measured" comes per measurement, not per port, and an earlier answer can be stale
         const PortStatus& ps = m_last.ports[i];
-        if (needFs && (ps.phase == 0x0E || ps.points > r.fetched)) {
+        // P0 from the P0 tube, as the manufacturer's software: asked when the port's status first shows it measured
+        // (bit 0x10), and again before a point once the method's interval has passed (the tube is refilled then)
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const bool p0Tube = r.method.p0Mode != "entered";
+        const bool needP0 = p0Tube && (std::isnan(r.p0) ? ((ps.phase & 0x10) || ps.points > r.fetched)
+                                                       : (ps.points > r.fetched &&
+                                                          now - r.p0At > qint64(std::max(1, r.method.p0IntervalMin)) * 60000));
+        if (needP0 && now - r.p0AskedAt > 30000) {
+            q = QByteArray(4, 0);
+            q[0] = 0x1C;
+            q[1] = char(i);   // u16 0: the recorded read (a non-zero argument is never sent)
+            m_run[i].p0AskedAt = now;   // unanswered: the points are fetched meanwhile, P0 asked again later
+        } else if (needFs && ((ps.phase & 0x0F) == 0x0E || ps.points > r.fetched)) {
             if (QDateTime::currentMSecsSinceEpoch() < r.fsRetryAt) continue;
             q = QByteArray(1, 0x15) + char(i);
         } else if (!needFs && m_last.ports[i].points > r.fetched) {
@@ -977,11 +1024,16 @@ void SerialAnalyser::onPoint(const PointReply& rp) {
     if (!r.active || rp.index != r.fetched) return;
     ++r.fetched;
     const AnalysisMethod& m = r.method;
-    // P0: the entered value; measured P0 is not read from the instrument yet (not recorded): the estimate is used
-    const double p0 = m.p0 > 0 ? m.p0 : 760.0;
-    if (m.p0Mode != "entered" && !r.p0Noted) {
-        r.p0Noted = true;
-        emit step(rp.port, QStringLiteral("P₀ from the P₀ tube is not read yet: P/P₀ uses %1 mmHg (P and the gas dosed are kept)").arg(p0));
+    // P0: the entered value, or the one measured in the P0 tube and read back (1C); the estimate only if the
+    // instrument has not given one (P and the gas dosed are kept, so P/P0 can be recomputed)
+    double p0 = m.p0 > 0 ? m.p0 : 760.0;
+    if (m.p0Mode != "entered") {
+        if (std::isfinite(r.p0)) {
+            p0 = r.p0;
+        } else if (!r.p0Noted) {
+            r.p0Noted = true;
+            emit step(rp.port, QStringLiteral("P₀ not read back yet: P/P₀ uses %1 mmHg (P and the gas dosed are kept)").arg(p0));
+        }
     }
     Point pt;
     pt.p = rp.p;

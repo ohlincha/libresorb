@@ -7,7 +7,8 @@
 // Messages over 1024 data bytes: first part = type, u32 total length, 1024 bytes; then raw 1024-byte parts.
 //
 // Monitoring sends the link reset, the version query (channel 0, type 04), the status poll (channel 1, type 00) and
-// the read-backs: a point (1E), a log entry (12) and the measured free space (15). With control on (Administration ▸
+// the read-backs: a point (1E), a log entry (12), the measured free space (15) and the measured P0 (1C, port, u16 0;
+// answer 70: port, u16, f32 P0 mmHg, u16: recorded 2026-12-11 in a real LN2 run). With control on (Administration ▸
 // Settings) it also sends what the manufacturer's software sends to run an analysis (recorded 2026-12-10): the
 // calibration on connecting (0E, from the lab's calibration file), the conditions (0F, one message for all ports that
 // start), start (10), skip (1F), suspend (20), resume (21), cancel (22) and the sign-off at the end (11).
@@ -65,7 +66,8 @@ Info parseInfo(const QByteArray& msg);   // msg starts with the type byte 05
 
 struct PortStatus {    // one port's block in the status (40 bytes from 126, 166, 206)
     int state = 0;       // 0 idle (or cancelled while others run), 3 running, 4 finished
-    int phase = 0;       // 0x0E isotherm, 0x0C terminating, 0x0F/1 suspended (seen; others unknown)
+    int phase = 0;       // 0x0E isotherm, 0x0C terminating, 0x0F/1 suspended; bit 0x10 set once P0 is measured
+                         // (0x12, then 0x1E on the isotherm, real run 2026-12-11; others unknown)
     int step = 0;        // the instrument's step number (27 leak test, 18 end evacuation, …)
     int points = 0;      // points measured so far (u16 at 264, 268, 272)
     int adsorption = 0;  // of which adsorption points (u16 at 266, …)
@@ -97,6 +99,13 @@ struct LogReply {      // 66: an entry of the instrument's log
     bool ok = false;
 };
 LogReply parseLog(const QByteArray& msg);
+struct P0Reply {       // 70: the measured P0 of a port
+    int port = 0;      // 1–3
+    float p0 = NAN;    // mmHg
+    bool ok = false;
+};
+P0Reply parseP0(const QByteArray& msg);
+QByteArray makeP0(int port, float p0);   // for tests
 QString logText(const LogReply& l);   // "Free space measured: …" or "Instrument log entry 0x17 …"
 // The calibration the analyser needs after every connect (0E): 67 bytes from the lab's calibration file
 // (the manufacturer's .CAL / cal<serial>.dat: the block after "SUBSET1024"); empty with the reason if not found.
@@ -175,12 +184,15 @@ private:
         int fetched = 0;             // points received
         double warm = NAN, cold = NAN;
         bool p0Noted = false;
+        double p0 = NAN;             // P0 read back from the instrument (1C), mmHg; NAN: not yet
+        qint64 p0At = 0;             // when it was read (ms)
+        qint64 p0AskedAt = 0;        // when it was last asked (ms): asked again after 30 s at the earliest
     };
     Run m_run[kPorts];
     Status m_last;
     bool m_statusSeen = false;       // a status read since the link was (re)established
     int m_logFetched = -1;           // log entries read (-1: not known yet: the old ones are not read)
-    QByteArray m_query;              // the read-back waiting for its answer (1E, 12, 15), empty: none
+    QByteArray m_query;              // the read-back waiting for its answer (1E, 12, 15, 1C), empty: none
     qint64 m_queryAt = 0;
     bool m_ownRun = false;           // the instrument's run is one LibreSorb started or took up (11 is ours to send)
     qint64 m_signOffAt = 0;          // 11 sent (ms); sent again if the instrument still shows the end later

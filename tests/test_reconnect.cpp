@@ -98,6 +98,7 @@ public:
     QVector<Log> log;
     float warm[3] = {7.5f, 7.6f, 7.7f}, cold[3] = {23.0f, 23.5f, 24.0f};
     int adsorption[3] = {0, 0, 0};   // the status's count of adsorption points
+    float p0[3] = {0, 0, 0};         // P0 measured in the P0 tube (> 0: status phase bit 0x10 set, 1C answered)
     int startDelay = 0;              // ms from 10 until the status shows the run
     int dropSignOff = 0;             // sign-offs (11) lost on the line
     QByteArray calibration, conditions;
@@ -160,7 +161,7 @@ public:
             st.logCount = int(log.size());
             for (int i = 0; i < 3; ++i) {
                 st.ports[i].state = state[i];
-                st.ports[i].phase = state[i] == 3 && !pts[i].isEmpty() ? 0x0E : 0;
+                st.ports[i].phase = (state[i] == 3 && !pts[i].isEmpty() ? 0x0E : 0) | (state[i] == 3 && p0[i] > 0 ? 0x10 : 0);
                 st.ports[i].points = int(pts[i].size());
                 st.ports[i].adsorption = adsorption[i];
             }
@@ -198,6 +199,10 @@ public:
             qToLittleEndian(log[n].code, r.data() + 5);
             std::memcpy(r.data() + 11, log[n].v, 16);
             send(1, r);
+        } else if (t == 0x1C && m.size() == 4) {   // as recorded 2026-12-11: 1C <port> 00 00 -> 70 <port> 00 00 f32 u16
+            const int i = quint8(m[1]);
+            if (i > 2 || p0[i] <= 0 || m[2] || m[3]) return;
+            send(1, tristar::makeP0(i + 1, p0[i]));
         } else if (t == 0x15 && m.size() == 2) {
             const int i = quint8(m[1]);
             QByteArray r(14, 0);
@@ -688,6 +693,40 @@ private slots:
         r.dev->pts[0] << FakeTriStar::Pt{150.0f, 3.5f, 55} << FakeTriStar::Pt{300.0f, 4.0f, 70};
         QTRY_COMPARE_WITH_TIMEOUT(points.count(), 3, 8000);
         QCOMPARE(points.at(2).at(1).value<Point>().desorption, false);
+        done(r);
+    }
+
+    // P0 measured in the P0 tube (real LN2 run 2026-12-11): asked with 1C when the status shows it measured (phase
+    // bit 0x10), before the first point; P/P0 uses it. Not answered: the points still come (estimate), asked again later
+    void triStarMeasuredP0() {
+        Rig r = rig();
+        QString e;
+        QVERIFY2(r.a->open(&e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->calibration, testCalibration(), 8000);
+        QTest::qWait(1200);
+        Sample s1, s2;
+        s1.id = "s1", s1.name = "one", s1.massBefore = 0.2, s1.method = twoPoints();
+        s1.method.p0Mode = "intervals";
+        s2 = s1;
+        s2.id = "s2", s2.name = "two";
+        QSignalSpy points(r.a, &Analyser::pointMeasured);
+        QVERIFY2(r.a->startPorts({{1, s1}, {2, s2}}, &e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->run, 1, 5000);
+        QTest::qWait(1500);
+        for (const QByteArray& m : r.dev->received) QVERIFY(quint8(m[0]) != 0x1C);   // not before it is measured
+        r.dev->p0[0] = 769.8196f;
+        QTRY_VERIFY_WITH_TIMEOUT(r.dev->received.contains(QByteArray::fromHex("1c000000")), 5000);
+        QVERIFY(!r.dev->received.contains(QByteArray::fromHex("1c010000")));   // port 2: not measured yet
+        r.dev->pts[0] << FakeTriStar::Pt{75.0f, 3.0f, 40};
+        QTRY_COMPARE_WITH_TIMEOUT(points.count(), 1, 8000);
+        QVERIFY(qAbs(points.at(0).at(1).value<Point>().p0 - 769.8196) < 1e-3);
+        QVERIFY(qAbs(points.at(0).at(1).value<Point>().x - 75.0 / 769.8196) < 1e-6);
+        QCOMPARE(count(r.dev->received, QByteArray::fromHex("1c000000")), 1);   // once, as the manufacturer's software
+        // port 2's instrument does not answer: its point still comes, with the estimate
+        r.dev->pts[1] << FakeTriStar::Pt{76.0f, 2.0f, 41};
+        QTRY_COMPARE_WITH_TIMEOUT(points.count(), 2, 10000);
+        QVERIFY(r.dev->received.contains(QByteArray::fromHex("1c010000")));
+        QVERIFY(qAbs(points.at(1).at(1).value<Point>().p0 - 750.0) < 1e-9);
         done(r);
     }
 
