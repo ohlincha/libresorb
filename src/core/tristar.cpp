@@ -88,6 +88,18 @@ QByteArray decompress(const QByteArray& data, int passes) {
     return d;
 }
 
+bool checkMessage(int channel, const QByteArray& msg, QString* why, bool control) {
+    if (msg.isEmpty()) {
+        if (why) *why = QStringLiteral("refused: empty message");
+        return false;
+    }
+    if (channel == 1 && quint8(msg[0]) == 0x1C && !(msg.size() == 4 && quint8(msg[1]) < 3 && !msg[2] && !msg[3])) {
+        if (why) *why = QStringLiteral("refused: 1C only as the recorded read (1C <port> 00 00)");
+        return false;
+    }
+    return checkMessage(channel, quint8(msg[0]), why, control);
+}
+
 bool checkMessage(int channel, quint8 type, QString* why, bool control) {
     if (channel == 0 && type == 0x04) return true;
     if (channel == 1)
@@ -273,7 +285,7 @@ LogReply parseLog(const QByteArray& msg) {
 
 P0Reply parseP0(const QByteArray& msg) {
     P0Reply r;
-    if (msg.size() < 8 || quint8(msg[0]) != 0x70) return r;
+    if (msg.size() < 10 || quint8(msg[0]) != 0x70 || msg[2] || msg[3]) return r;   // selector 0 (the read sent)
     r.port = quint8(msg[1]) + 1;
     r.p0 = f32(msg, 4);
     r.ok = r.port >= 1 && r.port <= 3;
@@ -327,8 +339,9 @@ constexpr qint64 kStartGrace = 30000;     // ms after a start in which an idle s
 constexpr qint64 kSignOffRetry = 20000;   // ms: 11 sent again if the instrument still shows the end
 // The instrument's step numbers as seen in one run on port 1 (2026-12-10); unknown ones are shown as numbers
 Phase phaseOf(const PortStatus& p, bool measuredFs, bool desorbing) {
-    if (p.phase == 0x0E) return desorbing ? Phase::Desorption : Phase::Adsorption;
-    if (p.phase == 0x0C || p.step == 18) return Phase::Finishing;
+    const int ph = p.phase & 0x0F;   // bit 0x10: P0 measured
+    if (ph == 0x0E) return desorbing ? Phase::Desorption : Phase::Adsorption;
+    if (ph == 0x0C || p.step == 18) return Phase::Finishing;
     if (p.step == 27) return Phase::LeakTest;
     if (p.step >= 21 && p.step <= 31) return Phase::Evacuating;
     if (p.step >= 5 && p.step <= 12 && measuredFs) return Phase::FreeSpace;
@@ -381,6 +394,7 @@ void SerialAnalyser::lostLink(const QString& note) {
     m_lastSent = 0;
     m_partial.clear();
     m_query.clear();
+    for (Run& r : m_run) r.p0AskedAt = 0;   // a P0 read lost with the link is asked again at once
     if (was) emit message("TriStar: " + note, true);
     emit changed();
 }
@@ -493,6 +507,7 @@ bool SerialAnalyser::startPorts(const QVector<QPair<int, Sample>>& runs, QString
         r.method = sample.method;
         r.mass = sample.mass();
         if (sample.method.freeSpace == "entered") r.warm = sample.method.warmFs, r.cold = sample.method.coldFs;
+        m_st.p0 = NAN;
         PortState& p = m_st.ports[port - 1];
         p = PortState();
         p.sampleId = sample.id;
@@ -522,6 +537,11 @@ void SerialAnalyser::adopt(int port, const Sample& sample) {
     r.method = sample.method;
     r.mass = sample.mass();
     r.fetched = int(sample.points.size());
+    if (!sample.p0Readings.isEmpty()) {   // measured earlier in this run: kept, and read again before the next point
+        r.p0 = sample.p0Readings.last().y();
+        r.p0At = 0;
+    }
+    if (!sample.points.isEmpty()) r.lastMinutes = sample.points.last().t;
     r.warm = sample.warmFs;
     r.cold = sample.coldFs;
     if (sample.method.freeSpace == "entered") r.warm = sample.method.warmFs, r.cold = sample.method.coldFs;
@@ -615,7 +635,7 @@ void SerialAnalyser::sendRaw(quint16 w, const QByteArray& payload) {
 
 bool SerialAnalyser::sendMessage(int channel, const QByteArray& msg) {
     QString why;
-    if (msg.isEmpty() || !checkMessage(channel, quint8(msg[0]), &why, m_control)) {
+    if (!checkMessage(channel, msg, &why, m_control)) {
         emit message(why, true);
         return false;
     }
@@ -634,6 +654,7 @@ void SerialAnalyser::reset() {
     m_signOffAt = 0;
     m_partial.clear();
     m_query.clear();
+    for (Run& r : m_run) r.p0AskedAt = 0;   // a P0 read lost with the link is asked again at once
     sendRaw(0x03E0);
     ++m_tries;
 }
@@ -716,6 +737,7 @@ void SerialAnalyser::onFrame(const Frame& f) {
         m_signOffAt = 0;
         m_partial.clear();
         m_query.clear();
+        for (Run& r : m_run) r.p0AskedAt = 0;
         m_calibrated = false;
         m_stage = Stage::Info;
         sendMessage(0, QByteArray(1, 0x04));
@@ -743,6 +765,16 @@ void SerialAnalyser::onFrame(const Frame& f) {
         }
     }
     onMessage(f.channel, p);
+}
+
+// The read-back a reply answers: only the reply to the one waiting releases it (a late reply to a read-back that timed
+// out is still used, but does not release another's place)
+static bool answers(const QByteArray& query, quint8 reply, int portIndex) {
+    if (query.size() < 2) return false;
+    const quint8 q = quint8(query[0]);
+    const bool type = (q == 0x1E && reply == 0x72) || (q == 0x12 && reply == 0x66) || (q == 0x15 && reply == 0x69) ||
+                      (q == 0x1C && reply == 0x70);
+    return type && (q == 0x12 || quint8(query[1]) == portIndex);
 }
 
 void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
@@ -794,13 +826,13 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
         return;
     }
     if (type == 0x72) {
-        m_query.clear();
+        if (msg.size() >= 2 && answers(m_query, type, quint8(msg[1]))) m_query.clear();
         onPoint(parsePoint(msg));
         nextQuery();
         return;
     }
     if (type == 0x66) {
-        m_query.clear();
+        if (answers(m_query, type, 0)) m_query.clear();
         const LogReply l = parseLog(msg);
         if (l.ok) {
             m_logFetched = std::max(m_logFetched, l.index + 1);
@@ -813,24 +845,28 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
         return;
     }
     if (type == 0x70) {   // measured P0
-        m_query.clear();
+        if (msg.size() >= 2 && answers(m_query, type, quint8(msg[1]))) m_query.clear();
         const P0Reply r = parseP0(msg);
         if (r.ok && m_run[r.port - 1].active) {
             Run& run = m_run[r.port - 1];
-            run.p0At = QDateTime::currentMSecsSinceEpoch();
             if (r.p0 > 100 && r.p0 < 2000 && std::isfinite(r.p0)) {
-                if (!(std::abs(run.p0 - r.p0) < 0.005))
-                    emit step(r.port, QStringLiteral("P₀ measured: %1 mmHg").arg(r.p0, 0, 'f', 2));
+                run.p0At = QDateTime::currentMSecsSinceEpoch();
+                run.p0Tries = 0;
+                run.p0BadNoted = false;
+                if (!(std::abs(run.p0 - r.p0) < 0.005)) emit p0Measured(r.port, run.lastMinutes, r.p0);
                 run.p0 = r.p0;
-            } else {
-                emit step(r.port, "The P₀ read back is not usable: the previous value is kept");
+                m_st.p0 = r.p0;
+                emit changed();
+            } else if (!run.p0BadNoted) {   // asked again after 30 s
+                run.p0BadNoted = true;
+                emit step(r.port, "The P₀ read back is not usable yet: asked again");
             }
         }
         nextQuery();
         return;
     }
     if (type == 0x69 && msg.size() >= 14) {   // free space: port index, f32 warm, u16, f32 cold, u16
-        m_query.clear();
+        if (answers(m_query, type, quint8(msg[1]))) m_query.clear();
         const int i = quint8(msg[1]);
         const double warm = f32(msg, 2), cold = f32(msg, 8);
         if (i >= 0 && i < kPorts && m_run[i].active && !(warm > 0 && cold > 0 && std::isfinite(warm) && std::isfinite(cold))) {
@@ -889,12 +925,13 @@ void SerialAnalyser::onStatus(const Status& s) {
         const bool desorbing = ps.points >= adsorption && adsorption > 0;
         p.phase = phaseOf(ps, r.method.freeSpace == "measured", desorbing);
         p.point = std::min(ps.points + 1, std::max(1, p.total));
-        if (ps.phase == 0x0E && ps.points < r.method.table.size()) p.target = r.method.table[ps.points].x;
+        const bool isotherm = (ps.phase & 0x0F) == 0x0E;
+        if (isotherm && ps.points < r.method.table.size()) p.target = r.method.table[ps.points].x;
         p.stepIndex = -1;
         p.canSkip = ps.state == 3;
         QString t;
         if (ps.state == 3) {
-            if (ps.phase == 0x0E)
+            if (isotherm)
                 t = QStringLiteral("%1: point %2 of %3 (P/P₀ %4)").arg(phaseText(p.phase)).arg(ps.points + 1).arg(p.total).arg(p.target, 0, 'f', 3);
             else
                 t = QStringLiteral("%1 (instrument step %2)").arg(phaseText(p.phase)).arg(ps.step);
@@ -919,9 +956,14 @@ void SerialAnalyser::onStatus(const Status& s) {
     for (int i = 0; i < kPorts; ++i) {
         Run& r = m_run[i];
         if (!r.active || r.fetched < s.ports[i].points) continue;
-        // all ports of a run are in state 3 from its start: 0 later (or after a reconnection) is a cancelled port
-        if (s.run == 1 && s.ports[i].state == 0 && (r.seen || r.adopted))
-            finishRun(i + 1, false, QStringLiteral("Analysis stopped on port %1 (%2 points)").arg(i + 1).arg(r.fetched));
+        // all ports of a run are in state 3 from its start: 0 later (or after a reconnection) is a port that ended
+        // while others go on: finished (phase 0x1C, terminating: real run 2026-12-11) or cancelled (phase 0)
+        if (s.run == 1 && s.ports[i].state == 0 && (r.seen || r.adopted)) {
+            if ((s.ports[i].phase & 0x0F) == 0x0C)
+                finishRun(i + 1, true, QStringLiteral("Analysis complete on port %1 (%2 points)").arg(i + 1).arg(r.fetched));
+            else
+                finishRun(i + 1, false, QStringLiteral("Analysis stopped on port %1 (%2 points)").arg(i + 1).arg(r.fetched));
+        }
     }
     if (s.run == 4 && allFetched) {
         // the sign-off frees the instrument's copy of the points: only for LibreSorb's own run, once they are saved
@@ -982,18 +1024,26 @@ void SerialAnalyser::nextQuery() {
         // entry "free space measured" comes per measurement, not per port, and an earlier answer can be stale
         const PortStatus& ps = m_last.ports[i];
         // P0 from the P0 tube, as the manufacturer's software: asked when the port's status first shows it measured
-        // (bit 0x10), and again before a point once the method's interval has passed (the tube is refilled then)
+        // (bit 0x10, the port running), and again before a point once the method's interval has passed (the tube is
+        // refilled then). The points wait for the first P0 (three tries, 30 s apart); then the estimate is used
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const bool running = m_last.run != 0 && ps.state == 3;
         const bool p0Tube = r.method.p0Mode != "entered";
-        const bool needP0 = p0Tube && (std::isnan(r.p0) ? ((ps.phase & 0x10) || ps.points > r.fetched)
-                                                       : (ps.points > r.fetched &&
+        const bool pointWaiting = ps.points > r.fetched;
+        const bool needP0 = p0Tube && (std::isnan(r.p0) ? ((running && (ps.phase & 0x10)) || pointWaiting)
+                                                       : (pointWaiting &&
                                                           now - r.p0At > qint64(std::max(1, r.method.p0IntervalMin)) * 60000));
-        if (needP0 && now - r.p0AskedAt > 30000) {
+        const bool holdPoints = p0Tube && std::isnan(r.p0) && r.p0Tries < 3;
+        if (needP0 && now - r.p0AskedAt > 30000 && (std::isnan(r.p0) ? r.p0Tries < 3 : true)) {
             q = QByteArray(4, 0);
             q[0] = 0x1C;
-            q[1] = char(i);   // u16 0: the recorded read (a non-zero argument is never sent)
-            m_run[i].p0AskedAt = now;   // unanswered: the points are fetched meanwhile, P0 asked again later
-        } else if (needFs && ((ps.phase & 0x0F) == 0x0E || ps.points > r.fetched)) {
+            q[1] = char(i);   // u16 0: the recorded read (checkMessage refuses anything else)
+            m_run[i].p0AskedAt = now;
+            ++m_run[i].p0Tries;
+            continue;
+        }
+        if (holdPoints && pointWaiting && r.p0Tries > 0) continue;   // waiting for P0's answer or its next try
+        if (needFs && ((running && (ps.phase & 0x0F) == 0x0E) || ps.points > r.fetched)) {
             if (QDateTime::currentMSecsSinceEpoch() < r.fsRetryAt) continue;
             q = QByteArray(1, 0x15) + char(i);
         } else if (!needFs && m_last.ports[i].points > r.fetched) {
@@ -1032,9 +1082,10 @@ void SerialAnalyser::onPoint(const PointReply& rp) {
             p0 = r.p0;
         } else if (!r.p0Noted) {
             r.p0Noted = true;
-            emit step(rp.port, QStringLiteral("P₀ not read back yet: P/P₀ uses %1 mmHg (P and the gas dosed are kept)").arg(p0));
+            emit step(rp.port, QStringLiteral("P₀ not read back: P/P₀ uses %1 mmHg (P and the gas dosed are kept)").arg(p0));
         }
     }
+    r.lastMinutes = rp.minutes;
     Point pt;
     pt.p = rp.p;
     pt.p0 = p0;
