@@ -36,6 +36,8 @@ inline quint16 word(int channel, int ns, int nr, bool compressed = false) {
     return quint16((compressed ? 0x8000 : 0) | (channel << 10) | (ns << 5) | nr);
 }
 bool checkMessage(int channel, quint8 type, QString* why, bool control = false);   // the allowlist
+bool checkMessage(int channel, const QByteArray& msg, QString* why, bool control = false);   // the allowlist, whole
+                                                                  // message (1C only as the recorded read: 1C k 00 00)
 // a message as frame bodies: compressed when longer than 128 bytes, in parts when longer than 1024 data bytes,
 // as the manufacturer's software sends the analysis conditions (word without NS/NR: the caller numbers them)
 QVector<QPair<bool, QByteArray>> messageParts(const QByteArray& msg);   // (compressed, payload)
@@ -66,8 +68,9 @@ Info parseInfo(const QByteArray& msg);   // msg starts with the type byte 05
 
 struct PortStatus {    // one port's block in the status (40 bytes from 126, 166, 206)
     int state = 0;       // 0 idle (or cancelled while others run), 3 running, 4 finished
-    int phase = 0;       // 0x0E isotherm, 0x0C terminating, 0x0F/1 suspended; bit 0x10 set once P0 is measured
-                         // (0x12, then 0x1E on the isotherm, real run 2026-12-11; others unknown)
+    int phase = 0;       // low nibble: 0x0E isotherm, 0x0C terminating, 0x0F/1 suspended; bit 0x10 set once P0 is
+                         // measured (0x12, 0x1E on the isotherm, 0x1C terminating: real run 2026-12-11).
+                         // A port that finishes while others go on: state 0 with phase 0x1C (a cancelled one: 0)
     int step = 0;        // the instrument's step number (27 leak test, 18 end evacuation, …)
     int points = 0;      // points measured so far (u16 at 264, 268, 272)
     int adsorption = 0;  // of which adsorption points (u16 at 266, …)
@@ -187,6 +190,9 @@ private:
         double p0 = NAN;             // P0 read back from the instrument (1C), mmHg; NAN: not yet
         qint64 p0At = 0;             // when it was read (ms)
         qint64 p0AskedAt = 0;        // when it was last asked (ms): asked again after 30 s at the earliest
+        int p0Tries = 0;             // asked without a usable answer since the last usable one
+        bool p0BadNoted = false;     // an unusable answer is noted once
+        double lastMinutes = 0;      // the instrument's time of the latest point (min)
     };
     Run m_run[kPorts];
     Status m_last;

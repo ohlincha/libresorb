@@ -94,6 +94,19 @@ private slots:
         QVERIFY(tristar::checkMessage(1, 0x00, nullptr));
         QString why;
         for (quint8 t : {0x00, 0x12, 0x15, 0x1E, 0x1C}) QVERIFY(tristar::checkMessage(1, t, nullptr));   // status and read-backs
+        // 1C only as the recorded read: 1C <port 0-2> 00 00
+        QVERIFY(tristar::checkMessage(1, QByteArray::fromHex("1c020000"), nullptr));
+        QVERIFY(!tristar::checkMessage(1, QByteArray::fromHex("1c000100"), nullptr));
+        QVERIFY(!tristar::checkMessage(1, QByteArray::fromHex("1c030000"), nullptr));
+        QVERIFY(!tristar::checkMessage(1, QByteArray::fromHex("1c00"), nullptr, true));
+        // the P0 answer as recorded on 2026-12-11
+        const tristar::P0Reply r0 = tristar::parseP0(QByteArray::fromHex("70010000757440442800"));
+        QVERIFY(r0.ok);
+        QCOMPARE(r0.port, 2);
+        QVERIFY(qAbs(r0.p0 - 769.8196f) < 1e-3f);
+        QCOMPARE(tristar::makeP0(2, r0.p0), QByteArray::fromHex("70010000757440442800"));
+        QVERIFY(!tristar::parseP0(QByteArray::fromHex("70010100757440442800")).ok);   // another selector
+        QVERIFY(!tristar::parseP0(QByteArray::fromHex("7001000075744044")).ok);       // short
         for (quint8 t : {0x01, 0x02, 0x03, 0x07, 0x0E, 0x0F, 0x10, 0x11, 0x1F, 0x20, 0x22}) QVERIFY(!tristar::checkMessage(1, t, &why));
         for (quint8 t : {0x0E, 0x0F, 0x10, 0x11, 0x1F, 0x20, 0x21, 0x22}) QVERIFY(tristar::checkMessage(1, t, nullptr, true));
         for (quint8 t : {0x01, 0x02, 0x03, 0x07}) QVERIFY(!tristar::checkMessage(1, t, nullptr, true));   // valves, servo, dewar

@@ -62,10 +62,10 @@ are fetched when the link is back.
 |---|---|
 | 100 | run state: 0 idle, 1 running, 3 terminating, 4 finished (waits for the PC's `11`, then 0) |
 | 124 | u16 log count |
-| 126 + 40·k | port k (0–2), 40 bytes: state (3 running, 4 finished, 0 idle or cancelled), phase (`0E` isotherm, `0C` terminating), step (21–31 evacuation, 18 end of evacuation, 27 leak test) |
+| 126 + 40·k | port k (0–2), 40 bytes: state (3 running, 4 finished, 0 idle, cancelled, or ended while other ports go on), phase (low nibble `E` isotherm, `C` terminating; bit `10` once P0 is measured: `12`, `1E`, `1C`), step (21–31 evacuation, 18 end of evacuation, 27 leak test). A port that ends while others go on: state 0 with phase `1C` when it finished, phase 0 when it was cancelled |
 | 264 + 4·k | u16 points measured on port k; +2 the adsorption points |
 
-Port 1's fields were seen in recordings; ports 2 and 3 follow the same layout (inferred, to be checked).
+All three ports' fields were seen in a real three-port run (11 Dec 2026): ports 3 and 2 finished before port 1.
 
 ## Read-backs (channel 1)
 
