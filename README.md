@@ -4,7 +4,7 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Latest release: [0.9.1](https://github.com/ohlincha/libresorb/releases/latest)** (10 December 2026): fixes from code review; not yet run on the instruments.
+**Latest release: [0.9.2](https://github.com/ohlincha/libresorb/releases/latest)** (12 December 2026): measured P0 read from the TriStar; checked against a real run recorded with the manufacturer's software. Not yet run on the instruments by LibreSorb itself.
 
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
@@ -35,8 +35,11 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   free space and log back as they are measured, computes the quantity adsorbed, and signs off at the end. Skip,
   suspend, resume and cancel act on one port. The SmartPrep's program is started after power-on, start and end flags
   are cleared, and a free station's gas and heater can be set (Instrument ▸ Degas station). Runs go on in the
-  instruments when LibreSorb or the link stops; LibreSorb takes them up again when it connects. Still to come: the P0
-  tube's readings (P0 is entered or estimated until they are recorded).
+  instruments when LibreSorb or the link stops; LibreSorb takes them up again when it connects.
+- **Checked against a real run (0.9.2).** A three-port nitrogen analysis on the TriStar (11 December 2026), recorded
+  while the manufacturer's software ran it: LibreSorb builds the same analysis conditions byte for byte from the
+  sample files, and for the sample checked its results (single point, BET, Langmuir, t-plot, BJH) match the
+  manufacturer's report to every printed digit (the t-plot micropore area is left out when the micropore volume is negative). P0 measured in the P0 tube is now read from the instrument, as the manufacturer's software does.
 - **Control of the real instruments (0.8.2).** With serial ports set (Administration ▸
   Settings), the program reads the analyser's and the degasser's status and, with *Control* ticked, starts, skips,
   pauses and stops runs with the commands the manufacturer's software was recorded sending (resume on the TriStar

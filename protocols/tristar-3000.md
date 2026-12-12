@@ -74,6 +74,7 @@ Port 1's fields were seen in recordings; ports 2 and 3 follow the same layout (i
 | `1E <k> <u16 n>` | `72 <k> <u16 n>` f32 pressure (mmHg), f32 quantity dosed (cm³ STP), u32 minutes: point n of port k |
 | `12 <u16 n>` | `66 <u16 n> <u16 a> <u16 code> <u32 time, 0.01 s>` 4 × f32: log entry n. Codes: `0F` free space, `11` cancel, `12` suspend, `13` resume, `14` skip. `a` is not yet understood. |
 | `15 <k>` | `69 <k>` f32 warm free space, u16, f32 cold free space, u16 |
+| `1C <k> 00 00` | `70 <k> 00 00` f32 P0 (mmHg) measured in the P0 tube, u16 (40; not understood): asked once per port when the port's status phase gains bit `10` (P0 measured: phase `12`, then `1E` on the isotherm), before its first point (real LN2 run, 11 Dec 2026: 769.82 mmHg, the value the manufacturer's report shows) |
 
 The quantity adsorbed (cm³/g STP) is computed on the PC, as the manufacturer's software does (checked against its
 files): n = (Q − P/760 · (cold + P · V · C)) / mass, with V = (cold − warm)/(1 − T/298), T the bath temperature
@@ -136,7 +137,10 @@ LibreSorb's (one sample file per port, in port order).
 ## What LibreSorb sends
 
 Without *Control* (Administration ▸ Settings): only the link reset, acknowledgements, `04` on channel 0 and the
-status and read-back requests (`00`, `1E`, `12`, `15`) on channel 1; control commands are written to the traffic log
+status and read-back requests (`00`, `1E`, `12`, `15`, `1C`) on channel 1; control commands are written to the traffic log
 as `"dir": "shadow"`. With *Control*: also `0E`, `0F`, `10`, `1F`, `20`, `21`, `22` and `11`. Valve, servo, elevator
-and dewar commands are always refused (an allow-list in `src/core/tristar.cpp`). Not yet recorded: the P0 tube's
-readings during a run with liquid nitrogen; LibreSorb uses the entered or estimated P0 until they are known.
+and dewar commands are always refused (an allow-list in `src/core/tristar.cpp`). P0 at intervals: LibreSorb reads the
+measured P0 (`1C`) as the manufacturer's software does, and again before a point once the method's interval has passed
+(not yet recorded: the 11 Dec run was shorter than its 120 min interval). A real run with three ports (11 Dec 2026):
+the conditions (`0F`) LibreSorb builds from the sample files are byte-identical to the manufacturer's, and for the
+sample checked its results match the manufacturer's report to every printed digit.
