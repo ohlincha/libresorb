@@ -23,3 +23,5 @@ Not entirely clear how to use (he doesn't know the original software either).
 One read-only page with all 6 SmartPrep stations and 3 TriStar ports: one tile each with state, stage, temperature
 or pressure and time left; clicking a tile opens it in Degas or Analysis. No scrolling; Degas and Analysis stay as
 they are.
+
+- Later (André 2026-12-12: leave for now): compare the NLDFT kernels with experiment and literature: MCM-41 series of Kruk, Jaroniec & Sayari (Langmuir 1997; XRD pore sizes vs condensation P/P0) for the silica kernel, Lastoskie/Gubbins/Quirke 1993 and Neimark/Ravikovitch filling and condensation pressures vs pore size; then replace the "indicative" warning with what is validated.
