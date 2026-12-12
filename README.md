@@ -129,8 +129,17 @@ sudo apt update && sudo apt install libresorb
 On Ubuntu 24.04 write `noble` instead of `trixie`.
 
 Installers for Windows, macOS and Linux (.deb for Debian 13 and Ubuntu 24.04) are on the
-[releases page](https://github.com/ohlincha/libresorb/releases). The Windows and macOS builds are not signed:
-Windows asks to confirm (*More info ▸ Run anyway*); on macOS, right-click ▸ Open the first time.
+[releases page](https://github.com/ohlincha/libresorb/releases). The Windows and macOS builds are not signed with a
+paid certificate: Windows asks to confirm (*More info ▸ Run anyway*).
+
+**macOS, first start.** The app is signed ad hoc but not notarised by Apple, so macOS refuses it at first
+("cannot be opened" / "Apple could not verify"). Drag LibreSorb into *Applications*, then:
+- **macOS 15 or later:** open LibreSorb once (it is refused, click *Done*), then *System Settings ▸ Privacy &
+  Security*, scroll down to "LibreSorb was blocked" and click **Open Anyway**, then **Open** and your password.
+- **macOS 12–14:** right-click (or Control-click) LibreSorb in *Applications* ▸ **Open** ▸ **Open**.
+- **Any version, in Terminal:** `xattr -dr com.apple.quarantine /Applications/LibreSorb.app`
+
+This is needed once per version; afterwards LibreSorb opens normally.
 
 **Controller program (firmware).** After it is switched on, the TriStar 3000 needs its controller program loaded
 from the PC. That program belongs to the manufacturer and is not included in LibreSorb. LibreSorb does not load it:
