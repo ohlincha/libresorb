@@ -185,7 +185,7 @@ jobs:
           tag="${GITHUB_REF#refs/tags/}"
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "LibreSorb ${tag#v}" \
-              --notes "Installers for LibreSorb ${tag#v}. Untested on real hardware."
+              --notes "Installers for LibreSorb ${tag#v}. Untested on real hardware. macOS, first start: the app is not notarised, so macOS refuses it once. macOS 15+: open it, then System Settings > Privacy & Security > Open Anyway. macOS 12-14: right-click the app > Open > Open. Or in Terminal: xattr -dr com.apple.quarantine /Applications/LibreSorb.app"
           gh release upload "$tag" files/* -R "$GITHUB_REPOSITORY" --clobber
 
   apt:
