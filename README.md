@@ -4,7 +4,7 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Latest release: [0.9.2](https://github.com/ohlincha/libresorb/releases/latest)** (12 December 2026): measured P0 read from the TriStar; checked against a real run recorded with the manufacturer's software. Not yet run on the instruments by LibreSorb itself.
+**Latest release: [0.9.3](https://github.com/ohlincha/libresorb/releases/latest)** (13 December 2026): runs on Windows XP, so it can be installed on the TriStar's own PC next to the manufacturer's software. Tested in an XP SP3 virtual machine; not yet on the instrument PC, and not yet run on the instruments by LibreSorb itself.
 
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
@@ -132,6 +132,12 @@ Installers for Windows, macOS and Linux (.deb for Debian 13 and Ubuntu 24.04) ar
 [releases page](https://github.com/ohlincha/libresorb/releases). The Windows and macOS builds are not signed with a
 paid certificate: Windows asks to confirm (*More info ▸ Run anyway*).
 
+**Windows XP (the analyser's own PC).** `LibreSorb-<version>-WindowsXP-Setup.exe` installs LibreSorb next to the
+manufacturer's software without changing it; it also runs on later 32- and 64-bit Windows. The zip holds the same
+two programs, to run without installing. Only one program can use the analyser's serial port at a time: close the
+manufacturer's software before connecting LibreSorb, and the other way round. This build uses Qt 5.6
+(`packaging/xp/`); it has the same features as the others.
+
 **macOS, first start.** The app is signed ad hoc but not notarised by Apple, so macOS refuses it at first
 ("cannot be opened" / "Apple could not verify"). Drag LibreSorb into *Applications*, then:
 - **macOS 15 or later:** open LibreSorb once (it is refused, click *Done*), then *System Settings ▸ Privacy &
@@ -164,7 +170,8 @@ calculations, which the C++ code was checked against.
 ## Build
 
 C++17 and Qt 6 (Core, Gui, Widgets, SerialPort, Network). `cmake -S . -B build -G Ninja && cmake --build build &&
-ctest --test-dir build`. On Debian or Ubuntu: `apt install qt6-base-dev qt6-serialport-dev`.
+ctest --test-dir build`. On Debian or Ubuntu: `apt install qt6-base-dev qt6-serialport-dev`. The Windows XP build
+is made on Linux with `packaging/xp/build-qt.sh` (once) and `packaging/xp/build-xp.sh`.
 
 ## Protocols
 
