@@ -332,9 +332,11 @@ void MainWindow::buildMenus() {
     inst->addAction(tl);
     QMenu* station = inst->addMenu("Degas station");
     m_stationMenu = station;
-    station->addAction("Gas flow on", this, [this] { stationGas(true); });
-    station->addAction("Gas flow off", this, [this] { stationGas(false); });
+    // while a sample file is shown, these first bring the stations back (the selected one acted on is in view)
+    station->addAction("Gas flow on", this, [this] { if (!leaveView()) stationGas(true); });
+    station->addAction("Gas flow off", this, [this] { if (!leaveView()) stationGas(false); });
     station->addAction("Heat to…", this, [this] {
+        if (leaveView()) return;
         Degasser* d = m_session->degasser();
         if (!d || !m_signedIn) return;
         bool ok = false;
@@ -343,6 +345,7 @@ void MainWindow::buildMenus() {
         if (ok && !d->setTemperature(m_station + 1, t, &e)) QMessageBox::warning(this, "Degas station", e);
     });
     station->addAction("Heater off", this, [this] {
+        if (leaveView()) return;
         QString e;
         if (!m_signedIn) return;
         if (Degasser* d = m_session->degasser(); d && !d->setTemperature(m_station + 1, 20, &e)) QMessageBox::warning(this, "Degas station", e);
@@ -761,6 +764,7 @@ QWidget* MainWindow::buildDegas() {
         auto* res = new QPushButton("Show results");
         connect(res, &QPushButton::clicked, this, [this] {
             const QString id = m_view;
+            m_search->clear();
             showView(2);
             selectResult(id);
         });
@@ -1025,9 +1029,7 @@ QWidget* MainWindow::buildAnalysis() {
         auto* sheet = new QPushButton("All method settings…");
         sheet->setToolTip("The analysis method this sample was measured with; it can be saved to your methods.");
         connect(sheet, &QPushButton::clicked, this, [this] {
-            Sample s;
-            if (!m_session->findSample(m_view, &s)) return;
-            MethodDialog d(s.method, m_session->methodsDir() + "/analysis", QString(), this);
+            MethodDialog d(m_viewSample.method, m_session->methodsDir() + "/analysis", QString(), this, true);
             d.exec();
             QSignalBlocker b(m_anMethod);
             loadAnalysisMethods();   // a method saved from the sheet is listed now
@@ -1037,6 +1039,7 @@ QWidget* MainWindow::buildAnalysis() {
         res->setObjectName("measure");
         connect(res, &QPushButton::clicked, this, [this] {
             const QString id = m_view;
+            m_search->clear();
             showView(2);
             selectResult(id);
         });
@@ -1368,22 +1371,29 @@ void MainWindow::showView(int i) {
     refresh();
 }
 
-void MainWindow::showSampleTreatment(const QString& id) {
-    m_view = id;
+void MainWindow::setView(const QString& id) {
+    m_viewSample = Sample();
+    m_view = !id.isEmpty() && m_session->findSample(id, &m_viewSample) ? id : QString();
     m_degasFormKey.clear();
     m_anFormKey.clear();
+}
+
+bool MainWindow::leaveView() {
+    if (m_view.isEmpty()) return false;
+    setView({});
     refresh();
+    return true;
 }
 
 void MainWindow::selectStation(int i) {
-    m_view.clear();   // back to the live stations
+    setView({});   // back to the live stations
     m_station = i;
     m_degasFormKey.clear();
     refreshDegas();
 }
 
 void MainWindow::selectPort(int i) {
-    m_view.clear();
+    setView({});
     m_port = i;
     m_anFormKey.clear();
     refreshAnalysis();
@@ -1484,10 +1494,12 @@ void MainWindow::refreshDegas() {
     const StationState& s = st.stations[m_station];
     // the plot: planned and measured temperature
     Sample smp;
-    const bool viewing = !m_view.isEmpty() && m_session->findSample(m_view, &smp);
+    const bool viewing = !m_view.isEmpty();
+    if (viewing) smp = m_viewSample;
     const QString id = viewing ? m_view : m_session->sampleOnStation(m_station + 1);
     const bool have = viewing || (!id.isEmpty() && s.phase != StationPhase::Free && m_session->findSample(id, &smp));
-    m_degasTitle->setText(viewing ? (smp.station ? QStringLiteral("Station %1 · %2").arg(smp.station).arg(smp.name) : smp.name)
+    const QDateTime when = smp.degasStart.isValid() ? smp.degasStart : smp.end.isValid() ? smp.end : smp.created;
+    m_degasTitle->setText(viewing ? QStringLiteral("%1 · %2").arg(smp.name, when.toString("d MMM yyyy"))
                           : have  ? QStringLiteral("Station %1 · %2").arg(m_station + 1).arg(smp.name)
                                   : QStringLiteral("Station %1").arg(m_station + 1));
     if (viewing) m_degasNow->clear();
@@ -1515,7 +1527,8 @@ void MainWindow::refreshDegas() {
         measured.markers = false;
         measured.label = "measured";
         measured.pts = smp.degasTrace;
-        series << planned << measured;
+        if (!smp.degas.stages.isEmpty()) series << planned;
+        if (!measured.pts.isEmpty() || !viewing) series << measured;
     }
     m_degasPlot->setSeries(series);
     // the right panel
@@ -1548,26 +1561,24 @@ void MainWindow::refreshDegasForm() {
     const int page = m_degasPage->currentIndex();
     Sample smp;
     if (page == 3) {
-        if (!m_session->findSample(m_view, &smp)) return;
+        smp = m_viewSample;
         QStringList info;
-        double from = smp.degasTrace.isEmpty() ? 25 : smp.degasTrace.first().y();
         for (int k = 0; k < smp.degas.stages.size(); ++k) {
             const DegasStage& g = smp.degas.stages[k];
             info << QStringLiteral("Stage %1: to %2 °C at %3 °C/min, hold %4 min").arg(k + 1).arg(g.temp, 0, 'f', 0).arg(g.rate, 0, 'f', 0).arg(g.soak, 0, 'f', 0);
-            from = g.temp;
         }
         if (smp.degas.stages.isEmpty()) info << "No degas programme recorded";
         if (smp.degasStart.isValid())
-            info << QStringLiteral("Degassed %1 → %2").arg(smp.degasStart.toString("d MMM yyyy HH:mm"),
-                                                           smp.degasEnd.isValid() ? smp.degasEnd.toString("HH:mm") : QStringLiteral("?"))
+            info << QStringLiteral("Heated %1 → %2").arg(smp.degasStart.toString("d MMM yyyy HH:mm"),
+                                                         smp.degasEnd.isValid() ? smp.degasEnd.toString("d MMM HH:mm") + QStringLiteral(", then cooled")
+                                                                                : QStringLiteral("?"))
                  + (smp.degasSkipped ? QStringLiteral(" (a stage was skipped)") : QString());
         else info << "Degas time not recorded";
         if (std::isfinite(smp.massBefore)) info << QStringLiteral("Mass %1 g").arg(smp.massBefore, 0, 'f', 4);
         if (std::isfinite(smp.massDegassed)) info << QStringLiteral("Degassed mass %1 g").arg(smp.massDegassed, 0, 'f', 4);
         if (!smp.source.isEmpty()) info << "From " + smp.source;
         m_dgViewSample->setText(smp.name + "  " + smp.id);
-        m_dgViewInfo->setText(smp.degas.name + "\n" + info.join("\n"));
-        (void)from;
+        m_dgViewInfo->setText((smp.degas.stages.isEmpty() ? QString() : smp.degas.name + "\n") + info.join("\n"));
         return;
     }
     const QString id = m_session->sampleOnStation(m_station + 1);
@@ -1655,10 +1666,11 @@ void MainWindow::refreshAnalysis() {
     // centre: the port's isotherm
     const PortState& p = st.ports[m_port];
     Sample smp;
-    const bool viewing = !m_view.isEmpty() && m_session->findSample(m_view, &smp);
+    const bool viewing = !m_view.isEmpty();
+    if (viewing) smp = m_viewSample;
     const QString id = viewing ? m_view : m_session->sampleOnPort(m_port + 1);
     const bool have = viewing || (!id.isEmpty() && p.phase != Phase::Idle && m_session->findSample(id, &smp));
-    m_isoTitle->setText(viewing ? (smp.port ? QStringLiteral("Port %1 · %2").arg(smp.port).arg(smp.name) : smp.name)
+    m_isoTitle->setText(viewing ? QStringLiteral("%1 · %2").arg(smp.name, (smp.end.isValid() ? smp.end : smp.created).toString("d MMM yyyy"))
                         : have  ? QStringLiteral("Port %1 · %2").arg(m_port + 1).arg(smp.name)
                                 : QStringLiteral("Port %1").arg(m_port + 1));
     QVector<XYPlot::Series> series;
@@ -1676,7 +1688,7 @@ void MainWindow::refreshAnalysis() {
             const Point& l = smp.points.last();
             m_isoNow->setText(QStringLiteral("last point P/P₀ %1 · %2 cm³/g STP").arg(l.x, 0, 'f', 4).arg(l.n, 0, 'f', 3));
         } else {
-            m_isoNow->setText(p.busy() ? p.step : QString());
+            m_isoNow->setText(p.busy() && !viewing ? p.step : QString());
         }
         m_steps->clear();
         const int from = std::max(0, int(smp.log.size()) - 5);
@@ -1716,11 +1728,12 @@ void MainWindow::refreshAnalysis() {
             info << (m.freeSpace == "measured" ? QStringLiteral("Free space measured (helium)")
                      : m.freeSpace == "calculated" ? QStringLiteral("Free space calculated")
                                                    : QStringLiteral("Free space entered"));
-            if (std::isfinite(smp.warmFs)) info << QStringLiteral("  warm %1 cm³, cold %2 cm³").arg(smp.warmFs, 0, 'f', 4).arg(smp.coldFs, 0, 'f', 4);
+            if (std::isfinite(smp.warmFs) && std::isfinite(smp.coldFs))
+                info << QStringLiteral("  warm %1 cm³, cold %2 cm³").arg(smp.warmFs, 0, 'f', 4).arg(smp.coldFs, 0, 'f', 4);
             info << (m.p0Mode == "intervals" ? QStringLiteral("P₀ measured every %1 min").arg(m.p0IntervalMin)
                                              : QStringLiteral("P₀ entered %1 mmHg").arg(m.p0, 0, 'f', 2));
             info << QStringLiteral("Equilibration %1 s").arg(m.equilS) << m.pointsSummary();
-            info << QStringLiteral("Mass %1 g").arg(smp.mass(), 0, 'f', 4);
+            if (std::isfinite(smp.mass())) info << QStringLiteral("Mass %1 g").arg(smp.mass(), 0, 'f', 4);
             info << QStringLiteral("%1, %2 points").arg(statusText(smp.status)).arg(smp.points.size());
             if (smp.start.isValid())
                 info << QStringLiteral("Analysed %1 → %2").arg(smp.start.toString("d MMM yyyy HH:mm"),
@@ -2697,8 +2710,8 @@ void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
         const double n = s.points.isEmpty() ? 0 : s.points.last().n;
         return QStringLiteral("%1|%2|%3|%4").arg(s.source.toLower(), s.name).arg(s.points.size()).arg(n, 0, 'g', 10);
     };
-    QSet<QString> have;
-    for (const Sample& s : m_session->samples(false)) have.insert(key(s));
+    QHash<QString, QString> have;   // key -> id
+    for (const Sample& s : m_session->samples(false)) have.insert(key(s), s.id);
     QStringList bad;
     QString last;
     int ok = 0, same = 0, i = 0;
@@ -2716,6 +2729,7 @@ void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
         }
         if (have.contains(key(probe))) {
             ++same;
+            last = have.value(key(probe));   // opened again: shown as before
             continue;
         }
         Sample s;
@@ -2726,13 +2740,13 @@ void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
                 if (!s.degas.stages.isEmpty()) keepUsedMethod("degas", s.degas.name, s.degas.toJson());
                 keepUsedMethod("analysis", s.method.name, s.method.toJson());
             }
-            have.insert(key(s));
+            have.insert(key(s), s.id);
         } else {
             bad << QFileInfo(f).fileName() + ": " + e;
         }
     }
     progress.setValue(files.size());
-    if (keepMethods && !last.isEmpty()) m_view = last;   // Degas and Analysis show the opened file as if treated here
+    if (keepMethods && !last.isEmpty()) setView(last);   // Degas and Analysis show the opened file as if treated here
     showView(2);
     refreshResultsList();
     if (!last.isEmpty()) selectResult(last);
@@ -2947,6 +2961,7 @@ void MainWindow::onEvent(const QJsonObject& e) {
 // ---------------------------------------------------------------- users
 
 void MainWindow::onSignIn(const User& u, bool admin) {
+    setView({});   // nothing opened before the sign-in is shown to this user
     m_session->setUser(u.name, u.slug, admin);
     QString e;
     if (!m_recorder->signIn(u.name, u.slug, u.group, admin, &e)) statusBar()->showMessage(e, 8000);
@@ -2967,7 +2982,7 @@ void MainWindow::signOut(const QString& how) {
     m_session->clearUser();
     m_signedIn = false;
     m_ready.clear();   // the next user does not start this user's loaded samples
-    m_view.clear();
+    setView({});
     m_activity->clear();   // nor reads this user's activity and traffic
     m_activity->setProperty("last", QString());
     m_log->clear();

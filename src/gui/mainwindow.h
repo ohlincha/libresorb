@@ -160,8 +160,10 @@ private:
     QLineEdit* m_dgDoneMass = nullptr;
     QString m_degasFormKey;
     QString m_view;   // a finished or imported sample shown in Degas and Analysis as if just treated here ("": the live instruments)
+    sorb::Sample m_viewSample;   // its copy, read once
     QLabel *m_dgViewSample = nullptr, *m_dgViewInfo = nullptr, *m_anViewSample = nullptr, *m_anViewInfo = nullptr;
-    void showSampleTreatment(const QString& id);   // Degas and Analysis show this sample
+    void setView(const QString& id);   // Degas and Analysis show this sample ("": the live instruments)
+    bool leaveView();                  // true if a sample was shown (now the live instruments again)
 
     // analysis
     int m_port = 0;
