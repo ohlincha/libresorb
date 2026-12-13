@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
     if (qEnvironmentVariableIsSet("LIBRESORB_SHOT_USER"))
         QTimer::singleShot(100, &w, [&w] { w.signInBySlug(qEnvironmentVariable("LIBRESORB_SHOT_USER")); });
 
-    if (qEnvironmentVariableIsSet("LIBRESORB_OPEN"))   // a sample file opened at the start (screenshots)
+    if (!qEnvironmentVariable("LIBRESORB_OPEN").isEmpty())   // a sample file opened at the start (screenshots)
         QTimer::singleShot(250, &w, [&w] { w.openSampleFile(qEnvironmentVariable("LIBRESORB_OPEN")); });
     const QString shot = qEnvironmentVariable("LIBRESORB_SHOT");
     if (!shot.isEmpty()) {

@@ -127,7 +127,8 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
     o.massBefore = si.f64(1);
     o.created = qtcompat::fromSecsSinceEpoch(f.u32(0x10));
 
-    // degas
+    // degas (none in the file: no programme, not the default one)
+    o.degas.stages.clear();
     if (sub.contains(725)) {
         const Buf& dg = sub[725];
         o.degas.name = dg.str(1, 51);
