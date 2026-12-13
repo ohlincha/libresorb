@@ -75,6 +75,10 @@ QString Theme::qss() const {
         {"ui", g_uiFamily.isEmpty() ? QStringLiteral("sans-serif") : g_uiFamily},
         {"mono", g_monoFamily.isEmpty() ? QStringLiteral("monospace") : g_monoFamily}};
     for (const auto& t : tokens) s.replace("{{" + t.first + "}}", t.second);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    // Qt 5 reads a numeric CSS weight as its own 0-99 scale times 8: 600 would be Bold, 700 Black
+    s.replace("font-weight: 600", "font-weight: 504").replace("font-weight: 700", "font-weight: 600");
+#endif
     return s;
 }
 
@@ -131,7 +135,9 @@ void Theme::apply(QApplication* app, const QString& name0) {
     p.setColor(QPalette::HighlightedText, t.onAccent);
     p.setColor(QPalette::ToolTipBase, t.panel2);
     p.setColor(QPalette::ToolTipText, t.text);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 12, 0)
     p.setColor(QPalette::PlaceholderText, t.faint);
+#endif
     p.setColor(QPalette::Mid, t.border);
     p.setColor(QPalette::Link, t.accent);
     p.setColor(QPalette::Disabled, QPalette::Text, t.faint);

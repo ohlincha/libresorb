@@ -1,4 +1,5 @@
 #include "gui/plot.h"
+#include "qtcompat.h"
 
 #include "gui/theme.h"
 
@@ -227,7 +228,7 @@ void XYPlot::paintEvent(QPaintEvent*) {
         p.setPen(QPen(s.color, 2.2, s.dashed ? Qt::DashLine : Qt::SolidLine));
         p.drawLine(lx, int(r.top()) + 12, lx + 18, int(r.top()) + 12);
         p.setPen(th.muted);
-        const int w = p.fontMetrics().horizontalAdvance(s.label);
+        const int w = qtcompat::textWidth(p.fontMetrics(), s.label);
         p.drawText(lx + 24, int(r.top()) + 17, s.label);
         lx += w + 48;
     }
@@ -256,19 +257,19 @@ void XYPlot::paintEvent(QPaintEvent*) {
 
 void XYPlot::mousePressEvent(QMouseEvent* e) {
     if (!m_band || !m_bandEdit || e->button() != Qt::LeftButton) return;
-    const double x = e->position().x();
+    const double x = qtcompat::mousePos(e).x();
     if (std::abs(x - px(m_lo)) < 8) m_drag = 1;
     else if (std::abs(x - px(m_hi)) < 8) m_drag = 2;
 }
 
 void XYPlot::mouseMoveEvent(QMouseEvent* e) {
-    m_mouse = e->position();
+    m_mouse = qtcompat::mousePos(e);
     if (m_drag) {
-        const double v = fromPx(std::clamp(e->position().x(), area().left(), area().right()));
+        const double v = fromPx(std::clamp(qtcompat::mousePos(e).x(), area().left(), area().right()));
         if (m_drag == 1) m_lo = std::min(v, m_hi);
         else m_hi = std::max(v, m_lo);
     } else if (m_band && m_bandEdit) {
-        const double x = e->position().x();
+        const double x = qtcompat::mousePos(e).x();
         setCursor(std::abs(x - px(m_lo)) < 8 || std::abs(x - px(m_hi)) < 8 ? Qt::SizeHorCursor : Qt::ArrowCursor);
     }
     update();
@@ -290,7 +291,7 @@ void XYPlot::mouseReleaseEvent(QMouseEvent* e) {
         for (int i = 0; i < m_s[si].pts.size(); ++i) {
             const QPointF q = m_s[si].pts[i];
             if (!std::isfinite(q.y()) || (m_logX && q.x() <= 0)) continue;
-            const QPointF d = QPointF(px(q.x()), py(q.y())) - e->position();
+            const QPointF d = QPointF(px(q.x()), py(q.y())) - qtcompat::mousePos(e);
             const double dd = d.x() * d.x() + d.y() * d.y();
             if (dd < best) best = dd, bs = si, bi = i;
         }

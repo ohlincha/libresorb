@@ -6,7 +6,7 @@
 #include "core/instruments.h"
 
 #include <QElapsedTimer>
-#include <QRandomGenerator>
+#include "qtcompat.h"
 
 class QTimer;
 

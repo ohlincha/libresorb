@@ -120,7 +120,8 @@ QString ordinal(int k) {
 }  // namespace
 
 QString hex(const QByteArray& b, int max) {
-    QString s = QString::fromLatin1(b.left(max).toHex(' '));
+    QString s;
+    for (const char c : b.left(max)) s += QString::asprintf(s.isEmpty() ? "%02x" : " %02x", uchar(c));
     if (b.size() > max) s += QStringLiteral(" … (%1 bytes)").arg(b.size());
     return s;
 }

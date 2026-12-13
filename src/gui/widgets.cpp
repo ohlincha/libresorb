@@ -1,4 +1,5 @@
 #include "gui/widgets.h"
+#include "qtcompat.h"
 #include <QAbstractItemView>
 #include <QHelpEvent>
 #include <QToolTip>
@@ -70,7 +71,7 @@ void Dot::paintEvent(QPaintEvent*) {
 }
 
 void ClickFrame::mouseReleaseEvent(QMouseEvent* e) {
-    if (e->button() == Qt::LeftButton && rect().contains(e->position().toPoint())) emit clicked();
+    if (e->button() == Qt::LeftButton && rect().contains(qtcompat::mousePos(e).toPoint())) emit clicked();
     QFrame::mouseReleaseEvent(e);
 }
 
@@ -82,7 +83,7 @@ ElideCombo::ElideCombo(QWidget* parent) : QComboBox(parent) {
 
 void ElideCombo::showPopup() {
     int w = width();
-    for (int i = 0; i < count(); ++i) w = std::max(w, fontMetrics().horizontalAdvance(itemText(i)) + 40);
+    for (int i = 0; i < count(); ++i) w = std::max(w, qtcompat::textWidth(fontMetrics(), itemText(i)) + 40);
     view()->setMinimumWidth(w);
     QComboBox::showPopup();
 }
@@ -92,7 +93,7 @@ bool ElideCombo::event(QEvent* e) {
         QStyleOptionComboBox o;
         initStyleOption(&o);
         const QRect r = style()->subControlRect(QStyle::CC_ComboBox, &o, QStyle::SC_ComboBoxEditField, this);
-        if (fontMetrics().horizontalAdvance(currentText()) > r.width()) {
+        if (qtcompat::textWidth(fontMetrics(), currentText()) > r.width()) {
             const QString tip = toolTip().isEmpty() ? currentText() : currentText() + "\n\n" + toolTip();
             QToolTip::showText(static_cast<QHelpEvent*>(e)->globalPos(), tip, this);
             return true;

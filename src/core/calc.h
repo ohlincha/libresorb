@@ -10,7 +10,8 @@
 #include <QVector>
 #include <cmath>
 
-namespace sorb::calc {
+namespace sorb {
+namespace calc {
 
 constexpr double kAvogadro = 6.023e23;
 constexpr double kMolarVolume = 22414.0;
@@ -140,4 +141,5 @@ struct AlphaS {
 AlphaS alphaS(const QVector<double>& x, const QVector<double>& n, Curve curve = Curve::HarkinsJura, double lo = 0.6,
               double hi = 1.0, double density = kN2Density);
 
-}  // namespace sorb::calc
+}  // namespace calc
+}  // namespace sorb

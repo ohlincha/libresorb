@@ -1,4 +1,5 @@
 #include "gui/methoddialog.h"
+#include "qtcompat.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -137,7 +138,7 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
     ad->addRow("Non-ideality (/mmHg)", m_nonid = dspin(0, 1, 8, ""));
     ad->addRow("Density conversion", m_density = dspin(0.0001, 1, 7, ""));
     ad->addRow("Bath temperature", m_bath = dspin(1, 400, 3, "K"));
-    connect(m_gas, &QComboBox::activated, this, [this](int i) {
+    connect(m_gas, LS_INT_SIGNAL(QComboBox, activated), this, [this](int i) {
         const Gas& g = kGases[i];
         m_csa->setValue(g.csa);
         m_nonid->setValue(g.nonid);
@@ -301,7 +302,7 @@ void MethodDialog::fillTable(const QVector<TablePoint>& t) {
         br->addItems({"Ads.", "Des."});
         br->setToolTip("Adsorption or desorption");
         br->setCurrentIndex(p.desorption ? 1 : 0);
-        connect(br, &QComboBox::currentIndexChanged, this, &MethodDialog::check);
+        connect(br, LS_INT_SIGNAL(QComboBox, currentIndexChanged), this, &MethodDialog::check);
         m_table->setCellWidget(r, 1, br);
         const QStringList roles{"BET", "t", "BJH", "TPV"};
         for (int k = 0; k < 4; ++k) {
