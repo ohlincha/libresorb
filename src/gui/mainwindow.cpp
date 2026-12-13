@@ -29,6 +29,7 @@
 #include <QDirIterator>
 #include <QDockWidget>
 #include <QFile>
+#include <QFontMetrics>
 #include <QTextBrowser>
 #include <QTime>
 #include <QDoubleSpinBox>
@@ -168,7 +169,12 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     m_activity->setObjectName("activity");
     m_activity->setReadOnly(true);
     m_activity->setMaximumBlockCount(500);
-    m_activity->setFixedHeight(3 * m_activity->fontMetrics().lineSpacing() + 14);
+    {   // three lines at the bar's own font (set here, not in the stylesheet, so the height can follow it)
+        QFont f = m_activity->font();
+        f.setPixelSize(12);
+        m_activity->setFont(f);
+        m_activity->setFixedHeight(3 * QFontMetrics(f).lineSpacing() + 14);
+    }
     m_activity->setToolTip("What LibreSorb is doing.");
     v->addWidget(m_activity);
     connect(m_stack, &QStackedWidget::currentChanged, this, [this](int i) { m_activity->setVisible(i == 1); });
@@ -196,13 +202,23 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     });
     connect(m_session, &Session::traffic, this, [this](const QString& device, const QString& dir, const QByteArray& b) {
         if (!m_logDock->isVisible()) return;
-        QString hex = QString::fromLatin1(b.toHex(' '));
-        if (hex.size() > 3 * 256) hex = hex.left(3 * 256) + QStringLiteral("… (%1 bytes)").arg(b.size());
+        const QByteArray h = b.left(256).toHex();   // spaced by hand: toHex(char) needs Qt 5.9 (the XP build has 5.6)
+        QString hex;
+        hex.reserve(h.size() * 3 / 2);
+        for (int i = 0; i < h.size(); i += 2) hex += (i ? QStringLiteral(" ") : QString()) + QString::fromLatin1(h.mid(i, 2));
+        if (b.size() > 256) hex += QStringLiteral(" … (%1 bytes)").arg(b.size());
         const QString arrow = dir == "out" ? QStringLiteral("→") : dir == "in" ? QStringLiteral("←") : QStringLiteral("not sent:");
-        m_log->appendPlainText(QStringLiteral("%1  %2 %3 %4").arg(QTime::currentTime().toString("HH:mm:ss.zzz"),
+        m_logPending << (QStringLiteral("%1  %2 %3 %4").arg(QTime::currentTime().toString("HH:mm:ss.zzz"),
                                                                   device == "tristar" ? QStringLiteral("TriStar  ") : QStringLiteral("SmartPrep"),
                                                                   arrow, hex));
     });
+    auto* logFlush = new QTimer(this);   // the traffic log in batches: a busy link sends many small reads
+    connect(logFlush, &QTimer::timeout, this, [this] {
+        if (m_logPending.isEmpty()) return;
+        m_log->appendPlainText(m_logPending.join('\n'));
+        m_logPending.clear();
+    });
+    logFlush->start(250);
     m_timer = new QTimer(this);
     m_timer->setInterval(500);
     connect(m_timer, &QTimer::timeout, this, [this] {
@@ -2350,7 +2366,14 @@ void MainWindow::refreshResult() {
         lines << QStringLiteral("Sample %1 (%2), %3").arg(m_res.name, m_res.id, m_res.owner);
         if (!m_res.source.isEmpty()) lines << "Imported from " + m_res.source;
         if (!m_res.comment.isEmpty()) lines << m_res.comment;
-        lines << "Degas: " + m_res.degas.summary() << "Analysis: " + m_res.method.name + ", " + m_res.method.pointsSummary();
+        auto when = [](const QDateTime& a, const QDateTime& b) {
+            if (!a.isValid()) return QString();
+            return QStringLiteral(", %1 → %2").arg(a.toString("yyyy-MM-dd HH:mm"), b.isValid() ? b.toString("yyyy-MM-dd HH:mm") : QStringLiteral("?"));
+        };
+        lines << "Degas: " + m_res.degas.summary() +
+                     (m_res.station ? QStringLiteral(", station %1").arg(m_res.station) : QString()) + when(m_res.degasStart, m_res.degasEnd)
+              << "Analysis: " + m_res.method.name + ", " + m_res.method.pointsSummary() +
+                     (m_res.port ? QStringLiteral(", port %1").arg(m_res.port) : QString()) + when(m_res.start, m_res.end);
         if (std::isfinite(m_res.warmFs)) lines << QStringLiteral("Free space: warm %1 cm³, cold %2 cm³").arg(m_res.warmFs, 0, 'f', 4).arg(m_res.coldFs, 0, 'f', 4);
         for (const QPointF& q : m_res.p0Readings) lines << QStringLiteral("P₀ %1 mmHg at %2 min").arg(q.y(), 0, 'f', 3).arg(q.x(), 0, 'f', 0);
         lines << "";
@@ -2525,7 +2548,7 @@ void MainWindow::importSmp() {
                                                             "TriStar sample files (*.smp *.SMP);;All files (*)");
     if (files.isEmpty()) return;
     m_settings->setValue("import/dir", QFileInfo(files.first()).absolutePath());
-    importFiles(files);
+    importFiles(files, true);   // as if run here: its methods join the user's (not for a whole archive)
 }
 
 void MainWindow::importSmpFolder() {
@@ -2544,7 +2567,7 @@ void MainWindow::importSmpFolder() {
 }
 
 // imports the files; one already among the user's samples (same file name, name and data) is skipped
-void MainWindow::importFiles(const QStringList& files) {
+void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
     auto key = [](const Sample& s) {
         const double n = s.points.isEmpty() ? 0 : s.points.last().n;
         return QStringLiteral("%1|%2|%3|%4").arg(s.source.toLower(), s.name).arg(s.points.size()).arg(n, 0, 'g', 10);
@@ -2574,6 +2597,10 @@ void MainWindow::importFiles(const QStringList& files) {
         if (m_session->importSmp(f, &s, &e)) {
             ++ok;
             last = s.id;
+            if (keepMethods && s.status == Status::Complete) {
+                if (!s.degas.stages.isEmpty()) keepUsedMethod("degas", s.degas.name, s.degas.toJson());
+                keepUsedMethod("analysis", s.method.name, s.method.toJson());
+            }
             have.insert(key(s));
         } else {
             bad << QFileInfo(f).fileName() + ": " + e;
@@ -2746,11 +2773,19 @@ void MainWindow::about() {
 
 // Help ▸ Instructions and Help ▸ Methods and references: pages from the resources, links open in the browser.
 void MainWindow::showHelp(const QString& page, const QString& title) {
+    if (QDialog* open = m_help.value(page)) {   // one window per page: raised, not opened again
+        open->show();
+        open->raise();
+        open->activateWindow();
+        return;
+    }
     QFile f(QStringLiteral(":/help/%1.html").arg(page));
     if (!f.open(QIODevice::ReadOnly)) return;
     auto* d = new QDialog(this);
     d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setObjectName("help-" + page);
     d->setWindowTitle(title);
+    m_help[page] = d;
     auto* l = new QVBoxLayout(d);
     auto* b = new QTextBrowser;
     b->setOpenExternalLinks(true);
