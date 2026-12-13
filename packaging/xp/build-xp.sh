@@ -25,5 +25,11 @@ mkdir -p "$B/dist/LibreSorb-$v-WindowsXP"
 cp "$B/gui/LibreSorb.exe" "$B/cli/LibreSorbCLI.exe" "$B/dist/LibreSorb-$v-WindowsXP/"
 i686-w64-mingw32-strip "$B/dist/LibreSorb-$v-WindowsXP/"*.exe
 OBJDUMP=${OBJDUMP:-llvm-objdump} "$here/check-imports.sh" "$B/dist/LibreSorb-$v-WindowsXP/"*.exe
+# the installer (NSIS; its installers run on XP): makensis on PATH, or NSIS unpacked with NSISDIR set
+if command -v "${MAKENSIS:-makensis}" >/dev/null; then
+    "${MAKENSIS:-makensis}" -V2 -DAppVersion="$v" -DDistDir="$B/dist/LibreSorb-$v-WindowsXP" \
+        -DOutFile="$B/dist/LibreSorb-$v-WindowsXP-Setup.exe" "$here/libresorb-xp.nsi"
+    OBJDUMP=${OBJDUMP:-llvm-objdump} "$here/check-imports.sh" "$B/dist/LibreSorb-$v-WindowsXP-Setup.exe"
+fi
 (cd "$B/dist" && rm -f "LibreSorb-$v-WindowsXP.zip" && zip -qr "LibreSorb-$v-WindowsXP.zip" "LibreSorb-$v-WindowsXP")
 echo "$B/dist/LibreSorb-$v-WindowsXP.zip"
