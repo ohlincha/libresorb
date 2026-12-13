@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMap>
+#include <QRegularExpression>
 #include <QtEndian>
 #include <cmath>
 #include <cstring>
@@ -267,10 +268,24 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
             const int len = lg.u16(i + 18);
             if (!t.isValid() || len > 400) break;
             o.log.append({t, lg.str(i + 20, len)});
-            i += 20 + len + 1;
+            i += 20 + len;   // len counts the closing NUL; the next entry follows at once
         }
     }
-    o.status = Status::Imported;
+    // what a run in LibreSorb records, from the sample log (checked on the archive's 6208 files, 2026-12-13): the port
+    // ("Starting analysis of file … on port 2.", "Measured free space on port 2, …"; the report's "Port 2"), and the
+    // degas start and end ("Start degas stage 1 of 2: …", "Start degas cooldown."). The degas station is not stored.
+    static const QRegularExpression portRe(QStringLiteral("\\bon port (\\d)\\b"));
+    for (const LogEntry& e : o.log) {
+        if (o.port == 0) {
+            const auto m = portRe.match(e.text);
+            if (m.hasMatch() && m.captured(1).toInt() >= 1 && m.captured(1).toInt() <= 3) o.port = m.captured(1).toInt();
+        }
+        if (e.text.startsWith(QLatin1String("Start degas stage 1 ")) && !o.degasStart.isValid()) o.degasStart = e.t;
+        if (e.text.startsWith(QLatin1String("Start degas cooldown"))) o.degasEnd = e.t;
+    }
+    if (o.degasStart.isValid()) o.degasInstrument = QStringLiteral("SmartPrep");
+    // a finished run reads as one measured here; anything else stays "Imported" (not offered for a new analysis)
+    o.status = !o.points.isEmpty() && o.end.isValid() ? Status::Complete : Status::Imported;
     if (o.points.isEmpty()) o.note("Imported without measured points");
     return true;
 }

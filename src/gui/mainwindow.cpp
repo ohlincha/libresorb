@@ -27,6 +27,11 @@
 #include <QDir>
 #include <QProgressDialog>
 #include <QDirIterator>
+#include <QDockWidget>
+#include <QFile>
+#include <QFontMetrics>
+#include <QTextBrowser>
+#include <QTime>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -159,6 +164,20 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     m_views->addWidget(buildResults());
     m_stack->addWidget(m_views);
     v->addWidget(m_stack, 1);
+    // what LibreSorb is doing, in words (as LibreUVVis and LibreRaman); the bytes are in the traffic log
+    m_activity = new QPlainTextEdit;
+    m_activity->setObjectName("activity");
+    m_activity->setReadOnly(true);
+    m_activity->setMaximumBlockCount(500);
+    {   // three lines at the bar's own font (set here, not in the stylesheet, so the height can follow it)
+        QFont f = m_activity->font();
+        f.setPixelSize(12);
+        m_activity->setFont(f);
+        m_activity->setFixedHeight(3 * QFontMetrics(f).lineSpacing() + 14);
+    }
+    m_activity->setToolTip("What LibreSorb is doing.");
+    v->addWidget(m_activity);
+    connect(m_stack, &QStackedWidget::currentChanged, this, [this](int i) { m_activity->setVisible(i == 1); });
     setCentralWidget(central);
     m_status1 = new QLabel;
     m_status2 = new QLabel;
@@ -176,7 +195,31 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     });
     connect(m_session, &Session::message, this, [this](const QString& t, bool err) {
         statusBar()->showMessage(t, err ? 15000 : 6000);
+        activity(t, err);   // also kept in the bar (the same line from the event is shown once)
     });
+    connect(m_session, &Session::event, this, &MainWindow::onEvent);
+    connect(m_session, &Session::step, this, [this](int port, const QString& t) {
+        activity(QStringLiteral("Port %1: %2").arg(port).arg(t));
+    });
+    connect(m_session, &Session::traffic, this, [this](const QString& device, const QString& dir, const QByteArray& b) {
+        if (!m_logDock->isVisible()) return;
+        const QByteArray h = b.left(256).toHex();   // spaced by hand: toHex(char) needs Qt 5.9 (the XP build has 5.6)
+        QString hex;
+        hex.reserve(h.size() * 3 / 2);
+        for (int i = 0; i < h.size(); i += 2) hex += (i ? QStringLiteral(" ") : QString()) + QString::fromLatin1(h.mid(i, 2));
+        if (b.size() > 256) hex += QStringLiteral(" … (%1 bytes)").arg(b.size());
+        const QString arrow = dir == "out" ? QStringLiteral("→") : dir == "in" ? QStringLiteral("←") : QStringLiteral("not sent:");
+        m_logPending << (QStringLiteral("%1  %2 %3 %4").arg(QTime::currentTime().toString("HH:mm:ss.zzz"),
+                                                                  device == "tristar" ? QStringLiteral("TriStar  ") : QStringLiteral("SmartPrep"),
+                                                                  arrow, hex));
+    });
+    auto* logFlush = new QTimer(this);   // the traffic log in batches: a busy link sends many small reads
+    connect(logFlush, &QTimer::timeout, this, [this] {
+        if (m_logPending.isEmpty()) return;
+        m_log->appendPlainText(m_logPending.join('\n'));
+        m_logPending.clear();
+    });
+    logFlush->start(250);
     m_timer = new QTimer(this);
     m_timer->setInterval(500);
     connect(m_timer, &QTimer::timeout, this, [this] {
@@ -190,6 +233,7 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     const bool signIn = m_settings->value("users/sign_in", true).toBool();
     m_login->reload(m_session->dataRoot(), "TriStar 3000 and SmartPrep");
     m_stack->setCurrentIndex(signIn ? 0 : 1);
+    m_activity->setVisible(m_stack->currentIndex() == 1);
     m_signedIn = !signIn;
     connectFromSettings();
     showView(0);
@@ -255,6 +299,37 @@ void MainWindow::buildMenus() {
         }
     });
     // a free degas station: gas flow and a held temperature (the station selected on the Degas page)
+    m_logDock = new QDockWidget("Traffic log: every byte both ways", this);
+    m_logDock->setObjectName("log");
+    m_log = new QPlainTextEdit;
+    m_log->setObjectName("trafficLog");
+    m_log->setReadOnly(true);
+    m_log->setMaximumBlockCount(5000);
+    m_log->setMinimumHeight(140);
+    m_log->setPlaceholderText("The bytes to and from the instruments appear here (the simulator sends none).");
+    m_logDock->setWidget(m_log);
+    {   // own title bar: a plain, visible Hide
+        auto* bar = new QFrame;
+        bar->setObjectName("logTitle");
+        auto* bl = new QHBoxLayout(bar);
+        bl->setContentsMargins(10, 4, 6, 4);
+        bl->addWidget(label("Traffic log: every byte both ways (also saved in logs/traffic/)", "muted"), 1);
+        auto* close = new QPushButton("Hide  ✕");
+        close->setProperty("ghost", true);
+        close->setToolTip("Hide the traffic log");
+        connect(close, &QPushButton::clicked, m_logDock, &QDockWidget::hide);
+        bl->addWidget(close);
+        m_logDock->setTitleBarWidget(bar);
+    }
+    addDockWidget(Qt::BottomDockWidgetArea, m_logDock);
+    m_logDock->setVisible(m_settings->value("gui/traffic_log", false).toBool());
+    QAction* tl = m_logDock->toggleViewAction();   // checkable: ticked while shown
+    tl->setText("Traffic log");
+    connect(m_logDock, &QDockWidget::visibilityChanged, this, [this](bool) {
+        if (!isVisible()) return;   // the window closing hides docks too
+        m_settings->setValue("gui/traffic_log", !m_logDock->isHidden());
+    });
+    inst->addAction(tl);
     QMenu* station = inst->addMenu("Degas station");
     m_stationMenu = station;
     station->addAction("Gas flow on", this, [this] { stationGas(true); });
@@ -279,6 +354,10 @@ void MainWindow::buildMenus() {
         QDesktopServices::openUrl(QUrl::fromLocalFile(m_session->methodsDir()));
     });
     QMenu* help = menuBar()->addMenu("&Help");
+    help->addAction("Instructions", this, [this] { showHelp("instructions", "Using LibreSorb"); })
+        ->setShortcut(QKeySequence::HelpContents);
+    help->addAction("Methods and references", this, [this] { showHelp("methods", "Methods and references"); });
+    help->addSeparator();
     help->addAction("Report a problem…", this, &MainWindow::reportProblem);
     help->addAction("Administration…", this, [this] { openAdmin(0); });
     QMenu* theme = help->addMenu("Appearance");
@@ -2288,7 +2367,14 @@ void MainWindow::refreshResult() {
         lines << QStringLiteral("Sample %1 (%2), %3").arg(m_res.name, m_res.id, m_res.owner);
         if (!m_res.source.isEmpty()) lines << "Imported from " + m_res.source;
         if (!m_res.comment.isEmpty()) lines << m_res.comment;
-        lines << "Degas: " + m_res.degas.summary() << "Analysis: " + m_res.method.name + ", " + m_res.method.pointsSummary();
+        auto when = [](const QDateTime& a, const QDateTime& b) {
+            if (!a.isValid()) return QString();
+            return QStringLiteral(", %1 → %2").arg(a.toString("yyyy-MM-dd HH:mm"), b.isValid() ? b.toString("yyyy-MM-dd HH:mm") : QStringLiteral("?"));
+        };
+        lines << "Degas: " + m_res.degas.summary() +
+                     (m_res.station ? QStringLiteral(", station %1").arg(m_res.station) : QString()) + when(m_res.degasStart, m_res.degasEnd)
+              << "Analysis: " + m_res.method.name + ", " + m_res.method.pointsSummary() +
+                     (m_res.port ? QStringLiteral(", port %1").arg(m_res.port) : QString()) + when(m_res.start, m_res.end);
         if (std::isfinite(m_res.warmFs)) lines << QStringLiteral("Free space: warm %1 cm³, cold %2 cm³").arg(m_res.warmFs, 0, 'f', 4).arg(m_res.coldFs, 0, 'f', 4);
         for (const QPointF& q : m_res.p0Readings) lines << QStringLiteral("P₀ %1 mmHg at %2 min").arg(q.y(), 0, 'f', 3).arg(q.x(), 0, 'f', 0);
         lines << "";
@@ -2463,7 +2549,7 @@ void MainWindow::importSmp() {
                                                             "TriStar sample files (*.smp *.SMP);;All files (*)");
     if (files.isEmpty()) return;
     m_settings->setValue("import/dir", QFileInfo(files.first()).absolutePath());
-    importFiles(files);
+    importFiles(files, true);   // as if run here: its methods join the user's (not for a whole archive)
 }
 
 void MainWindow::importSmpFolder() {
@@ -2482,7 +2568,7 @@ void MainWindow::importSmpFolder() {
 }
 
 // imports the files; one already among the user's samples (same file name, name and data) is skipped
-void MainWindow::importFiles(const QStringList& files) {
+void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
     auto key = [](const Sample& s) {
         const double n = s.points.isEmpty() ? 0 : s.points.last().n;
         return QStringLiteral("%1|%2|%3|%4").arg(s.source.toLower(), s.name).arg(s.points.size()).arg(n, 0, 'g', 10);
@@ -2512,6 +2598,10 @@ void MainWindow::importFiles(const QStringList& files) {
         if (m_session->importSmp(f, &s, &e)) {
             ++ok;
             last = s.id;
+            if (keepMethods && s.status == Status::Complete) {
+                if (!s.degas.stages.isEmpty()) keepUsedMethod("degas", s.degas.name, s.degas.toJson());
+                keepUsedMethod("analysis", s.method.name, s.method.toJson());
+            }
             have.insert(key(s));
         } else {
             bad << QFileInfo(f).fileName() + ": " + e;
@@ -2682,6 +2772,53 @@ void MainWindow::about() {
                            .arg(LIBRESORB_VERSION));
 }
 
+// Help ▸ Instructions and Help ▸ Methods and references: pages from the resources, links open in the browser.
+void MainWindow::showHelp(const QString& page, const QString& title) {
+    if (QDialog* open = m_help.value(page)) {   // one window per page: raised, not opened again
+        open->show();
+        open->raise();
+        open->activateWindow();
+        return;
+    }
+    QFile f(QStringLiteral(":/help/%1.html").arg(page));
+    if (!f.open(QIODevice::ReadOnly)) return;
+    auto* d = new QDialog(this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setObjectName("help-" + page);
+    d->setWindowTitle(title);
+    m_help[page] = d;
+    auto* l = new QVBoxLayout(d);
+    auto* b = new QTextBrowser;
+    b->setOpenExternalLinks(true);
+    b->setHtml(QString::fromUtf8(f.readAll()));
+    l->addWidget(b, 1);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(bb, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    l->addWidget(bb);
+    d->resize(760, std::min(780, int(height() * 0.95)));
+    d->show();
+}
+
+void MainWindow::activity(const QString& text, bool error) {
+    if (text.isEmpty() || text == m_activity->property("last").toString()) return;   // a repeated line once only
+    m_activity->setProperty("last", text);
+    m_activity->appendPlainText(QTime::currentTime().toString("HH:mm:ss") + (error ? "  ⚠ " : "  ") + text);
+}
+
+// The session's events, in words for the bottom bar
+void MainWindow::onEvent(const QJsonObject& e) {
+    const QString k = e["kind"].toString();
+    const QString sample = e["sample"].toString();
+    if (k == "message") activity(e["text"].toString(), e["error"].toBool());
+    else if (k == "connect") activity("Connecting: " + e["text"].toString());
+    else if (k == "degas_start") activity(QStringLiteral("Degas started on station %1: %2 (%3)").arg(e["station"].toInt()).arg(sample, e["method"].toString()));
+    else if (k == "degas_end") activity(QStringLiteral("Degas %1 on station %2: %3").arg(e["result"].toString() == "complete" ? "finished" : "stopped").arg(e["station"].toInt()).arg(sample));
+    else if (k == "analysis_start") activity(QStringLiteral("Analysis started on port %1: %2 (%3)").arg(e["port"].toInt()).arg(sample, e["method"].toString()));
+    else if (k == "analysis_end") activity(QStringLiteral("Analysis %1 on port %2: %3, %4 points").arg(e["result"].toString() == "complete" ? "finished" : "stopped").arg(e["port"].toInt()).arg(sample).arg(e["points"].toInt()));
+    else if (k == "import") activity("Imported " + sample);
+    else if (e.contains("text")) activity(e["text"].toString());
+}
+
 // ---------------------------------------------------------------- users
 
 void MainWindow::onSignIn(const User& u, bool admin) {
@@ -2705,6 +2842,10 @@ void MainWindow::signOut(const QString& how) {
     m_session->clearUser();
     m_signedIn = false;
     m_ready.clear();   // the next user does not start this user's loaded samples
+    m_activity->clear();   // nor reads this user's activity and traffic
+    m_activity->setProperty("last", QString());
+    m_log->clear();
+    m_logPending.clear();
     m_login->reload(m_session->dataRoot(), "TriStar 3000 and SmartPrep");
     m_stack->setCurrentIndex(0);
     refreshHeader();
