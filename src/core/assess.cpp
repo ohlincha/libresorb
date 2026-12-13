@@ -237,7 +237,7 @@ Classification classify(const QVector<double>& ax, const QVector<double>& an, co
             while (b + 1 < s.size() && s[b + 1] > 0.5 * s[im]) ++b;
             const double height = std::accumulate(dN.begin() + a, dN.begin() + b + 1, 0.0);
             const double mean = height / (x1[b] - x0[a]);
-            QVector<double> rest(s.begin() + b + 1, s.end());
+            QVector<double> rest = s.mid(b + 1);
             std::sort(rest.begin(), rest.end());
             const double after = rest.size() >= 3 ? rest[rest.size() / 2] : NAN;
             step = std::isfinite(after) && mean > 2.0 * std::max(after, 0.0) && height >= 0.10 * ntop;

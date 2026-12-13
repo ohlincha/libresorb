@@ -11,6 +11,7 @@
 #include <QMap>
 #include <QMainWindow>
 #include <QPointer>
+#include <QVariant>
 
 class QButtonGroup;
 class QCheckBox;
@@ -44,7 +45,7 @@ public:
     MainWindow(const QString& settingsFile, const QString& dataRoot, QWidget* parent = nullptr);
     ~MainWindow() override;
     sorb::Session* session() const { return m_session; }
-    QVariant setting(const QString& key, const QVariant& def = {}) const;
+    QVariant setting(const QString& key, const QVariant& def = QVariant()) const;
     void setTheme(const QString& name, bool save);
     void startDemo();                       // the simulator with samples running (also for screenshots)
     void signInBySlug(const QString& slug); // screenshots

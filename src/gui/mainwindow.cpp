@@ -1,4 +1,5 @@
 #include "gui/mainwindow.h"
+#include "qtcompat.h"
 
 #include "core/compare.h"
 #include "core/material.h"
@@ -354,7 +355,7 @@ QWidget* MainWindow::buildHeader() {
         m_viewGroup->addButton(b, i++);
         sl->addWidget(b);
     }
-    connect(m_viewGroup, &QButtonGroup::idClicked, this, &MainWindow::showView);
+    connect(m_viewGroup, LS_ID_CLICKED, this, &MainWindow::showView);
     l->addWidget(seg);
     return h;
 }
@@ -526,7 +527,7 @@ QWidget* MainWindow::buildDegas() {
         loadDegasMethods();
         m_dgMethod->setCurrentText(name);
     });
-    connect(m_dgMethod, &QComboBox::activated, this, [this](int i) {
+    connect(m_dgMethod, LS_INT_SIGNAL(QComboBox, activated), this, [this](int i) {
         const DegasMethod m = DegasMethod::fromJson(m_dgMethod->itemData(i).toJsonObject());
         m_dgStages->setRowCount(0);
         for (const DegasStage& s : m.stages) {
@@ -537,7 +538,7 @@ QWidget* MainWindow::buildDegas() {
             m_dgStages->setItem(r, 2, new QTableWidgetItem(QString::number(s.soak)));
         }
     });
-    connect(m_dgSample, &QComboBox::activated, this, [this](int) {
+    connect(m_dgSample, LS_INT_SIGNAL(QComboBox, activated), this, [this](int) {
         const QString id = m_dgSample->currentData().toString();
         Sample s;
         if (!id.isEmpty() && m_session->findSample(id, &s)) {
@@ -550,7 +551,7 @@ QWidget* MainWindow::buildDegas() {
             setMaterial(m_dgMaterial, {});
         }
     });
-    connect(m_dgMaterial, &QComboBox::activated, this, [this](int) {
+    connect(m_dgMaterial, LS_INT_SIGNAL(QComboBox, activated), this, [this](int) {
         // the material's usual degas, if the lab has it as a method
         const int i = m_dgMethod->findText(material(m_dgMaterial->currentData().toString()).degasMethod);
         if (i < 0 || material(m_dgMaterial->currentData().toString()).degasMethod.isEmpty()) return;
@@ -778,7 +779,7 @@ QWidget* MainWindow::buildAnalysis() {
     connect(m_anStart, &QPushButton::clicked, this, &MainWindow::startAnalysis);
     fv->addWidget(m_anStart);
     m_anPage->addWidget(free);
-    connect(m_anSample, &QComboBox::activated, this, [this](int) {
+    connect(m_anSample, LS_INT_SIGNAL(QComboBox, activated), this, [this](int) {
         // the form shows the chosen sample, or an empty one for a new sample
         Sample s;
         const bool found = m_session->findSample(m_anSample->currentData().toString(), &s);
@@ -795,7 +796,7 @@ QWidget* MainWindow::buildAnalysis() {
         refreshAnalysisForm();
         (found ? static_cast<QWidget*>(m_anMassBefore) : m_anName)->setFocus();
     });
-    connect(m_anMaterial, &QComboBox::activated, this, [this](int) {
+    connect(m_anMaterial, LS_INT_SIGNAL(QComboBox, activated), this, [this](int) {
         // the analysis method that suits the material, from the standard ones
         const QString want = material(m_anMaterial->currentData().toString()).analysisMethod;
         for (const AnalysisMethod& m : AnalysisMethod::standards())
@@ -807,7 +808,7 @@ QWidget* MainWindow::buildAnalysis() {
                 statusBar()->showMessage("Analysis method proposed for the material: " + m.name, 6000);
             }
     });
-    connect(m_anMethod, &QComboBox::activated, this, [this](int i) {
+    connect(m_anMethod, LS_INT_SIGNAL(QComboBox, activated), this, [this](int i) {
         const QJsonObject o = m_anMethod->itemData(i).toJsonObject();
         if (!o.isEmpty()) {   // the empty entry is the edited method itself
             m_anEdited = AnalysisMethod::fromJson(o);
@@ -974,7 +975,7 @@ QWidget* MainWindow::buildResults() {
         sl->addWidget(b);
     }
     m_resTabs->button(TabBet)->setChecked(true);
-    connect(m_resTabs, &QButtonGroup::idClicked, this, [this](int) { refreshResult(); });
+    connect(m_resTabs, LS_ID_CLICKED, this, [this](int) { refreshResult(); });
     top->addWidget(seg);
     top->addStretch();
     kv->addLayout(top);
@@ -1067,7 +1068,7 @@ QWidget* MainWindow::buildResults() {
         (*sp)->setDecimals(dec);
         (*sp)->setButtonSymbols(QAbstractSpinBox::NoButtons);
         (*sp)->setKeyboardTracking(false);
-        connect(*sp, &QDoubleSpinBox::valueChanged, this, &MainWindow::saveReportSettings);
+        connect(*sp, LS_DOUBLE_SIGNAL(QDoubleSpinBox, valueChanged), this, &MainWindow::saveReportSettings);
         return *sp;
     };
     auto range = [&](const QString& name, QDoubleSpinBox** a, QDoubleSpinBox** b, double lo, double hi, int dec) {
@@ -1088,7 +1089,7 @@ QWidget* MainWindow::buildResults() {
         (*c)->addItem("Halsey", "halsey");
         (*c)->addItem("Carbon black STSA", "stsa");
         (*c)->addItem("Broekhoff–de Boer", "broekhoff-de-boer");
-        connect(*c, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+        connect(*c, LS_INT_SIGNAL(QComboBox, activated), this, &MainWindow::saveReportSettings);
         return *c;
     };
     auto end = [&] { pv->addStretch(1); };
@@ -1126,7 +1127,7 @@ QWidget* MainWindow::buildResults() {
     m_bjhBranch = new QComboBox;
     m_bjhBranch->addItem("Desorption", "desorption");
     m_bjhBranch->addItem("Adsorption", "adsorption");
-    connect(m_bjhBranch, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    connect(m_bjhBranch, LS_INT_SIGNAL(QComboBox, activated), this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Branch", m_bjhBranch));
     m_bjhModel = new QComboBox;
     m_bjhModel->addItem("BJH, Halsey", "halsey");
@@ -1134,7 +1135,7 @@ QWidget* MainWindow::buildResults() {
     m_bjhModel->addItem("KJS (silica)", "kjs");
     m_bjhModel->setToolTip("KJS (Kruk, Jaroniec, Sayari 1997): Kelvin radius + t + 0.3 nm with the KJS thickness curve; "
                            "silicas, adsorption branch, pores of about 2–6.5 nm");
-    connect(m_bjhModel, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    connect(m_bjhModel, LS_INT_SIGNAL(QComboBox, activated), this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Model", m_bjhModel));
     range("Diameter (nm)", &m_bjhLo, &m_bjhHi, 0.5, 1000, 1);
     end();
@@ -1142,7 +1143,7 @@ QWidget* MainWindow::buildResults() {
     m_dubKind = new QComboBox;
     m_dubKind->addItem("Radushkevich", "radushkevich");
     m_dubKind->addItem("Astakhov", "astakhov");
-    connect(m_dubKind, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    connect(m_dubKind, LS_INT_SIGNAL(QComboBox, activated), this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Equation", m_dubKind));
     range("P/P₀", &m_dubLo, &m_dubHi, 0.0, 0.999, 3);
     {
@@ -1167,26 +1168,26 @@ QWidget* MainWindow::buildResults() {
     end();
     page();   // NLDFT
     m_resMaterial = materialCombo();
-    connect(m_resMaterial, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    connect(m_resMaterial, LS_INT_SIGNAL(QComboBox, activated), this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Material", m_resMaterial));
     m_nldftKernel = new ElideCombo;
     m_nldftKernel->addItem("Automatic (from the isotherm)", "auto");
     for (const QString& id : nldft::kernelIds()) m_nldftKernel->addItem(nldft::kernelTitle(id), id);
     m_nldftKernel->setToolTip("N2 at 77 K. Equilibrium kernels go with the desorption branch (or with isotherms "
                               "without hysteresis); adsorption-branch kernels with the adsorption branch.");
-    connect(m_nldftKernel, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    connect(m_nldftKernel, LS_INT_SIGNAL(QComboBox, activated), this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Kernel", m_nldftKernel));
     m_nldftBranch = new QComboBox;
     m_nldftBranch->addItem("Adsorption", "adsorption");
     m_nldftBranch->addItem("Desorption", "desorption");
-    connect(m_nldftBranch, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    connect(m_nldftBranch, LS_INT_SIGNAL(QComboBox, activated), this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Branch", m_nldftBranch));
     end();
     page();   // f-ratio
     m_fRef = new ElideCombo;
     m_fRef->setToolTip("A non-porous sample of the same chemistry: the ratio rises where the sample has micropores "
                        "(low P/P₀) or mesopores (capillary condensation).");
-    connect(m_fRef, &QComboBox::activated, this, &MainWindow::saveReportSettings);
+    connect(m_fRef, LS_INT_SIGNAL(QComboBox, activated), this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Reference", m_fRef));
     end();
     page();   // heat of adsorption
@@ -1562,7 +1563,7 @@ void MainWindow::refreshAnalysis() {
             QFont f = it->font();
             f.setBold(i == p.stepIndex);
             it->setFont(f);
-            it->setForeground(i < p.stepIndex ? palette().color(QPalette::PlaceholderText) : palette().color(QPalette::Text));
+            it->setForeground(i < p.stepIndex ? qtcompat::placeholderColor(palette()) : palette().color(QPalette::Text));
         }
         if (p.stepIndex >= 0 && p.stepIndex < m_anStepList->count() && m_anRunKey != smp.id + QString::number(p.stepIndex)) {
             m_anRunKey = smp.id + QString::number(p.stepIndex);

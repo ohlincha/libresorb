@@ -403,7 +403,7 @@ Sample Sample::fromJson(const QJsonObject& o) {
     s.degasInstrument = d["instrument"].toString();
     s.degasEnd = fromIso(d["end"]);
     s.degasSkipped = d["skipped"].toBool();
-    for (const QJsonValue& v : d["trace_min_C"].toArray()) s.degasTrace << QPointF(v[0].toDouble(), v[1].toDouble());
+    for (const QJsonValue& v : d["trace_min_C"].toArray()) s.degasTrace << QPointF(v.toArray()[0].toDouble(), v.toArray()[1].toDouble());
     s.method = AnalysisMethod::fromJson(a["method"].toObject());
     s.port = a["port"].toInt();
     s.start = fromIso(a["start"]);
@@ -411,14 +411,14 @@ Sample Sample::fromJson(const QJsonObject& o) {
     s.instrument = a["instrument"].toString();
     s.warmFs = num(a, "free_space_warm_cm3", NAN);
     s.coldFs = num(a, "free_space_cold_cm3", NAN);
-    for (const QJsonValue& v : a["p0_min_mmHg"].toArray()) s.p0Readings << QPointF(v[0].toDouble(), v[1].toDouble());
+    for (const QJsonValue& v : a["p0_min_mmHg"].toArray()) s.p0Readings << QPointF(v.toArray()[0].toDouble(), v.toArray()[1].toDouble());
     for (const QJsonValue& v : a["points"].toArray()) {
         const QJsonArray r = v.toArray();
         s.points.append({r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble(), r[4].toDouble(), r[5].toInt() != 0,
                          r.size() > 6 ? r[6].toDouble() : NAN});
     }
     s.report = ReportSettings::fromJson(o["report"].toObject());
-    for (const QJsonValue& v : o["log"].toArray()) s.log.append({fromIso(v[0]), v[1].toString()});
+    for (const QJsonValue& v : o["log"].toArray()) s.log.append({fromIso(v.toArray()[0]), v.toArray()[1].toString()});
     return s;
 }
 
