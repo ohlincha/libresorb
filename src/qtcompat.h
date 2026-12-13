@@ -88,14 +88,15 @@ inline qint64 currentSecsSinceEpoch() { return QDateTime::currentMSecsSinceEpoch
 #include <windows.h>
 #else
 #include <cstdio>
+#include <cstdlib>
 #endif
 class QRandomGenerator {
 public:
     explicit QRandomGenerator(quint32 seed = 1) : m_mt(seed) {}
     quint32 generate() { return m_system ? systemWord() : quint32(m_mt()); }
     double generateDouble() { return double(generate() >> 5) / double(1u << 27); }  // [0, 1)
-    quint32 bounded(quint32 high) { return quint32(generateDouble() * high); }
-    int bounded(int high) { return int(generateDouble() * high); }
+    quint32 bounded(quint32 high) { return quint32((quint64(generate()) * high) >> 32); }  // as Qt: 32-bit multiply
+    int bounded(int high) { return int(bounded(quint32(high))); }
     double bounded(double high) { return generateDouble() * high; }
     static QRandomGenerator* system() {
         static QRandomGenerator g(0, true);
@@ -109,17 +110,20 @@ private:
         quint32 w = 0;
 #ifdef Q_OS_WIN
         typedef BOOLEAN(WINAPI * GenRandom)(PVOID, ULONG);
-        static GenRandom gen = GenRandom(GetProcAddress(LoadLibraryA("advapi32.dll"), "SystemFunction036"));
+        static HMODULE adv = LoadLibraryA("advapi32.dll");
+        static GenRandom gen = adv ? GenRandom(GetProcAddress(adv, "SystemFunction036")) : nullptr;
         if (gen && gen(&w, sizeof w)) return w;
+        // no secure source: stop rather than hand out predictable salts
+        FatalAppExitA(0, "No system random number generator.");
 #else
         if (FILE* f = std::fopen("/dev/urandom", "rb")) {
             const size_t n = std::fread(&w, sizeof w, 1, f);
             std::fclose(f);
             if (n == 1) return w;
         }
+        std::abort();  // no secure source: stop rather than hand out predictable salts
 #endif
-        static std::random_device rd;
-        return quint32(rd());
+        return w;
     }
     std::mt19937 m_mt;
     bool m_system = false;
