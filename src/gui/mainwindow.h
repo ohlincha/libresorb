@@ -8,6 +8,7 @@
 #include "core/sample.h"
 
 #include <QHash>
+#include <QJsonObject>
 #include <QMap>
 #include <QMainWindow>
 #include <QPointer>
@@ -20,6 +21,7 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QDockWidget;
 class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
@@ -55,6 +57,7 @@ public:
     void selectResult(const QString& id, int tab = -1);
     void openAdmin(int tab = 0);
     void openMethodEditor();
+    void showHelp(const QString& page, const QString& title);   // Help ▸ Instructions, Methods and references
 
 protected:
     void closeEvent(QCloseEvent* e) override;
@@ -102,6 +105,8 @@ private:
     void exportPdf();
     void reportProblem();
     void about();
+    void activity(const QString& text, bool error = false);
+    void onEvent(const QJsonObject& e);
     void saveReportSettings();
     void updateAdvice(int tab);
     QVector<QPair<QString, QString>> resultRows(int tab, bool all) const;   // the numbers in the right panel
@@ -128,6 +133,9 @@ private:
     QPushButton* m_isoRange = nullptr;  // BET: the ISO 9277 range
     QButtonGroup* m_viewGroup = nullptr;
     QLabel *m_status1 = nullptr, *m_status2 = nullptr, *m_status3 = nullptr;
+    QPlainTextEdit* m_activity = nullptr;   // what LibreSorb is doing, in words (bottom bar)
+    QDockWidget* m_logDock = nullptr;       // the traffic log: every byte both ways
+    QPlainTextEdit* m_log = nullptr;
 
     // degas
     int m_station = 0;

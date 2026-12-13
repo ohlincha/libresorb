@@ -538,6 +538,7 @@ void Session::onFreeSpace(int port, double warm, double cold) {
 }
 
 void Session::onStep(int port, const QString& text) {
+    emit step(port, text);
     Sample* s = live(m_portSample.value(port));
     if (!s) return;
     if (text.startsWith("Adsorption:") || text.startsWith("Desorption:")) return;   // one line per point is too much
@@ -570,6 +571,7 @@ bool Session::openTraffic() {
 }
 
 void Session::onTraffic(const QString& device, bool out, const QByteArray& bytes) {
+    emit traffic(device, out ? QStringLiteral("out") : QStringLiteral("in"), bytes);
     if (!openTraffic()) return;
     const QJsonObject o{{"t", QDateTime::currentMSecsSinceEpoch() / 1000.0}, {"device", device}, {"dir", out ? "out" : "in"},
                         {"hex", QString::fromLatin1(bytes.toHex())}};
@@ -580,6 +582,7 @@ void Session::onTraffic(const QString& device, bool out, const QByteArray& bytes
 // A command built but not sent (monitoring only): in the traffic log as dir "shadow", for comparison with recordings
 // of the instrument's own software (LibreSorbCLI shadow compare).
 void Session::onShadow(const QString& device, const QString& what, const QByteArray& message) {
+    emit traffic(device, QStringLiteral("shadow"), message);
     if (!openTraffic()) return;
     const QJsonObject o{{"t", QDateTime::currentMSecsSinceEpoch() / 1000.0}, {"device", device}, {"dir", "shadow"},
                         {"what", what}, {"hex", QString::fromLatin1(message.toHex())}};
