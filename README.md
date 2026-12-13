@@ -147,10 +147,6 @@ manufacturer's software before connecting LibreSorb, and the other way round. Th
 
 This is needed once per version; afterwards LibreSorb opens normally.
 
-**Controller program (firmware).** After it is switched on, the TriStar 3000 needs its controller program loaded
-from the PC. That program belongs to the manufacturer and is not included in LibreSorb. LibreSorb does not load it:
-start the manufacturer's software once after switching the analyser on, then close it and use LibreSorb.
-
 **Calibration.** Runs need the analyser's calibration file, from the manufacturer's software installed for the
 analyser (`<serial>.CAL`, or its current copy `hardware\cal<serial>.dat`). Choose it under Administration ▸
 Settings; it stays on your computer and is sent to the analyser on connecting.
