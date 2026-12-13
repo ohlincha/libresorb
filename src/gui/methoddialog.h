@@ -17,7 +17,8 @@ class MethodDialog : public QDialog {
     Q_OBJECT
 public:
     // userDir: where "Save to my methods" writes; labDir: the lab's methods (admin only, empty to hide)
-    MethodDialog(const sorb::AnalysisMethod& m, const QString& userDir, const QString& labDir, QWidget* parent = nullptr);
+    MethodDialog(const sorb::AnalysisMethod& m, const QString& userDir, const QString& labDir, QWidget* parent = nullptr,
+                 bool viewOnly = false);   // viewOnly: a sample's method, to read or save (Close instead of Use)
     sorb::AnalysisMethod method() const;
 
 private:
