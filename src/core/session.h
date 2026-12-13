@@ -56,6 +56,8 @@ public:
     bool findSample(const QString& id, Sample* s) const;
     QVector<Sample> samples(bool everyone = false) const;
     bool importSmp(const QString& path, Sample* s, QString* error);
+    // a LibreSorb sample file (.json), e.g. from another PC: kept as it is if already in the data folder, else copied in
+    bool openSampleJson(const QString& path, Sample* s, QString* error = nullptr);
 
     bool startDegas(Sample& s, int station, QString* error);
     bool startAnalysis(Sample& s, int port, QString* error);
