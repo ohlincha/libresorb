@@ -59,6 +59,7 @@ public:
     void selectResult(const QString& id, int tab = -1);
     void openAdmin(int tab = 0);
     void openMethodEditor();
+    void openSampleFile(const QString& path) { importFiles({path}, true); }   // as File > Import sample files
     void showHelp(const QString& page, const QString& title);   // Help ▸ Instructions, Methods and references
 
 protected:
@@ -158,6 +159,9 @@ private:
     QLabel *m_dgRunSample = nullptr, *m_dgRunInfo = nullptr, *m_dgDoneSample = nullptr, *m_dgDoneInfo = nullptr;
     QLineEdit* m_dgDoneMass = nullptr;
     QString m_degasFormKey;
+    QString m_view;   // a finished or imported sample shown in Degas and Analysis as if just treated here ("": the live instruments)
+    QLabel *m_dgViewSample = nullptr, *m_dgViewInfo = nullptr, *m_anViewSample = nullptr, *m_anViewInfo = nullptr;
+    void showSampleTreatment(const QString& id);   // Degas and Analysis show this sample
 
     // analysis
     int m_port = 0;
