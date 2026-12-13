@@ -7,6 +7,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 
 namespace sorb {
@@ -272,6 +273,21 @@ bool Session::importSmp(const QString& path, Sample* s, QString* error) {
     s->note("Imported from " + s->source);
     if (!saveSample(*s, error)) return false;
     emit event({{"kind", "import"}, {"file", s->source}, {"sample", s->name}, {"id", s->id}});
+    return true;
+}
+
+bool Session::copyInSample(Sample* s, const QString& fileName, QString* error) {
+    s->id.clear();
+    s->path.clear();
+    s->ownerSlug = userSlug();
+    s->owner = userName();
+    s->report.fRatioRef.clear();
+    if (s->status == Status::Degassing) s->status = Status::New;
+    if (s->status == Status::Analysing) s->status = Status::Stopped;
+    if (s->source.isEmpty()) s->source = fileName;
+    s->note("Opened from " + fileName);
+    if (!saveSample(*s, error)) return false;
+    emit event({{"kind", "import"}, {"file", fileName}, {"sample", s->name}, {"id", s->id}});
     return true;
 }
 

@@ -370,7 +370,7 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
         return QStringLiteral("%1,%2,%3\n").arg(k, std::isnan(v) ? QString() : QString::number(v, 'g', 6), unit).toUtf8();
     };
     QByteArray out = "quantity,value,unit\n";
-    out += "sample," + s.name.toUtf8() + ",\n";
+    out += "sample,\"" + QString(s.name).replace('"', "\"\"").toUtf8() + "\",\n";   // quoted: a name may hold a comma
     out += row("mass", s.mass(), "g");
     if (r.bet.ok) {
         out += row("BET surface area", r.bet.area, "m2/g");

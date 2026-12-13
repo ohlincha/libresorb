@@ -10,6 +10,11 @@ using namespace sorb::calc;
 class TestCalc : public QObject {
     Q_OBJECT
 private slots:
+    void csvQuotesName() {   // a sample name with a comma stays one field
+        Sample s;
+        s.name = "pulp, batch 2";
+        QVERIFY(reportCsv(s, computeReport(s)).contains("sample,\"pulp, batch 2\",\n"));
+    }
     void betExact() {
         const double vm = 50, c = 100;
         QVector<double> x{0.05, 0.10, 0.15, 0.20, 0.25, 0.30}, n;
