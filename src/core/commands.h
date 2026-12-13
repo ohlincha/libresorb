@@ -17,7 +17,8 @@
 #include <QString>
 #include <QVector>
 
-namespace sorb::cmd {
+namespace sorb {
+namespace cmd {
 
 // ---------------------------------------------------------------- TriStar
 enum : quint8 { kConditions = 0x0F, kStart = 0x10, kSkip = 0x1F, kSuspend = 0x20, kResume = 0x21, kCancel = 0x22 };
@@ -88,4 +89,5 @@ QVector<Command> decodeSmartprep(const QVector<QPair<double, QByteArray>>& chunk
 
 QString hex(const QByteArray& b, int max = 64);
 
-}  // namespace sorb::cmd
+}  // namespace cmd
+}  // namespace sorb

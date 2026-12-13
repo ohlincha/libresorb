@@ -131,7 +131,9 @@ void Theme::apply(QApplication* app, const QString& name0) {
     p.setColor(QPalette::HighlightedText, t.onAccent);
     p.setColor(QPalette::ToolTipBase, t.panel2);
     p.setColor(QPalette::ToolTipText, t.text);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 12, 0)
     p.setColor(QPalette::PlaceholderText, t.faint);
+#endif
     p.setColor(QPalette::Mid, t.border);
     p.setColor(QPalette::Link, t.accent);
     p.setColor(QPalette::Disabled, QPalette::Text, t.faint);

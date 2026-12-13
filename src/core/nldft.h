@@ -7,7 +7,8 @@
 #include <QVector>
 #include <cmath>
 
-namespace sorb::nldft {
+namespace sorb {
+namespace nldft {
 
 struct Kernel {
     QString id;                  // "carbon-slit-eq", ...
@@ -50,4 +51,5 @@ Result invert(const Kernel& k, const QVector<double>& x, const QVector<double>& 
 // start: a previous solution (a nearby smoothing) whose positive entries are the first passive set; much faster.
 QVector<double> nnls(const QVector<double>& ata, const QVector<double>& atb, int n, const QVector<double>& start = {});
 
-}  // namespace sorb::nldft
+}  // namespace nldft
+}  // namespace sorb

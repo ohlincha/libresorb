@@ -1,4 +1,5 @@
 #include "gui/adminwindow.h"
+#include "qtcompat.h"
 
 #include "core/tristar.h"
 
@@ -158,7 +159,7 @@ AdminWindow::AdminWindow(Session* session, QSettings* settings, QWidget* parent)
     m_stack->addWidget(buildProblems());
     m_stack->addWidget(buildSettings());
     v->addWidget(m_stack, 1);
-    connect(m_tabGroup, &QButtonGroup::idClicked, this, &AdminWindow::showTab);
+    connect(m_tabGroup, LS_ID_CLICKED, this, &AdminWindow::showTab);
     reload();
     showTab(0);
     resize(1180, 640);
@@ -221,7 +222,7 @@ void AdminWindow::reload() {
         for (const QString& n : r.notes) notes << n;
         const QString ended = !r.ended.isEmpty() ? r.ended : QStringLiteral("signed in or not signed out");
         const int level = r.level();
-        auto* start = sortCell(r.start.toString("yyyy-MM-dd HH:mm"), double(r.start.toSecsSinceEpoch()));
+        auto* start = sortCell(r.start.toString("yyyy-MM-dd HH:mm"), double(qtcompat::secsSinceEpoch(r.start)));
         start->setIcon(levelDot(level));
         start->setData(Qt::UserRole, ri);
         start->setToolTip(level >= 2 ? QStringLiteral("Errors in this session") : level == 1 ? QStringLiteral("Warnings in this session")
@@ -229,7 +230,7 @@ void AdminWindow::reload() {
         const QList<QTableWidgetItem*> items = {
             start,
             sortCell(r.end.date() == r.start.date() ? r.end.toString("HH:mm") : r.end.toString("yyyy-MM-dd HH:mm"),
-                     double(r.end.toSecsSinceEpoch())),
+                     double(qtcompat::secsSinceEpoch(r.end))),
             sortCell(hmm(r.minutes()), r.minutes()),
             cell(r.user), cell(r.group), sortCell(QString::number(r.runs), r.runs), cell(ended), cell(notes.join(" · "))};
         for (int c = 0; c < items.size(); ++c) {
@@ -349,7 +350,7 @@ void AdminWindow::openSession(const UsageRow& r) {
     };
     fill();
     connect(traffic, &QCheckBox::toggled, &d, [=] { fill(); });
-    connect(show, &QComboBox::currentIndexChanged, &d, [=] { fill(); });
+    connect(show, LS_INT_SIGNAL(QComboBox, currentIndexChanged), &d, [=] { fill(); });
     connect(firstErr, &QPushButton::clicked, &d, goFirstError);
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
@@ -564,7 +565,7 @@ QWidget* AdminWindow::buildSettings() {
         const QString cur = m_settings->value(key).toString();
         if (!cur.isEmpty() && c->findData(cur) < 0) c->addItem(cur + " (not present)", cur);
         c->setCurrentIndex(std::max(0, c->findData(cur)));
-        connect(c, &QComboBox::activated, this, [this, c, key] {
+        connect(c, LS_INT_SIGNAL(QComboBox, activated), this, [this, c, key] {
             m_settings->setValue(key, c->currentData().toString());
             m_instrumentsChanged = true;
         });
@@ -613,7 +614,7 @@ QWidget* AdminWindow::buildSettings() {
     idle->setCurrentIndex(std::max(0, idle->findData(m_settings->value("users/auto_signout_min", 15).toInt())));
     idle->setToolTip("Runs on the instruments go on after sign-out");
     idle->setMinimumWidth(300);
-    connect(idle, &QComboBox::activated, this, [this, idle] { m_settings->setValue("users/auto_signout_min", idle->currentData().toInt()); });
+    connect(idle, LS_INT_SIGNAL(QComboBox, activated), this, [this, idle] { m_settings->setValue("users/auto_signout_min", idle->currentData().toInt()); });
     f->addRow("Auto sign-out", idle);
     // password
     auto* pw = button("Change…");

@@ -4,7 +4,8 @@
 // dosed quantity and the free space), P0 readings and the sample log. Our own reader: docs/smp-format.md.
 #include "core/sample.h"
 
-namespace sorb::smp {
+namespace sorb {
+namespace smp {
 
 bool read(const QString& path, Sample* sample, QString* error);
 bool parse(const QByteArray& data, Sample* sample, QString* error);   // the file name is not set
@@ -12,4 +13,5 @@ bool parse(const QByteArray& data, Sample* sample, QString* error);   // the fil
 // (warm and cold, cm³) at P with the non-ideality correction, as the manufacturer's reports (checked against them)
 double quantityAdsorbed(double p, double dosed, double warm, double cold, double bathK, double nonideality, double mass);
 
-}  // namespace sorb::smp
+}  // namespace smp
+}  // namespace sorb

@@ -12,7 +12,8 @@
 #include <QStringList>
 #include <QVector>
 
-namespace sorb::calc {
+namespace sorb {
+namespace calc {
 
 struct BetRange {
     int from = -1, to = -1;   // indices into the adsorption points given
@@ -59,4 +60,5 @@ struct Classification {
 Classification classify(const QVector<double>& ax, const QVector<double>& an, const QVector<double>& dx,
                         const QVector<double>& dn, const Closure& cl, double betC);
 
-}  // namespace sorb::calc
+}  // namespace calc
+}  // namespace sorb

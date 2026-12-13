@@ -5,7 +5,8 @@
 #include <QVector>
 #include <cmath>
 
-namespace sorb::calc {
+namespace sorb {
+namespace calc {
 
 // Linear interpolation of y at xi on rising x; NaN outside [x.front(), x.back()].
 double interp(const QVector<double>& x, const QVector<double>& y, double xi);
@@ -31,4 +32,5 @@ struct IsostericHeat {
 IsostericHeat isostericHeat(const QVector<double>& temps, const QVector<QVector<double>>& p,
                             const QVector<QVector<double>>& n, int points = 40);
 
-}  // namespace sorb::calc
+}  // namespace calc
+}  // namespace sorb
