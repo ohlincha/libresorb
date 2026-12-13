@@ -8,6 +8,7 @@
 #include "core/sample.h"
 
 #include <QHash>
+#include <QStringList>
 #include <QJsonObject>
 #include <QMap>
 #include <QMainWindow>
@@ -21,6 +22,7 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QDialog;
 class QDockWidget;
 class QPlainTextEdit;
 class QProgressBar;
@@ -98,7 +100,7 @@ private:
     void loadAnalysisMethods();
     void importSmp();
     void importSmpFolder();
-    void importFiles(const QStringList& files);
+    void importFiles(const QStringList& files, bool keepMethods = false);
     void loadExamples();
     void keepUsedMethod(const QString& kind, const QString& name, const QJsonObject& m);
     void exportCsv();
@@ -136,6 +138,8 @@ private:
     QPlainTextEdit* m_activity = nullptr;   // what LibreSorb is doing, in words (bottom bar)
     QDockWidget* m_logDock = nullptr;       // the traffic log: every byte both ways
     QPlainTextEdit* m_log = nullptr;
+    QStringList m_logPending;                 // traffic lines not yet shown
+    QHash<QString, QPointer<QDialog>> m_help;   // the open help windows, by page
 
     // degas
     int m_station = 0;

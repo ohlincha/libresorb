@@ -7,7 +7,7 @@ published methods, with the conventions of the TriStar 3000 reports so that the 
 gas-to-liquid volume factor 0.0015468 for N2 at 77 K.</p>
 
 <h3>Assessment</h3>
-<p>Before any method: the IUPAC isotherm type (I–V) and hysteresis type (H1–H5) [1], the methods that suit it, and
+<p>Before any method: the IUPAC isotherm type (I–VI; LibreSorb tells I–V apart) and hysteresis type (H1–H5) [1], the methods that suit it, and
 advice for the next measurement. For BET it checks the four consistency criteria [3, 4] and lists every range that
 meets them, as BETSI does [5]. A step in the desorption branch near x ≈ 0.42–0.5 is reported as the forced closure of
 the hysteresis loop (cavitation): it gives a false BJH peak near 4 nm and is not a pore size [1].</p>
@@ -20,8 +20,10 @@ area is not a BET area. <b>Single-point BET</b>: the same with the line through 
 x = 0.3 [4].</p>
 
 <h3>Langmuir surface area</h3>
-<p>The Langmuir equation [7] fitted to p/N against p. It describes a single layer and is only meaningful for type I
-isotherms; for other types it overestimates the area. Reported because the old reports include it.</p>
+<p>The Langmuir equation [7] fitted to p/N against p. It assumes a single layer on uniform sites, which physisorption
+of N2 rarely is: for type I isotherms the plateau is micropore filling, so the "area" is an equivalent area, not a
+real one, and for other types it overestimates the area [1, 17]. Reported because the old reports include it; quote
+BET instead.</p>
 
 <h3>t-plot</h3>
 <p>The amount adsorbed against the statistical film thickness t on a non-porous reference [8, 9]. The slope gives
@@ -31,9 +33,11 @@ carbon-black STSA curve [14, 15]. Choose the curve that matches the material: ST
 Halsey for oxides.</p>
 
 <h3>αs plot</h3>
-<p>Like the t-plot, with t replaced by αs = t(x)/t(0.4) of the reference curve [16, 17]. The linear part at
-αs 0.6–1.0 gives the external area and the micropore volume. Best with a reference measured on a non-porous solid of
-the same chemistry.</p>
+<p>Sing's αs is the amount adsorbed on a non-porous reference divided by its amount at x = 0.4 [16, 17], so no film
+thickness is assumed. LibreSorb takes the reference from the chosen thickness curve, αs = t(x)/t(0.4), which makes
+the plot a rescaled t-plot. A straight line fitted over an αs range (default 0.6–1.0, set it on the plot) gives the
+external area (slope) and the micropore volume (intercept); for microporous solids fit the linear part after the
+micropores have filled. Best with a reference of the same surface chemistry.</p>
 
 <h3>Total pore volume</h3>
 <p>The amount adsorbed at a high x (default 0.995) converted to liquid volume (Gurvich rule [17, 18]). It counts
@@ -64,16 +68,16 @@ that fill at that thickness. A rough method: use it to compare similar samples, 
 
 <h3>NLDFT pore-size distribution</h3>
 <p>The isotherm as a sum of model isotherms for pores of each width (the kernel), with smoothing chosen by
-generalised cross-validation [28, 29]. The kernels are LibreSorb's own, for N2 at 77 K: carbon slit pores and
+generalised cross-validation [28] (second-difference Tikhonov smoothing [29]). The kernels are LibreSorb's own, for N2 at 77 K: carbon slit pores and
 silica cylindrical pores, each for the equilibrium and the adsorption branch. Hard spheres by fundamental measure
-theory [30, 31]; fluid and wall parameters as in the published kernels [32–35]; carbon walls by the Steele
-potential [36]. Covers micro- and mesopores in one distribution. The kernels reproduce the distributions they were
+theory [30, 31], where the published kernels [33, 34] use Tarazona's functional [32]; the N2 and wall parameters as
+in [34, 35]; carbon walls by the Steele potential [36]. Covers micro- and mesopores in one distribution. The kernels reproduce the distributions they were
 made from; they have not yet been compared with published kernels or reference materials, so treat the widths as
 provisional.</p>
 
 <h3>f-ratio (comparing samples)</h3>
-<p>The isotherm divided by that of a non-porous reference at the same x: a comparison plot [17]. A ratio rising at
-low x shows micropores; at high x, mesopores. Needs a reference of similar surface chemistry.</p>
+<p>The isotherm divided by that of a non-porous reference at the same x: a comparison plot [17]. Plotted against x, micropores make
+the ratio high at low x and fall as x rises; mesopores make it rise at high x (capillary condensation). Needs a reference of similar surface chemistry.</p>
 
 <h3>Isosteric heat of adsorption</h3>
 <p>From isotherms of one sample at two or more temperatures: at each amount adsorbed, q = −R · d ln P / d(1/T)

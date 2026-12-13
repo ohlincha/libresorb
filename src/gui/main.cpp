@@ -97,14 +97,13 @@ int main(int argc, char** argv) {
                         break;
                     }
             });
-        if (mode.startsWith("help"))   // help:instructions|methods: the help page as file-help.png
-            QTimer::singleShot(400, &w, [&w, a1, ms, p] {
-                w.showHelp(a1.isEmpty() ? QStringLiteral("instructions") : a1, QStringLiteral("Help"));
-                QTimer::singleShot(std::max(200, ms - 800), &w, [&w, p] {
-                    for (QDialog* d : w.findChildren<QDialog*>())
-                        if (d->isVisible()) d->grab().save(QString(p[0]).replace(".png", "-help.png"));
-                });
+        if (mode.startsWith("help")) {   // help:instructions|methods: the help page as file-help.png
+            const QString page = a1.isEmpty() ? QStringLiteral("instructions") : a1;
+            QTimer::singleShot(400, &w, [&w, page] { w.showHelp(page, QStringLiteral("Help")); });
+            QTimer::singleShot(ms - 300, &w, [&w, p, page] {   // before the window's own picture at ms
+                if (auto* d = w.findChild<QDialog*>("help-" + page)) d->grab().save(QString(p[0]).replace(".png", "-help.png"));
             });
+        }
         if (mode == "method") {
             QTimer::singleShot(ms - 2000, &w, [&w] { w.showView(1); w.openMethodEditor(); });
             QTimer::singleShot(ms - 900, &w, [grabTop] {

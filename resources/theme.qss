@@ -84,7 +84,7 @@ QDoubleSpinBox::up-button, QDoubleSpinBox::down-button, QSpinBox::up-button, QSp
 QPlainTextEdit { background: {{panel}}; border: 1px solid {{border}}; border-radius: 10px; color: {{text}};
                  selection-background-color: {{accent}}; selection-color: {{onAccent}}; }
 QPlainTextEdit#trafficLog { font-family: "{{mono}}"; font-size: 12px; border: 0; border-radius: 0; }
-QPlainTextEdit#activity { font-size: 12px; padding: 2px 6px; border: 0; border-top: 1px solid {{border}}; border-radius: 0; }
+QPlainTextEdit#activity { padding: 2px 6px; border: 0; border-top: 1px solid {{border}}; border-radius: 0; }
 QFrame#logTitle { border-top: 1px solid {{border}}; }
 
 QCheckBox { spacing: 8px; font-size: 14px; }
