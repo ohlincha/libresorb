@@ -3,13 +3,14 @@
 // --demo: the built-in simulator with a demo user's samples degassing, analysing and finished.
 // Environment: LIBRESORB_SHOT=file.png[,seconds[,WxH[,MODE]]] saves a picture of the window (at that size) and quits
 // (tests, documentation). MODE: degas[:station], analysis[:port], results[:tab[:name]], method (the analysis method
-// sheet as file-method.png), admin[:tab] (the admin window as file-admin.png; tab 0 also the first session's log,
+// sheet as file-method.png), help[:instructions|methods] (file-help.png), admin[:tab] (the admin window as file-admin.png; tab 0 also the first session's log,
 // file-session.png). LIBRESORB_SHOT_USER=folder|admin signs in first.
 #include "core/session.h"
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
 
 #include <QApplication>
+#include <QDialog>
 #include <QCommandLineParser>
 #include <QDir>
 #include <QHelpEvent>
@@ -96,6 +97,13 @@ int main(int argc, char** argv) {
                         break;
                     }
             });
+        if (mode.startsWith("help")) {   // help:instructions|methods: the help page as file-help.png
+            const QString page = a1.isEmpty() ? QStringLiteral("instructions") : a1;
+            QTimer::singleShot(400, &w, [&w, page] { w.showHelp(page, QStringLiteral("Help")); });
+            QTimer::singleShot(ms - 300, &w, [&w, p, page] {   // before the window's own picture at ms
+                if (auto* d = w.findChild<QDialog*>("help-" + page)) d->grab().save(QString(p[0]).replace(".png", "-help.png"));
+            });
+        }
         if (mode == "method") {
             QTimer::singleShot(ms - 2000, &w, [&w] { w.showView(1); w.openMethodEditor(); });
             QTimer::singleShot(ms - 900, &w, [grabTop] {

@@ -160,11 +160,14 @@ private slots:
 
         W s705(5);
         int l = 5;
-        for (const QByteArray& t : {QByteArray("Start degas stage 1."), QByteArray("Skip analysis step.")}) {
-            s705.tm(l, 2024, 12, 4, 11, 10, 8);
+        // as in the instrument's files: struct tm, u16 length with the closing NUL, the text, the next entry at once
+        int minute = 10;
+        for (const QByteArray& t : {QByteArray("Start degas stage 1 of 1: ramp to 120."), QByteArray("Start degas cooldown."),
+                                    QByteArray("Measured free space on port 2, Warm: 7.6804 cm3"), QByteArray("Skip analysis step.")}) {
+            s705.tm(l, 2024, 12, 4, 11, minute++, 8);
             s705.u16(l + 18, int(t.size()) + 1);
             s705.str(l + 20, t);
-            l += 20 + int(t.size()) + 2;
+            l += 20 + int(t.size()) + 1;
         }
 
         const QByteArray file = container({{301, s301.b}, {302, s302.b}, {303, s303.b}, {320, s320.b}, {705, s705.b}, {725, s725.b}});
@@ -198,8 +201,12 @@ private slots:
             QVERIFY2(std::abs(smp.points[i].n - model(xs[i])) < 1e-9, qPrintable(QString::number(i)));
             QCOMPARE(smp.points[i].desorption, i > 7);
         }
-        QCOMPARE(smp.log.size(), 2);
-        QCOMPARE(smp.log[1].text, QString("Skip analysis step."));
+        QCOMPARE(smp.log.size(), 4);
+        QCOMPARE(smp.log[3].text, QString("Skip analysis step."));
+        QCOMPARE(smp.port, 2);   // from the log, as a run here records it
+        QCOMPARE(smp.degasStart.time().minute(), 10);
+        QCOMPARE(smp.degasEnd.time().minute(), 11);
+        QCOMPARE(smp.degasInstrument, QString("SmartPrep"));
         const Report r = computeReport(smp);
         QVERIFY(r.bet.ok);
         QVERIFY(std::abs(r.bet.vm - vm) < 1e-6);

@@ -83,6 +83,8 @@ signals:
     void sampleChanged(const QString& id);
     void event(const QJsonObject& e);
     void message(const QString& text, bool error);
+    void step(int port, const QString& text);   // what the analyser is doing on a port
+    void traffic(const QString& device, const QString& dir, const QByteArray& bytes);   // dir: out, in, shadow
 
 private:
     void onPoint(int port, const Point& p);

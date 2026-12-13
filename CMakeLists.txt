@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreSorb VERSION 0.9.3 LANGUAGES CXX)
+project(LibreSorb VERSION 0.9.4 LANGUAGES CXX)
 
 # LibreSorb: gas sorption (TriStar 3000 analyser, SmartPrep degasser).
 # Layout:  src/core  library: calculations, samples and methods, .SMP import, the simulator, the serial drivers (Qt Core, SerialPort)
@@ -45,6 +45,7 @@ if(LIBRESORB_GUI)
   file(GLOB EXAMPLE_FILES CONFIGURE_DEPENDS resources/examples/*.json)
   qt_add_resources(libresorb-gui examples PREFIX "/" BASE resources FILES ${EXAMPLE_FILES})
   qt_add_resources(libresorb-gui icon PREFIX "/" BASE resources FILES resources/icon.png resources/icon-small.png resources/theme.qss
+                   resources/help/instructions.html resources/help/methods.html
                    resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
                    resources/fonts/Inter-Bold.ttf resources/fonts/JetBrainsMono-Regular.ttf
                    resources/fonts/JetBrainsMono-SemiBold.ttf resources/fonts/Inter-OFL.txt
