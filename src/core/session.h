@@ -56,6 +56,9 @@ public:
     bool findSample(const QString& id, Sample* s) const;
     QVector<Sample> samples(bool everyone = false) const;
     bool importSmp(const QString& path, Sample* s, QString* error);
+    // a LibreSorb sample from elsewhere (another PC's .json): saved for the signed-in user under a new id; a run that was
+    // going on there is closed as when the program is closed during it; the f-ratio reference (an id there) is dropped
+    bool copyInSample(Sample* s, const QString& fileName, QString* error = nullptr);
 
     bool startDegas(Sample& s, int station, QString* error);
     bool startAnalysis(Sample& s, int port, QString* error);
