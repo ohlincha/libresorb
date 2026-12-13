@@ -25,3 +25,5 @@ or pressure and time left; clicking a tile opens it in Degas or Analysis. No scr
 they are.
 
 - Later (André 2026-12-12: leave for now): compare the NLDFT kernels with experiment and literature: MCM-41 series of Kruk, Jaroniec & Sayari (Langmuir 1997; XRD pore sizes vs condensation P/P0) for the silica kernel, Lastoskie/Gubbins/Quirke 1993 and Neimark/Ravikovitch filling and condensation pressures vs pore size; then replace the "indicative" warning with what is validated.
+
+- .SMP export (Andy 2026-12-13: only if there is demand): fill a blank sample file from the user's own WIN3000 install at run time (never shipped), check it opens and reports the same in WIN3000 (XP VM).
