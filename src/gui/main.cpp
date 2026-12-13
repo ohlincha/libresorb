@@ -4,7 +4,7 @@
 // Environment: LIBRESORB_SHOT=file.png[,seconds[,WxH[,MODE]]] saves a picture of the window (at that size) and quits
 // (tests, documentation). MODE: degas[:station], analysis[:port], results[:tab[:name]], method (the analysis method
 // sheet as file-method.png), help[:instructions|methods] (file-help.png), admin[:tab] (the admin window as file-admin.png; tab 0 also the first session's log,
-// file-session.png). LIBRESORB_SHOT_USER=folder|admin signs in first.
+// file-session.png). LIBRESORB_SHOT_USER=folder|admin signs in first; LIBRESORB_OPEN=FILE.SMP opens a sample file.
 #include "core/session.h"
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
@@ -67,6 +67,8 @@ int main(int argc, char** argv) {
     if (qEnvironmentVariableIsSet("LIBRESORB_SHOT_USER"))
         QTimer::singleShot(100, &w, [&w] { w.signInBySlug(qEnvironmentVariable("LIBRESORB_SHOT_USER")); });
 
+    if (!qEnvironmentVariable("LIBRESORB_OPEN").isEmpty())   // a sample file opened at the start (screenshots)
+        QTimer::singleShot(250, &w, [&w] { w.openSampleFile(qEnvironmentVariable("LIBRESORB_OPEN")); });
     const QString shot = qEnvironmentVariable("LIBRESORB_SHOT");
     if (!shot.isEmpty()) {
         const QStringList p = shot.split(',');

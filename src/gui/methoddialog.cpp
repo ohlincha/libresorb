@@ -69,7 +69,7 @@ const Gas kGases[] = {{"Nitrogen", "N2", 0.162, 6.2e-5, 0.0015468, 77.3, 9.53},
                       {"Carbon dioxide", "CO2", 0.170, 0.0, 0.0018, 273.15, 0.0}};
 }  // namespace
 
-MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, const QString& labDir, QWidget* parent)
+MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, const QString& labDir, QWidget* parent, bool viewOnly)
     : QDialog(parent), m_userDir(userDir), m_labDir(labDir), m_base(m) {
     setWindowTitle("Analysis method");
     auto* v = new QVBoxLayout(this);
@@ -95,6 +95,7 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
     m_fsMode->addItem("Measured, He", "measured");
     m_fsMode->setToolTip("Measured with helium before the analysis, or entered");
     m_fsMode->addItem("Entered", "entered");
+    m_fsMode->addItem("Calculated (from the sample density)", "calculated");
     fs->addRow("Free space", m_fsMode);
     fs->addRow("Warm", m_warm = dspin(0, 200, 4, "cm³"));
     fs->addRow("Cold", m_cold = dspin(0, 400, 4, "cm³"));
@@ -236,9 +237,13 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
         auto* lab = bb->addButton("Save as lab method…", QDialogButtonBox::ActionRole);
         connect(lab, &QPushButton::clicked, this, [this] { saveTo(m_labDir); });
     }
-    auto* ok = bb->addButton("Use this method", QDialogButtonBox::AcceptRole);
-    ok->setProperty("primary", true);
-    bb->addButton(QDialogButtonBox::Cancel);
+    if (viewOnly) {
+        bb->addButton(QDialogButtonBox::Close);
+    } else {
+        auto* ok = bb->addButton("Use this method", QDialogButtonBox::AcceptRole);
+        ok->setProperty("primary", true);
+        bb->addButton(QDialogButtonBox::Cancel);
+    }
     connect(bb, &QDialogButtonBox::accepted, this, [this] {
         check();
         if (method().check().isEmpty()) accept();
@@ -258,7 +263,7 @@ void MethodDialog::load(const AnalysisMethod& m) {
     m_fast->setChecked(m.fastEvac);
     m_leak->setChecked(m.leakTest);
     m_leakS->setValue(m.leakTestS);
-    m_fsMode->setCurrentIndex(m.freeSpace == "entered" ? 1 : 0);
+    m_fsMode->setCurrentIndex(std::max(0, m_fsMode->findData(m.freeSpace)));
     m_warm->setValue(m.warmFs);
     m_cold->setValue(m.coldFs);
     m_fsEvacH->setValue(m.fsEvacTimeH);
