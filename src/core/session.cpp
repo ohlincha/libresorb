@@ -276,22 +276,18 @@ bool Session::importSmp(const QString& path, Sample* s, QString* error) {
     return true;
 }
 
-bool Session::openSampleJson(const QString& path, Sample* s, QString* error) {
-    if (!Sample::load(path, s, error)) return false;
-    Sample here;
-    if (!s->id.isEmpty() && findSample(s->id, &here) && here.name == s->name && here.points.size() == s->points.size()) {
-        *s = here;   // already in the data folder (this file or a copy of it)
-        return true;
-    }
-    // copied in for this user, under a new id; a run that was going on elsewhere counts as stopped
+bool Session::copyInSample(Sample* s, const QString& fileName, QString* error) {
     s->id.clear();
     s->path.clear();
     s->ownerSlug = userSlug();
-    if (s->status == Status::Degassing || s->status == Status::Analysing) s->status = Status::Stopped;
-    if (s->source.isEmpty()) s->source = QFileInfo(path).fileName();
-    s->note("Opened from " + QFileInfo(path).fileName());
+    s->owner = userName();
+    s->report.fRatioRef.clear();
+    if (s->status == Status::Degassing) s->status = Status::New;
+    if (s->status == Status::Analysing) s->status = Status::Stopped;
+    if (s->source.isEmpty()) s->source = fileName;
+    s->note("Opened from " + fileName);
     if (!saveSample(*s, error)) return false;
-    emit event({{"kind", "import"}, {"file", QFileInfo(path).fileName()}, {"sample", s->name}, {"id", s->id}});
+    emit event({{"kind", "import"}, {"file", fileName}, {"sample", s->name}, {"id", s->id}});
     return true;
 }
 

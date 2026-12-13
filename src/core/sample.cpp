@@ -440,10 +440,10 @@ bool Sample::save(QString* error) {
 }
 
 bool Sample::load(const QString& path, Sample* s, QString* error) {
-    const QJsonObject o = readJson(path, error);
-    if (o.isEmpty()) return false;
+    QString e;
+    const QJsonObject o = readJson(path, &e);
     if (o["format"].toString() != "libresorb-sample-1") {
-        if (error) *error = path + " is not a sample file";
+        if (error) *error = o.isEmpty() && !e.isEmpty() ? e : QStringLiteral("not a LibreSorb sample file");
         return false;
     }
     *s = fromJson(o);
@@ -461,7 +461,7 @@ QString newSampleId(const QString& root) {
     for (const QString& u : rd.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         const QDir sd(samplesDir(root, u));
         for (const QString& f : sd.entryList({prefix + "*.json"}, QDir::Files))
-            top = std::max(top, f.mid(prefix.size(), 3).toInt());
+            top = std::max(top, QFileInfo(f).completeBaseName().mid(prefix.size()).toInt());   // also past 999
     }
     return prefix + QString::number(top + 1).rightJustified(3, '0');
 }
