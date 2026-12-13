@@ -195,6 +195,7 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     });
     connect(m_session, &Session::message, this, [this](const QString& t, bool err) {
         statusBar()->showMessage(t, err ? 15000 : 6000);
+        activity(t, err);   // also kept in the bar (the same line from the event is shown once)
     });
     connect(m_session, &Session::event, this, &MainWindow::onEvent);
     connect(m_session, &Session::step, this, [this](int port, const QString& t) {
@@ -2809,7 +2810,7 @@ void MainWindow::onEvent(const QJsonObject& e) {
     const QString k = e["kind"].toString();
     const QString sample = e["sample"].toString();
     if (k == "message") activity(e["text"].toString(), e["error"].toBool());
-    else if (k == "connect") activity("Connected: " + e["text"].toString());
+    else if (k == "connect") activity("Connecting: " + e["text"].toString());
     else if (k == "degas_start") activity(QStringLiteral("Degas started on station %1: %2 (%3)").arg(e["station"].toInt()).arg(sample, e["method"].toString()));
     else if (k == "degas_end") activity(QStringLiteral("Degas %1 on station %2: %3").arg(e["result"].toString() == "complete" ? "finished" : "stopped").arg(e["station"].toInt()).arg(sample));
     else if (k == "analysis_start") activity(QStringLiteral("Analysis started on port %1: %2 (%3)").arg(e["port"].toInt()).arg(sample, e["method"].toString()));
@@ -2841,6 +2842,10 @@ void MainWindow::signOut(const QString& how) {
     m_session->clearUser();
     m_signedIn = false;
     m_ready.clear();   // the next user does not start this user's loaded samples
+    m_activity->clear();   // nor reads this user's activity and traffic
+    m_activity->setProperty("last", QString());
+    m_log->clear();
+    m_logPending.clear();
     m_login->reload(m_session->dataRoot(), "TriStar 3000 and SmartPrep");
     m_stack->setCurrentIndex(0);
     refreshHeader();
