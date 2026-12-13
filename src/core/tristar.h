@@ -21,12 +21,14 @@
 #include "core/portkeeper.h"
 
 #include <QByteArray>
+#include <QMap>
 #include <QTimer>
 #include <functional>
 
 class QSerialPort;
 
-namespace sorb::tristar {
+namespace sorb {
+namespace tristar {
 
 quint16 crc16(const QByteArray& data);
 QByteArray frame(quint16 w, const QByteArray& payload = {});
@@ -207,4 +209,5 @@ private:
     void finishRun(int port, bool complete, const QString& text);
 };
 
-}  // namespace sorb::tristar
+}  // namespace tristar
+}  // namespace sorb

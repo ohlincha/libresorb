@@ -1,4 +1,5 @@
 #include "core/simulator.h"
+#include "qtcompat.h"
 
 #include "core/calc.h"
 
@@ -128,7 +129,7 @@ void SimAnalyser::updateDerived() {
     }
     m_st.manifold = top * (top > 1 ? 1.03 : 1.0);
     m_st.dewarUp = cold;
-    const double t = QDateTime::currentSecsSinceEpoch() / 600.0;
+    const double t = qtcompat::currentSecsSinceEpoch() / 600.0;
     m_st.temperature = 27.3 + 0.2 * std::sin(t);
     m_st.valves = cold ? 0x0219 : 0;
 }

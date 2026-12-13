@@ -16,7 +16,8 @@
 
 class QSerialPort;
 
-namespace sorb::smartprep {
+namespace sorb {
+namespace smartprep {
 
 QByteArray frame(char address, const QByteArray& command);   // ";0STT;"
 bool checkCommand(const QByteArray& command, QString* why, bool control = false);   // the allowlist
@@ -90,4 +91,5 @@ private:
     qint64 m_exeAt = 0;                              // EXE sent (the degasser's program takes ~4 s to start)
 };
 
-}  // namespace sorb::smartprep
+}  // namespace smartprep
+}  // namespace sorb

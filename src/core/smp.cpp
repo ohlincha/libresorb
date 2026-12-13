@@ -1,4 +1,5 @@
 #include "core/smp.h"
+#include "qtcompat.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -123,7 +124,7 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
     o.comment = si.str(0xd3, 512);
     if (!submitter.isEmpty()) o.comment = (o.comment.isEmpty() ? QString() : o.comment + "\n") + "Submitter: " + submitter;
     o.massBefore = si.f64(1);
-    o.created = QDateTime::fromSecsSinceEpoch(f.u32(0x10));
+    o.created = qtcompat::fromSecsSinceEpoch(f.u32(0x10));
 
     // degas
     if (sub.contains(725)) {

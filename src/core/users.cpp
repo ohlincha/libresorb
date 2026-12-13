@@ -8,7 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPasswordDigestor>
-#include <QRandomGenerator>
+#include "qtcompat.h"
 #include <QSaveFile>
 #include <algorithm>
 

@@ -1,4 +1,5 @@
 #include "core/portkeeper.h"
+#include "qtcompat.h"
 
 #include <QSerialPortInfo>
 
@@ -17,7 +18,7 @@ PortKeeper::PortKeeper(const QString& name, qint32 baud, QObject* parent)
             m_retry.start(m_delay);
         }
     });
-    connect(m_port, &QSerialPort::errorOccurred, this, &PortKeeper::onError);
+    connect(m_port, LS_SERIAL_ERROR, this, &PortKeeper::onError);
 }
 
 bool PortKeeper::open(QString* error) {

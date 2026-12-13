@@ -19,6 +19,7 @@
 //        with LibreSorb's own version of each
 //   LibreSorbCLI shadow degas --stages "60 10 150; 120 5 45" --station 1-6   (temperature °C, rate °C/min, soak min)
 #include "core/commands.h"
+#include "qtcompat.h"
 #include "core/smartprep.h"
 #include "core/report.h"
 #include "core/session.h"
@@ -137,7 +138,7 @@ static int shadow(const QStringList& a) {
     if (sub == "degas") {
         DegasMethod m;
         m.stages.clear();
-        for (const QString& st : opt(a, "--stages").split(';', Qt::SkipEmptyParts)) {
+        for (const QString& st : opt(a, "--stages").split(';', qtcompat::SkipEmpty)) {
             const QStringList v = st.simplified().split(' ');
             if (v.size() != 3) return print(fail("--stages: three numbers per stage (°C, °C/min, min)"));
             m.stages << DegasStage{v[0].toDouble(), v[1].toDouble(), v[2].toDouble()};

@@ -1,4 +1,5 @@
 #include "gui/loginpage.h"
+#include "qtcompat.h"
 
 #include "core/usage.h"
 #include "gui/theme.h"
@@ -46,7 +47,7 @@ public:
         p->setFont(bold);
         p->setPen(th.text);
         p->drawText(QRect(x, r.top(), r.width() - 20, r.height()), Qt::AlignVCenter | Qt::AlignLeft, name);
-        x += QFontMetrics(bold).horizontalAdvance(name);
+        x += qtcompat::textWidth(QFontMetrics(bold), name);
         if (!group.isEmpty()) {
             p->setFont(normal);
             p->setPen(th.muted);
