@@ -7,13 +7,20 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 B=${1:-$root/build-xp}
 QT=${2:-$HOME/opt/qt56-xp}
+mkdir -p "$B"
+B=$(cd "$B" && pwd)
+QT=$(cd "$QT" && pwd)
 v=$(sed -n 's/^project(LibreSorb VERSION \([0-9][0-9.]*\).*/\1/p' "$root/CMakeLists.txt")
 mkdir -p "$B/gui" "$B/cli"
 # the resources: icon, stylesheet, fonts, examples, NLDFT kernels
 {
     echo '<RCC><qresource prefix="/">'
-    (cd "$root/resources" && ls icon.png icon-small.png theme.qss fonts/*.ttf fonts/*.txt examples/*.json kernels/*.csv) |
-        while read -r f; do echo "<file alias=\"$f\">$root/resources/$f</file>"; done
+    cd "$root/resources"
+    for f in icon.png icon-small.png theme.qss fonts/*.ttf fonts/*.txt examples/*.json kernels/*.csv; do
+        [ -f "$root/resources/$f" ] || { echo "missing resource: $f" >&2; exit 1; }
+        echo "<file alias=\"$f\">$root/resources/$f</file>"
+    done
+    cd - >/dev/null
     echo '</qresource></RCC>'
 } > "$B/libresorb-xp.qrc"
 for t in gui cli; do
