@@ -769,7 +769,8 @@ QWidget* MainWindow::buildDegas() {
             selectResult(id);
         });
         vv->addWidget(res);
-        auto* close = new QPushButton("Back to the stations");
+        auto* close = new QPushButton("Clear: degas another sample");
+        close->setToolTip("The sample and all its data stay in Results.");
         connect(close, &QPushButton::clicked, this, [this] { selectStation(m_station); });
         vv->addWidget(close);
         m_degasPage->addWidget(vw);
@@ -1044,7 +1045,8 @@ QWidget* MainWindow::buildAnalysis() {
             selectResult(id);
         });
         vv->addWidget(res);
-        auto* close = new QPushButton("Back to the ports");
+        auto* close = new QPushButton("Clear: analyse another sample");
+        close->setToolTip("The sample and all its data stay in Results.");
         connect(close, &QPushButton::clicked, this, [this] { selectPort(m_port); });
         vv->addWidget(close);
         m_anPage->addWidget(vw);
