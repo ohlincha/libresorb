@@ -27,6 +27,10 @@
 #include <QDir>
 #include <QProgressDialog>
 #include <QDirIterator>
+#include <QDockWidget>
+#include <QFile>
+#include <QTextBrowser>
+#include <QTime>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -159,6 +163,15 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     m_views->addWidget(buildResults());
     m_stack->addWidget(m_views);
     v->addWidget(m_stack, 1);
+    // what LibreSorb is doing, in words (as LibreUVVis and LibreRaman); the bytes are in the traffic log
+    m_activity = new QPlainTextEdit;
+    m_activity->setObjectName("activity");
+    m_activity->setReadOnly(true);
+    m_activity->setMaximumBlockCount(500);
+    m_activity->setFixedHeight(3 * m_activity->fontMetrics().lineSpacing() + 14);
+    m_activity->setToolTip("What LibreSorb is doing.");
+    v->addWidget(m_activity);
+    connect(m_stack, &QStackedWidget::currentChanged, this, [this](int i) { m_activity->setVisible(i == 1); });
     setCentralWidget(central);
     m_status1 = new QLabel;
     m_status2 = new QLabel;
@@ -177,6 +190,19 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     connect(m_session, &Session::message, this, [this](const QString& t, bool err) {
         statusBar()->showMessage(t, err ? 15000 : 6000);
     });
+    connect(m_session, &Session::event, this, &MainWindow::onEvent);
+    connect(m_session, &Session::step, this, [this](int port, const QString& t) {
+        activity(QStringLiteral("Port %1: %2").arg(port).arg(t));
+    });
+    connect(m_session, &Session::traffic, this, [this](const QString& device, const QString& dir, const QByteArray& b) {
+        if (!m_logDock->isVisible()) return;
+        QString hex = QString::fromLatin1(b.toHex(' '));
+        if (hex.size() > 3 * 256) hex = hex.left(3 * 256) + QStringLiteral("… (%1 bytes)").arg(b.size());
+        const QString arrow = dir == "out" ? QStringLiteral("→") : dir == "in" ? QStringLiteral("←") : QStringLiteral("not sent:");
+        m_log->appendPlainText(QStringLiteral("%1  %2 %3 %4").arg(QTime::currentTime().toString("HH:mm:ss.zzz"),
+                                                                  device == "tristar" ? QStringLiteral("TriStar  ") : QStringLiteral("SmartPrep"),
+                                                                  arrow, hex));
+    });
     m_timer = new QTimer(this);
     m_timer->setInterval(500);
     connect(m_timer, &QTimer::timeout, this, [this] {
@@ -190,6 +216,7 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     const bool signIn = m_settings->value("users/sign_in", true).toBool();
     m_login->reload(m_session->dataRoot(), "TriStar 3000 and SmartPrep");
     m_stack->setCurrentIndex(signIn ? 0 : 1);
+    m_activity->setVisible(m_stack->currentIndex() == 1);
     m_signedIn = !signIn;
     connectFromSettings();
     showView(0);
@@ -255,6 +282,37 @@ void MainWindow::buildMenus() {
         }
     });
     // a free degas station: gas flow and a held temperature (the station selected on the Degas page)
+    m_logDock = new QDockWidget("Traffic log: every byte both ways", this);
+    m_logDock->setObjectName("log");
+    m_log = new QPlainTextEdit;
+    m_log->setObjectName("trafficLog");
+    m_log->setReadOnly(true);
+    m_log->setMaximumBlockCount(5000);
+    m_log->setMinimumHeight(140);
+    m_log->setPlaceholderText("The bytes to and from the instruments appear here (the simulator sends none).");
+    m_logDock->setWidget(m_log);
+    {   // own title bar: a plain, visible Hide
+        auto* bar = new QFrame;
+        bar->setObjectName("logTitle");
+        auto* bl = new QHBoxLayout(bar);
+        bl->setContentsMargins(10, 4, 6, 4);
+        bl->addWidget(label("Traffic log: every byte both ways (also saved in logs/traffic/)", "muted"), 1);
+        auto* close = new QPushButton("Hide  ✕");
+        close->setProperty("ghost", true);
+        close->setToolTip("Hide the traffic log");
+        connect(close, &QPushButton::clicked, m_logDock, &QDockWidget::hide);
+        bl->addWidget(close);
+        m_logDock->setTitleBarWidget(bar);
+    }
+    addDockWidget(Qt::BottomDockWidgetArea, m_logDock);
+    m_logDock->setVisible(m_settings->value("gui/traffic_log", false).toBool());
+    QAction* tl = m_logDock->toggleViewAction();   // checkable: ticked while shown
+    tl->setText("Traffic log");
+    connect(m_logDock, &QDockWidget::visibilityChanged, this, [this](bool) {
+        if (!isVisible()) return;   // the window closing hides docks too
+        m_settings->setValue("gui/traffic_log", !m_logDock->isHidden());
+    });
+    inst->addAction(tl);
     QMenu* station = inst->addMenu("Degas station");
     m_stationMenu = station;
     station->addAction("Gas flow on", this, [this] { stationGas(true); });
@@ -279,6 +337,10 @@ void MainWindow::buildMenus() {
         QDesktopServices::openUrl(QUrl::fromLocalFile(m_session->methodsDir()));
     });
     QMenu* help = menuBar()->addMenu("&Help");
+    help->addAction("Instructions", this, [this] { showHelp("instructions", "Using LibreSorb"); })
+        ->setShortcut(QKeySequence::HelpContents);
+    help->addAction("Methods and references", this, [this] { showHelp("methods", "Methods and references"); });
+    help->addSeparator();
     help->addAction("Report a problem…", this, &MainWindow::reportProblem);
     help->addAction("Administration…", this, [this] { openAdmin(0); });
     QMenu* theme = help->addMenu("Appearance");
@@ -2680,6 +2742,45 @@ void MainWindow::about() {
                                       "the instruments it only reads their state.</p>"
                                       "<p>MIT licence. Fonts: Inter, JetBrains Mono (SIL Open Font License).</p>")
                            .arg(LIBRESORB_VERSION));
+}
+
+// Help ▸ Instructions and Help ▸ Methods and references: pages from the resources, links open in the browser.
+void MainWindow::showHelp(const QString& page, const QString& title) {
+    QFile f(QStringLiteral(":/help/%1.html").arg(page));
+    if (!f.open(QIODevice::ReadOnly)) return;
+    auto* d = new QDialog(this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle(title);
+    auto* l = new QVBoxLayout(d);
+    auto* b = new QTextBrowser;
+    b->setOpenExternalLinks(true);
+    b->setHtml(QString::fromUtf8(f.readAll()));
+    l->addWidget(b, 1);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(bb, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    l->addWidget(bb);
+    d->resize(760, std::min(780, int(height() * 0.95)));
+    d->show();
+}
+
+void MainWindow::activity(const QString& text, bool error) {
+    if (text.isEmpty() || text == m_activity->property("last").toString()) return;   // a repeated line once only
+    m_activity->setProperty("last", text);
+    m_activity->appendPlainText(QTime::currentTime().toString("HH:mm:ss") + (error ? "  ⚠ " : "  ") + text);
+}
+
+// The session's events, in words for the bottom bar
+void MainWindow::onEvent(const QJsonObject& e) {
+    const QString k = e["kind"].toString();
+    const QString sample = e["sample"].toString();
+    if (k == "message") activity(e["text"].toString(), e["error"].toBool());
+    else if (k == "connect") activity("Connected: " + e["text"].toString());
+    else if (k == "degas_start") activity(QStringLiteral("Degas started on station %1: %2 (%3)").arg(e["station"].toInt()).arg(sample, e["method"].toString()));
+    else if (k == "degas_end") activity(QStringLiteral("Degas %1 on station %2: %3").arg(e["result"].toString() == "complete" ? "finished" : "stopped").arg(e["station"].toInt()).arg(sample));
+    else if (k == "analysis_start") activity(QStringLiteral("Analysis started on port %1: %2 (%3)").arg(e["port"].toInt()).arg(sample, e["method"].toString()));
+    else if (k == "analysis_end") activity(QStringLiteral("Analysis %1 on port %2: %3, %4 points").arg(e["result"].toString() == "complete" ? "finished" : "stopped").arg(e["port"].toInt()).arg(sample).arg(e["points"].toInt()));
+    else if (k == "import") activity("Imported " + sample);
+    else if (e.contains("text")) activity(e["text"].toString());
 }
 
 // ---------------------------------------------------------------- users

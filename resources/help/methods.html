@@ -1,0 +1,122 @@
+<html><body>
+<h2>Methods and references</h2>
+<p>What each result in Results means, when it can be trusted, and where the method comes from. The formulas follow the
+published methods, with the conventions of the TriStar 3000 reports so that the numbers agree with them
+(Operator's Manual, Appendix C). Amounts are cm³/g STP; x = P/P0.</p>
+<p>Constants: Avogadro 6.023 × 10²³ mol⁻¹, molar volume 22414 cm³ STP/mol, N2 cross-sectional area 0.162 nm² [2],
+gas-to-liquid volume factor 0.0015468 for N2 at 77 K.</p>
+
+<h3>Assessment</h3>
+<p>Before any method: the IUPAC isotherm type (I–V) and hysteresis type (H1–H5) [1], the methods that suit it, and
+advice for the next measurement. For BET it checks the four consistency criteria [3, 4] and lists every range that
+meets them, as BETSI does [5]. A step in the desorption branch near x ≈ 0.42–0.5 is reported as the forced closure of
+the hysteresis loop (cavitation): it gives a false BJH peak near 4 nm and is not a pore size [1].</p>
+
+<h3>BET surface area</h3>
+<p>The Brunauer–Emmett–Teller equation [6] fitted to x/((1 − x)N) against x. Gives the monolayer capacity, the C
+constant and the surface area. Default range x = 0.05–0.30; for microporous solids use the range the assessment
+proposes (consistency criteria [3, 4], ISO 9277 [4]). A negative C, or a range that fails the criteria, means the
+area is not a BET area. <b>Single-point BET</b>: the same with the line through the origin, at the point nearest
+x = 0.3 [4].</p>
+
+<h3>Langmuir surface area</h3>
+<p>The Langmuir equation [7] fitted to p/N against p. It describes a single layer and is only meaningful for type I
+isotherms; for other types it overestimates the area. Reported because the old reports include it.</p>
+
+<h3>t-plot</h3>
+<p>The amount adsorbed against the statistical film thickness t on a non-porous reference [8, 9]. The slope gives
+the external (non-micropore) area, the intercept the micropore volume; the micropore area is BET minus external.
+Thickness curves: Harkins–Jura [10, 11] (default, range 3.5–5.0 Å), Halsey [12], Broekhoff–de Boer [13] and the
+carbon-black STSA curve [14, 15]. Choose the curve that matches the material: STSA for carbons, Harkins–Jura or
+Halsey for oxides.</p>
+
+<h3>αs plot</h3>
+<p>Like the t-plot, with t replaced by αs = t(x)/t(0.4) of the reference curve [16, 17]. The linear part at
+αs 0.6–1.0 gives the external area and the micropore volume. Best with a reference measured on a non-porous solid of
+the same chemistry.</p>
+
+<h3>Total pore volume</h3>
+<p>The amount adsorbed at a high x (default 0.995) converted to liquid volume (Gurvich rule [17, 18]). It counts
+pores up to the width that fills at that pressure (shown with the result). Without a plateau near saturation it
+includes interparticle condensation.</p>
+
+<h3>BJH pore-size distribution</h3>
+<p>Barrett–Joyner–Halenda [19]: the pores emptied (desorption) or filled (adsorption) step by step, from the Kelvin
+equation [20] for the core and a thickness curve for the film left on the walls (default Halsey). Mesopores only,
+about 2–50 nm. The method underestimates widths below about 10 nm [1]. On the desorption branch, a peak near 4 nm
+that follows a step at x ≈ 0.42 is an artefact (see Assessment); use the adsorption branch or NLDFT then.</p>
+
+<h3>KJS</h3>
+<p>Kruk–Jaroniec–Sayari [21]: BJH on the adsorption branch with a Kelvin equation corrected for cylindrical silica
+pores (radius = Kelvin radius + t + 0.3 nm) and their own thickness curve [22]. Calibrated on MCM-41 silicas, about
+2–6.5 nm. For ordered mesoporous silicas it gives much better widths than BJH.</p>
+
+<h3>Dubinin–Radushkevich and Dubinin–Astakhov</h3>
+<p>Micropore filling: log N against (log 1/x)ⁿ, with n = 2 (Radushkevich [23]) or n fitted (Astakhov [24]).
+Gives the micropore volume and the characteristic energy; for Astakhov also the pore-width distribution of
+Medek [25]. Intended for microporous carbons at low pressure (x below about 0.01–0.1). LibreSorb can choose the
+exponent n that fits best (1–6); the TriStar reports print n = 1 instead, so their Astakhov values differ.</p>
+
+<h3>MP method</h3>
+<p>Mikhail–Brunauer–Bodor [26]: the micropore-size distribution from the changes of slope of the t-plot (the
+amounts interpolated by Akima's spline [27], every 0.2 Å of t). Each step's area and volume belong to the pores
+that fill at that thickness. A rough method: use it to compare similar samples, not for absolute widths.</p>
+
+<h3>NLDFT pore-size distribution</h3>
+<p>The isotherm as a sum of model isotherms for pores of each width (the kernel), with smoothing chosen by
+generalised cross-validation [28, 29]. The kernels are LibreSorb's own, for N2 at 77 K: carbon slit pores and
+silica cylindrical pores, each for the equilibrium and the adsorption branch. Hard spheres by fundamental measure
+theory [30, 31]; fluid and wall parameters as in the published kernels [32–35]; carbon walls by the Steele
+potential [36]. Covers micro- and mesopores in one distribution. The kernels reproduce the distributions they were
+made from; they have not yet been compared with published kernels or reference materials, so treat the widths as
+provisional.</p>
+
+<h3>f-ratio (comparing samples)</h3>
+<p>The isotherm divided by that of a non-porous reference at the same x: a comparison plot [17]. A ratio rising at
+low x shows micropores; at high x, mesopores. Needs a reference of similar surface chemistry.</p>
+
+<h3>Isosteric heat of adsorption</h3>
+<p>From isotherms of one sample at two or more temperatures: at each amount adsorbed, q = −R · d ln P / d(1/T)
+(Clausius–Clapeyron) [17]. The temperatures should be at least about 10 K apart, and the isotherms must cover the
+same amounts.</p>
+
+<h3>References</h3>
+<ol>
+<li>M. Thommes et al., Pure Appl. Chem. 87, 1051 (2015). <a href="https://doi.org/10.1515/pac-2014-1117">doi:10.1515/pac-2014-1117</a></li>
+<li>K. S. W. Sing et al., Pure Appl. Chem. 57, 603 (1985). <a href="https://doi.org/10.1351/pac198557040603">doi:10.1351/pac198557040603</a></li>
+<li>J. Rouquerol, P. Llewellyn, F. Rouquerol, Stud. Surf. Sci. Catal. 160, 49 (2007). <a href="https://doi.org/10.1016/S0167-2991(07)80008-5">doi:10.1016/S0167-2991(07)80008-5</a></li>
+<li>ISO 9277:2022, Determination of the specific surface area of solids by gas adsorption: BET method.</li>
+<li>J. W. M. Osterrieth et al., Adv. Mater. 34, 2201502 (2022). <a href="https://doi.org/10.1002/adma.202201502">doi:10.1002/adma.202201502</a></li>
+<li>S. Brunauer, P. H. Emmett, E. Teller, J. Am. Chem. Soc. 60, 309 (1938). <a href="https://doi.org/10.1021/ja01269a023">doi:10.1021/ja01269a023</a></li>
+<li>I. Langmuir, J. Am. Chem. Soc. 40, 1361 (1918). <a href="https://doi.org/10.1021/ja02242a004">doi:10.1021/ja02242a004</a></li>
+<li>B. C. Lippens, J. H. de Boer, J. Catal. 4, 319 (1965). <a href="https://doi.org/10.1016/0021-9517(65)90307-6">doi:10.1016/0021-9517(65)90307-6</a></li>
+<li>J. H. de Boer et al., J. Colloid Interface Sci. 21, 405 (1966). <a href="https://doi.org/10.1016/0095-8522(66)90006-7">doi:10.1016/0095-8522(66)90006-7</a></li>
+<li>W. D. Harkins, G. Jura, J. Chem. Phys. 11, 431 (1943). <a href="https://doi.org/10.1063/1.1723871">doi:10.1063/1.1723871</a></li>
+<li>W. D. Harkins, G. Jura, J. Am. Chem. Soc. 66, 1366 (1944). <a href="https://doi.org/10.1021/ja01236a048">doi:10.1021/ja01236a048</a></li>
+<li>G. Halsey, J. Chem. Phys. 16, 931 (1948). <a href="https://doi.org/10.1063/1.1746689">doi:10.1063/1.1746689</a></li>
+<li>J. C. P. Broekhoff, J. H. de Boer, J. Catal. 9, 8 (1967). <a href="https://doi.org/10.1016/0021-9517(67)90174-1">doi:10.1016/0021-9517(67)90174-1</a></li>
+<li>R. W. Magee, Rubber Chem. Technol. 68, 590 (1995). <a href="https://doi.org/10.5254/1.3538760">doi:10.5254/1.3538760</a></li>
+<li>ASTM D6556, Standard test method for carbon black: total and external surface area by nitrogen adsorption.</li>
+<li>K. S. W. Sing, in <i>Surface Area Determination</i>, D. H. Everett, R. H. Ottewill (eds.), Butterworths, London (1970), p. 25.</li>
+<li>F. Rouquerol, J. Rouquerol, K. S. W. Sing, P. Llewellyn, G. Maurin, <i>Adsorption by Powders and Porous Solids</i>, 2nd ed., Academic Press (2014).</li>
+<li>L. Gurvich, J. Russ. Phys. Chem. Soc. 47, 805 (1915).</li>
+<li>E. P. Barrett, L. G. Joyner, P. P. Halenda, J. Am. Chem. Soc. 73, 373 (1951). <a href="https://doi.org/10.1021/ja01145a126">doi:10.1021/ja01145a126</a></li>
+<li>W. Thomson (Lord Kelvin), Phil. Mag. 42, 448 (1871). <a href="https://doi.org/10.1080/14786447108640606">doi:10.1080/14786447108640606</a></li>
+<li>M. Kruk, M. Jaroniec, A. Sayari, Langmuir 13, 6267 (1997). <a href="https://doi.org/10.1021/la970776m">doi:10.1021/la970776m</a></li>
+<li>M. Jaroniec, M. Kruk, J. P. Olivier, Langmuir 15, 5410 (1999). <a href="https://doi.org/10.1021/la990136e">doi:10.1021/la990136e</a></li>
+<li>M. M. Dubinin, L. V. Radushkevich, Proc. Acad. Sci. USSR, Phys. Chem. Sect. 55, 331 (1947).</li>
+<li>M. M. Dubinin, V. A. Astakhov, Bull. Acad. Sci. USSR, Div. Chem. Sci. 20, 3 (1971). <a href="https://doi.org/10.1007/BF00849307">doi:10.1007/BF00849307</a></li>
+<li>J. Medek, Fuel 56, 131 (1977). <a href="https://doi.org/10.1016/0016-2361(77)90131-4">doi:10.1016/0016-2361(77)90131-4</a></li>
+<li>R. Sh. Mikhail, S. Brunauer, E. E. Bodor, J. Colloid Interface Sci. 26, 45 (1968). <a href="https://doi.org/10.1016/0021-9797(68)90270-1">doi:10.1016/0021-9797(68)90270-1</a></li>
+<li>H. Akima, J. ACM 17, 589 (1970). <a href="https://doi.org/10.1145/321607.321609">doi:10.1145/321607.321609</a></li>
+<li>G. H. Golub, M. Heath, G. Wahba, Technometrics 21, 215 (1979). <a href="https://doi.org/10.1080/00401706.1979.10489751">doi:10.1080/00401706.1979.10489751</a></li>
+<li>P. C. Hansen, SIAM Rev. 34, 561 (1992). <a href="https://doi.org/10.1137/1034115">doi:10.1137/1034115</a></li>
+<li>R. Roth, R. Evans, A. Lang, G. Kahl, J. Phys.: Condens. Matter 14, 12063 (2002). <a href="https://doi.org/10.1088/0953-8984/14/46/313">doi:10.1088/0953-8984/14/46/313</a></li>
+<li>Y.-X. Yu, J. Wu, J. Chem. Phys. 117, 10156 (2002). <a href="https://doi.org/10.1063/1.1520530">doi:10.1063/1.1520530</a></li>
+<li>P. Tarazona, Phys. Rev. A 31, 2672 (1985). <a href="https://doi.org/10.1103/PhysRevA.31.2672">doi:10.1103/PhysRevA.31.2672</a></li>
+<li>C. Lastoskie, K. E. Gubbins, N. Quirke, J. Phys. Chem. 97, 4786 (1993). <a href="https://doi.org/10.1021/j100120a035">doi:10.1021/j100120a035</a></li>
+<li>P. I. Ravikovitch, A. Vishnyakov, A. V. Neimark, Phys. Rev. E 64, 011602 (2001). <a href="https://doi.org/10.1103/PhysRevE.64.011602">doi:10.1103/PhysRevE.64.011602</a></li>
+<li>P. I. Ravikovitch, A. V. Neimark, J. Phys. Chem. B 105, 6817 (2001). <a href="https://doi.org/10.1021/jp010621u">doi:10.1021/jp010621u</a></li>
+<li>W. A. Steele, Surf. Sci. 36, 317 (1973). <a href="https://doi.org/10.1016/0039-6028(73)90264-1">doi:10.1016/0039-6028(73)90264-1</a></li>
+</ol>
+</body></html>

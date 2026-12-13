@@ -16,7 +16,7 @@ mkdir -p "$B/gui" "$B/cli"
 {
     echo '<RCC><qresource prefix="/">'
     cd "$root/resources"
-    for f in icon.png icon-small.png theme.qss fonts/*.ttf fonts/*.txt examples/*.json kernels/*.csv; do
+    for f in icon.png icon-small.png theme.qss fonts/*.ttf fonts/*.txt examples/*.json kernels/*.csv help/*.html; do
         [ -f "$root/resources/$f" ] || { echo "missing resource: $f" >&2; exit 1; }
         echo "<file alias=\"$f\">$root/resources/$f</file>"
     done
