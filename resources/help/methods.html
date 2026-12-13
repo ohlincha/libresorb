@@ -8,16 +8,18 @@ gas-to-liquid volume factor 0.0015468 for N2 at 77 K.</p>
 
 <h3>Assessment</h3>
 <p>Before any method: the IUPAC isotherm type (I–VI; LibreSorb tells I–V apart) and hysteresis type (H1–H5) [1], the methods that suit it, and
-advice for the next measurement. For BET it checks the four consistency criteria [3, 4] and lists every range that
-meets them, as BETSI does [5]. A step in the desorption branch near x ≈ 0.42–0.5 is reported as the forced closure of
-the hysteresis loop (cavitation): it gives a false BJH peak near 4 nm and is not a pore size [1].</p>
+advice for the next measurement. For BET it checks the four consistency criteria [3, 4] and lists the ranges that
+meet them with at least three points and a good straight line (r² ≥ 0.995), in the spirit of BETSI [5] (whose
+ranking differs). With N2 at 77 K, a sharp step that closes the desorption branch near x ≈ 0.42–0.5 is
+reported as a possible forced closure of the hysteresis loop (cavitation): it gives a false BJH peak near 4 nm and
+is not a pore size [1]. The adsorption branch, or NLDFT with an adsorption-branch kernel, gives the widths then.</p>
 
 <h3>BET surface area</h3>
 <p>The Brunauer–Emmett–Teller equation [6] fitted to x/((1 − x)N) against x. Gives the monolayer capacity, the C
 constant and the surface area. Default range x = 0.05–0.30; for microporous solids use the range the assessment
 proposes (consistency criteria [3, 4], ISO 9277 [4]). A negative C, or a range that fails the criteria, means the
 area is not a BET area. <b>Single-point BET</b>: the same with the line through the origin, at the point nearest
-x = 0.3 [4].</p>
+x = 0.3 [4]. It assumes a large C (a negligible intercept) and underestimates the area when C is small.</p>
 
 <h3>Langmuir surface area</h3>
 <p>The Langmuir equation [7] fitted to p/N against p. It assumes a single layer on uniform sites, which physisorption
@@ -37,7 +39,7 @@ Halsey for oxides.</p>
 thickness is assumed. LibreSorb takes the reference from the chosen thickness curve, αs = t(x)/t(0.4), which makes
 the plot a rescaled t-plot. A straight line fitted over an αs range (default 0.6–1.0, set it on the plot) gives the
 external area (slope) and the micropore volume (intercept); for microporous solids fit the linear part after the
-micropores have filled. Best with a reference of the same surface chemistry.</p>
+micropores have filled and before pore condensation. Best with a reference of the same surface chemistry.</p>
 
 <h3>Total pore volume</h3>
 <p>The amount adsorbed at a high x (default 0.995) converted to liquid volume (Gurvich rule [17, 18]). It counts
@@ -53,13 +55,15 @@ that follows a step at x ≈ 0.42 is an artefact (see Assessment); use the adsor
 <h3>KJS</h3>
 <p>Kruk–Jaroniec–Sayari [21]: BJH on the adsorption branch with a Kelvin equation corrected for cylindrical silica
 pores (radius = Kelvin radius + t + 0.3 nm) and their own thickness curve [22]. Calibrated on MCM-41 silicas, about
-2–6.5 nm. For ordered mesoporous silicas it gives much better widths than BJH.</p>
+2–6.5 nm, on the adsorption branch: choose that branch with KJS (LibreSorb also applies it to desorption, where it
+is not calibrated). For ordered mesoporous silicas it gives much better widths than BJH.</p>
 
 <h3>Dubinin–Radushkevich and Dubinin–Astakhov</h3>
 <p>Micropore filling: log N against (log 1/x)ⁿ, with n = 2 (Radushkevich [23]) or n fitted (Astakhov [24]).
 Gives the micropore volume and the characteristic energy; for Astakhov also the pore-width distribution of
 Medek [25]. Intended for microporous carbons at low pressure (x below about 0.01–0.1). LibreSorb can choose the
-exponent n that fits best (1–6); the TriStar reports print n = 1 instead, so their Astakhov values differ.</p>
+exponent n that fits best (1–6); the TriStar reports in instrument reports print n = 1 with "optimise" set, so
+their Astakhov values differ.</p>
 
 <h3>MP method</h3>
 <p>Mikhail–Brunauer–Bodor [26]: the micropore-size distribution from the changes of slope of the t-plot (the
@@ -77,12 +81,12 @@ provisional.</p>
 
 <h3>f-ratio (comparing samples)</h3>
 <p>The isotherm divided by that of a non-porous reference at the same x: a comparison plot [17]. Plotted against x, micropores make
-the ratio high at low x and fall as x rises; mesopores make it rise at high x (capillary condensation). Needs a reference of similar surface chemistry.</p>
+the ratio high at low x and fall as x rises; mesopores make it rise at high x (capillary condensation). A different surface affinity and condensation between particles change it too. Needs a reference of similar surface chemistry.</p>
 
 <h3>Isosteric heat of adsorption</h3>
 <p>From isotherms of one sample at two or more temperatures: at each amount adsorbed, q = −R · d ln P / d(1/T)
-(Clausius–Clapeyron) [17]. The temperatures should be at least about 10 K apart, and the isotherms must cover the
-same amounts.</p>
+(Clausius–Clapeyron) [17]. The isotherms must cover the same amounts adsorbed; temperatures close together give the heat
+at a well-defined temperature, but too close make the difference noisy.</p>
 
 <h3>References</h3>
 <ol>
@@ -102,7 +106,7 @@ same amounts.</p>
 <li>R. W. Magee, Rubber Chem. Technol. 68, 590 (1995). <a href="https://doi.org/10.5254/1.3538760">doi:10.5254/1.3538760</a></li>
 <li>ASTM D6556, Standard test method for carbon black: total and external surface area by nitrogen adsorption.</li>
 <li>K. S. W. Sing, in <i>Surface Area Determination</i>, D. H. Everett, R. H. Ottewill (eds.), Butterworths, London (1970), p. 25.</li>
-<li>F. Rouquerol, J. Rouquerol, K. S. W. Sing, P. Llewellyn, G. Maurin, <i>Adsorption by Powders and Porous Solids</i>, 2nd ed., Academic Press (2014).</li>
+<li>J. Rouquerol, F. Rouquerol, P. Llewellyn, G. Maurin, K. S. W. Sing, <i>Adsorption by Powders and Porous Solids</i>, 2nd ed., Academic Press (2014).</li>
 <li>L. Gurvich, J. Russ. Phys. Chem. Soc. 47, 805 (1915).</li>
 <li>E. P. Barrett, L. G. Joyner, P. P. Halenda, J. Am. Chem. Soc. 73, 373 (1951). <a href="https://doi.org/10.1021/ja01145a126">doi:10.1021/ja01145a126</a></li>
 <li>W. Thomson (Lord Kelvin), Phil. Mag. 42, 448 (1871). <a href="https://doi.org/10.1080/14786447108640606">doi:10.1080/14786447108640606</a></li>
