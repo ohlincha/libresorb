@@ -259,7 +259,7 @@ void MainWindow::setTheme(const QString& name, bool save) {
 
 void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu("&File");
-    file->addAction("Import sample files (.SMP)…", this, &MainWindow::importSmp);
+    file->addAction("Open sample files (.SMP, .json)…", this, &MainWindow::importSmp);
     file->addAction("Import a folder of sample files…", this, &MainWindow::importSmpFolder);
     file->addAction("Load example samples", this, &MainWindow::loadExamples);
     file->addAction("Export results (CSV)…", this, &MainWindow::exportCsv);
@@ -1093,7 +1093,7 @@ QWidget* MainWindow::buildResults() {
         if (auto* it = m_results->currentItem()) selectResult(it->data(Qt::UserRole).toString());
     });
     lv->addWidget(m_results, 1);
-    auto* imp = new QPushButton("Import sample files…");
+    auto* imp = new QPushButton("Open sample files…");
     imp->setToolTip("TriStar 3000 sample files (.SMP). Degas and analysis are kept apart on import.");
     connect(imp, &QPushButton::clicked, this, &MainWindow::importSmp);
     lv->addWidget(imp);
@@ -2684,8 +2684,8 @@ void MainWindow::startAnalysis() {
 }
 
 void MainWindow::importSmp() {
-    const QStringList files = QFileDialog::getOpenFileNames(this, "Import sample files", m_settings->value("import/dir").toString(),
-                                                            "TriStar sample files (*.smp *.SMP);;All files (*)");
+    const QStringList files = QFileDialog::getOpenFileNames(this, "Open sample files", m_settings->value("import/dir").toString(),
+                                                            "Sample files (*.smp *.SMP *.json);;TriStar sample files (*.smp *.SMP);;LibreSorb sample files (*.json);;All files (*)");
     if (files.isEmpty()) return;
     m_settings->setValue("import/dir", QFileInfo(files.first()).absolutePath());
     importFiles(files, true);   // as if run here: its methods join the user's (not for a whole archive)
@@ -2725,6 +2725,17 @@ void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
         if (progress.wasCanceled()) break;
         Sample probe;
         QString e;
+        if (f.endsWith(".json", Qt::CaseInsensitive)) {   // a LibreSorb sample: opened as it is
+            Sample s;
+            if (m_session->openSampleJson(f, &s, &e)) {
+                ++ok;
+                last = s.id;
+                have.insert(key(s), s.id);
+            } else {
+                bad << QFileInfo(f).fileName() + ": " + e;
+            }
+            continue;
+        }
         if (!smp::read(f, &probe, &e)) {
             bad << QFileInfo(f).fileName() + ": " + e;
             continue;
