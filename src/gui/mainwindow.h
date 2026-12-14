@@ -123,6 +123,8 @@ private:
     QTimer* m_timer = nullptr;
     qint64 m_lastInput = 0;
     bool m_signedIn = false;
+    QString m_resumeSlug;   // signed out automatically: this user finds everything as they left it
+    void clearForNextUser();
     QString m_connectError;   // the last connection's problem, if any
     QMenu* m_stationMenu = nullptr;    // Instrument ▸ Degas station (an operator signed in)
     QMap<int, sorb::Sample> m_ready;   // ports loaded and waiting to start together (analysers that start all ports at once)

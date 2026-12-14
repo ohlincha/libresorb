@@ -2991,33 +2991,43 @@ void MainWindow::onEvent(const QJsonObject& e) {
 
 // ---------------------------------------------------------------- users
 
-void MainWindow::onSignIn(const User& u, bool admin) {
-    setView({});   // nothing opened before the sign-in is shown to this user
-    m_session->setUser(u.name, u.slug, admin);
-    QString e;
-    if (!m_recorder->signIn(u.name, u.slug, u.group, admin, &e)) statusBar()->showMessage(e, 8000);
-    m_signedIn = true;
-    m_ready.clear();
-    m_stack->setCurrentIndex(1);
-    m_anHaveEdited = false;
-    m_res = Sample();
-    m_degasFormKey.clear();
-    m_anFormKey.clear();
-    m_lastInput = QDateTime::currentMSecsSinceEpoch();
-    showView(m_views->currentIndex());
-}
-
-void MainWindow::signOut(const QString& how) {
-    if (!m_settings->value("users/sign_in", true).toBool()) return;
-    m_recorder->signOut(how);
-    m_session->clearUser();
-    m_signedIn = false;
+void MainWindow::clearForNextUser() {
     m_ready.clear();   // the next user does not start this user's loaded samples
-    setView({});
+    setView({});       // nothing opened before the sign-in is shown to this user
     m_activity->clear();   // nor reads this user's activity and traffic
     m_activity->setProperty("last", QString());
     m_log->clear();
     m_logPending.clear();
+    m_anHaveEdited = false;
+    m_res = Sample();
+    m_degasFormKey.clear();
+    m_anFormKey.clear();
+}
+
+void MainWindow::onSignIn(const User& u, bool admin) {
+    const bool resumed = !m_resumeSlug.isEmpty() && m_resumeSlug == (admin ? QStringLiteral("admin") : u.slug);
+    if (!resumed) clearForNextUser();
+    m_resumeSlug.clear();
+    m_session->setUser(u.name, u.slug, admin);
+    QString e;
+    if (!m_recorder->signIn(u.name, u.slug, u.group, admin, &e)) statusBar()->showMessage(e, 8000);
+    else if (resumed) statusBar()->showMessage("Signed in again: everything is as you left it.", 8000);
+    m_signedIn = true;
+    m_stack->setCurrentIndex(1);
+    m_lastInput = QDateTime::currentMSecsSinceEpoch();
+    if (resumed) refresh();   // the forms as they were (showView would start them again)
+    else showView(m_views->currentIndex());
+}
+
+void MainWindow::signOut(const QString& how) {
+    if (!m_settings->value("users/sign_in", true).toBool()) return;
+    // After an automatic sign-out the same user signing in again finds everything as they left it; anyone else
+    // starts clean (clearForNextUser at their sign-in).
+    m_resumeSlug = how == "auto sign-out" ? (m_session->isAdmin() ? QStringLiteral("admin") : m_session->userSlug()) : QString();
+    m_recorder->signOut(how);
+    m_session->clearUser();
+    m_signedIn = false;
+    if (m_resumeSlug.isEmpty()) clearForNextUser();
     m_login->reload(m_session->dataRoot(), "TriStar 3000 and SmartPrep");
     m_stack->setCurrentIndex(0);
     refreshHeader();
