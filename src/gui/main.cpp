@@ -37,6 +37,10 @@ public:
 };
 
 int main(int argc, char** argv) {
+#ifdef LIBRESORB_XP
+    // Windows XP draws fonts without smoothing (ClearType is off there by default): FreeType draws them smooth
+    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "windows:fontengine=freetype");
+#endif
     QApplication app(argc, argv);
     QApplication::setApplicationName("LibreSorb");
     QApplication::setOrganizationName("LibreSorb");
