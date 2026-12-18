@@ -107,7 +107,7 @@ FoundPorts findInstrumentPorts(const QStringList& candidates, int timeoutMs) {
 
 QString findCalibrationFile(const QString& dataRoot, const QStringList& folders) {
     QStringList where = folders;
-    if (where.isEmpty()) where = {QStringLiteral("C:/win3000/hardware"), dataRoot, dataRoot + QStringLiteral("/calibration")};
+    if (where.isEmpty()) where = QStringList{QStringLiteral("C:/win3000/hardware"), dataRoot, dataRoot + QStringLiteral("/calibration")};
     for (const QStringList& pattern : {QStringList{QStringLiteral("cal*.dat"), QStringLiteral("CAL*.DAT")},
                                        QStringList{QStringLiteral("*.cal"), QStringLiteral("*.CAL")}}) {
         QFileInfoList files;
