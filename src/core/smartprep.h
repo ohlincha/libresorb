@@ -4,7 +4,7 @@
 //
 // Monitoring sends only STT (status of six stations), QRY (versions), GSN (serial number) and EXE (starts the
 // degasser's own program after it was switched on, as the manufacturer's software does when QRY shows no "App=").
-// With control on (Administration ▸ Settings) it also sends DEG (start a programme) followed by CLR, SKP (next
+// With control on (the Control setting) it also sends DEG (start a programme) followed by CLR, SKP (next
 // stage), CAN (cancel), CLR (clears a station's start or end flag, as that software does), TMP (a station's
 // temperature: heats) and VAL (a station's gas flow). checkCommand() refuses everything else. All verified on the
 // degasser on 2026-12-10.

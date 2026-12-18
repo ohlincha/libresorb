@@ -8,6 +8,7 @@
 #include "core/simulator.h"
 #include "core/usage.h"
 #include "core/users.h"
+#include "core/portfinder.h"
 #include "gui/adminwindow.h"
 #include "gui/loginpage.h"
 #include "gui/methoddialog.h"
@@ -362,7 +363,6 @@ void MainWindow::buildMenus() {
     help->addAction("Methods and references", this, [this] { showHelp("methods", "Methods and references"); });
     help->addSeparator();
     help->addAction("Report a problem…", this, &MainWindow::reportProblem);
-    help->addAction("Administration…", this, [this] { openAdmin(0); });
     QMenu* theme = help->addMenu("Appearance");
     for (const char* t : {"dark", "light", "system"}) {
         const QString n = t;
@@ -405,8 +405,7 @@ QWidget* MainWindow::buildHeader() {
     pill("SmartPrep", &m_spDot, &m_spState);
     m_sim = new QLabel("SIMULATOR");
     m_sim->setObjectName("simBanner");
-    m_sim->setToolTip("No instrument is connected: the built-in simulator runs the degas stations and the analysis ports. "
-                      "Instrument ▸ Connect to the instruments uses the serial ports set in Administration.");
+    m_sim->setToolTip("No instrument found: the built-in simulator runs the degas stations and the analysis ports.");
     l->addWidget(m_sim);
     l->addStretch(1);
     m_userChip = new QPushButton;
@@ -3066,19 +3065,8 @@ void MainWindow::openAdmin(int tab) {
     w.exec();
     if (w.controlChanged()) {   // control first: with control off nothing is written, the calibration included
         m_session->setControl(m_settings->value("instruments/control", true).toBool());
-        m_session->setCalibrationFile(m_settings->value("instruments/calibration").toString());
     }
-    if (!w.instrumentsChanged()) return refresh();
-    bool running = false;
-    if (m_session->analyser())
-        for (const PortState& p : m_session->analyser()->state().ports) running |= p.busy();
-    if (m_session->degasser())
-        for (const StationState& st : m_session->degasser()->state().stations) running |= st.busy();
-    if (running) {
-        QMessageBox::information(this, "Administration", "The new serial ports are used when the program starts next, as runs are going now.");
-        return;
-    }
-    connectFromSettings();
+    refresh();
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
@@ -3103,12 +3091,37 @@ void MainWindow::closeEvent(QCloseEvent* e) {
 
 // ---------------------------------------------------------------- connection and demo
 
-void MainWindow::connectFromSettings() {
-    const QString a = m_settings->value("instruments/tristar").toString(), d = m_settings->value("instruments/smartprep").toString();
-    if (a.isEmpty() && d.isEmpty()) return connectSimulator();
+// the ports last found, else a search of the serial ports (search: always); the calibration file last used, else
+// found in the manufacturer's software's folder or the data folder
+void MainWindow::connectFromSettings(bool search) {
+    QString a = m_settings->value("instruments/tristar").toString(), d = m_settings->value("instruments/smartprep").toString();
+    QStringList checked;
+    if (search || (a.isEmpty() && d.isEmpty())) {
+        statusBar()->showMessage("Looking for the instruments on the serial ports…");
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const FoundPorts f = findInstrumentPorts();
+        QApplication::restoreOverrideCursor();
+        statusBar()->clearMessage();
+        a = f.tristar, d = f.smartprep, checked = f.checked;
+        if (!a.isEmpty() || !d.isEmpty()) {
+            m_settings->setValue("instruments/tristar", a);
+            m_settings->setValue("instruments/smartprep", d);
+        }
+    }
+    if (a.isEmpty() && d.isEmpty()) {
+        m_connectError = checked.isEmpty() ? QStringLiteral("No serial ports on this computer.")
+                                           : QStringLiteral("No TriStar 3000 or SmartPrep answered (%1).").arg(checked.join(", "));
+        if (!m_session->analyser() && !m_session->degasser()) connectSimulator();
+        return;
+    }
     m_session->setControl(m_settings->value("instruments/control", true).toBool());
+    QString cal = m_settings->value("instruments/calibration").toString();
+    if (cal.isEmpty() || !QFileInfo::exists(cal)) {
+        cal = findCalibrationFile(m_session->dataRoot());
+        if (!cal.isEmpty()) m_settings->setValue("instruments/calibration", cal);
+    }
     QString e, ce, ie;
-    if (!m_session->setCalibrationFile(m_settings->value("instruments/calibration").toString(), &ce)) e = "Calibration: " + ce;
+    if (!cal.isEmpty() && !m_session->setCalibrationFile(cal, &ce)) e = "Calibration: " + ce;
     if (!m_session->connectInstruments(a, d, &ie) && ie.isEmpty()) ie = QStringLiteral("Not connected.");
     if (!ie.isEmpty()) e = e.isEmpty() ? ie : e + "\n" + ie;
     m_connectError = e;   // shown in the status bar; a dialog only when asked from the menu
@@ -3133,15 +3146,23 @@ bool MainWindow::confirmEndRuns(const QString& what) {
 }
 
 void MainWindow::connectAsked() {
-    const bool ports = !setting("instruments/tristar").toString().isEmpty() || !setting("instruments/smartprep").toString().isEmpty();
-    if (!ports) {
-        QMessageBox::information(this, "Connect", "No serial ports are set for the instruments. The administrator sets them "
-                                                  "under Administration ▸ Settings.");
+    if (!confirmEndRuns("Connect")) return;
+    m_session->disconnectInstruments();   // frees the ports for the search
+    connectFromSettings(true);
+    if (!m_connectError.isEmpty()) QMessageBox::warning(this, "Connect", m_connectError);
+}
+
+void MainWindow::chooseCalibration() {
+    const QString f = QFileDialog::getOpenFileName(this, "TriStar calibration file", m_settings->value("instruments/calibration").toString(),
+                                                   "Calibration files (*.cal *.CAL *.dat);;All files (*)");
+    if (f.isEmpty()) return;
+    QString e;
+    if (!m_session->setCalibrationFile(f, &e)) {
+        QMessageBox::warning(this, "Calibration file", e);
         return;
     }
-    if (!confirmEndRuns("Connect")) return;
-    connectFromSettings();
-    if (!m_connectError.isEmpty()) QMessageBox::warning(this, "Connect", m_connectError);
+    m_settings->setValue("instruments/calibration", f);
+    refresh();
 }
 
 void MainWindow::instrumentMenu(QWidget* at) {
@@ -3157,10 +3178,8 @@ void MainWindow::instrumentMenu(QWidget* at) {
         }
     });
     d->setEnabled(m_session->analyser() || m_session->degasser());
-    if (m_session->isAdmin()) {
-        m.addSeparator();
-        m.addAction("Serial ports…", this, [this] { openAdmin(3); });
-    }
+    m.addSeparator();
+    m.addAction("Calibration file…", this, &MainWindow::chooseCalibration);
     m.exec(at->mapToGlobal(QPoint(0, at->height() + 4)));
 }
 
