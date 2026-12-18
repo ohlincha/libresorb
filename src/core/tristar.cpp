@@ -483,7 +483,7 @@ bool SerialAnalyser::startPorts(const QVector<QPair<int, Sample>>& runs, QString
     }
     if (m_calibration.isEmpty() || !m_calibrated) {
         if (error)
-            *error = m_calibration.isEmpty() ? "No calibration file is set (Administration ▸ Settings): the TriStar needs it before a run."
+            *error = m_calibration.isEmpty() ? "No TriStar calibration file was found (Instrument ▸ Calibration file…): the TriStar needs it before a run."
                                              : "The calibration has not been accepted by the TriStar yet: try again in a few seconds.";
         return false;
     }

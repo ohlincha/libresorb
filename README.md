@@ -4,7 +4,7 @@ Open software for gas sorption: degassing, adsorption and desorption isotherms, 
 It is written for the TriStar 3000 analyser (three ports) and the SmartPrep degasser (six stations), as a shared
 instrument with many users. Cross-platform (Windows, macOS, Linux), in the family of LibreUVVis and LibreIR.
 
-**Latest release: [0.9.7](https://github.com/ohlincha/libresorb/releases/latest)** (14 December 2026): Signed out after a while without input? Sign in again and the loaded samples and unsaved set-ups are as you left them. 0.9.6: File ▸ Open sample files opens TriStar .SMP files and LibreSorb's own .json samples (e.g. from another PC); either is shown in Degas and Analysis as it was treated (0.9.5), with Clear to go on with the next sample. 0.9.4: Help ▸ Instructions and Methods and references, the activity bar and traffic log. Windows XP build as in 0.9.3; not yet run on the instruments by LibreSorb itself.
+**Latest release: [0.9.8](https://github.com/ohlincha/libresorb/releases/latest)** (18 December 2026): LibreSorb finds the TriStar and the SmartPrep on the serial ports and the calibration file by itself (Instrument ▸ Connect to the instruments searches again; Instrument ▸ Calibration file… chooses another). 0.9.7: Signed out after a while without input? Sign in again and the loaded samples and unsaved set-ups are as you left them. 0.9.6: File ▸ Open sample files opens TriStar .SMP files and LibreSorb's own .json samples (e.g. from another PC); either is shown in Degas and Analysis as it was treated (0.9.5), with Clear to go on with the next sample. 0.9.4: Help ▸ Instructions and Methods and references, the activity bar and traffic log. Windows XP build as in 0.9.3; not yet run on the instruments by LibreSorb itself.
 
 ![Analysis: a port's isotherm as it is measured](docs/screenshots/analysis.png)
 
@@ -30,8 +30,8 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   for silicas, on the adsorption branch.
 - **Complete runs on the real instruments (0.9.0), not yet run on the hardware.** The TriStar's start is built byte
   for byte as the manufacturer's software builds it from the same method (checked against nine recorded starts of one
-  to three ports). LibreSorb sends the calibration from the lab's calibration file on connecting (Administration ▸
-  Settings ▸ Calibration), starts the loaded ports together (*Load another port* before Start), reads the points,
+  to three ports). LibreSorb sends the calibration from the lab's calibration file on connecting (found by itself;
+  Instrument ▸ Calibration file… to choose another), starts the loaded ports together (*Load another port* before Start), reads the points,
   free space and log back as they are measured, computes the quantity adsorbed, and signs off at the end. Skip,
   suspend, resume and cancel act on one port. The SmartPrep's program is started after power-on, start and end flags
   are cleared, and a free station's gas and heater can be set (Instrument ▸ Degas station). Runs go on in the
@@ -40,8 +40,8 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   while the manufacturer's software ran it: LibreSorb builds the same analysis conditions byte for byte from the
   sample files, and for the sample checked its results (single point, BET, Langmuir, t-plot, BJH) match the
   manufacturer's report to every printed digit (the t-plot micropore area is left out when the micropore volume is negative). P0 measured in the P0 tube is now read from the instrument, as the manufacturer's software does.
-- **Control of the real instruments (0.8.2).** With serial ports set (Administration ▸
-  Settings), the program reads the analyser's and the degasser's status and, with *Control* ticked, starts, skips,
+- **Control of the real instruments (0.8.2).** Connected (LibreSorb finds the instruments on the serial ports by
+  itself, 0.9.8), the program reads the analyser's and the degasser's status and, with *Control* ticked, starts, skips,
   pauses and stops runs with the commands the manufacturer's software was recorded sending (resume on the TriStar
   is inferred, not yet recorded). Untick *Control* to only watch: the commands then go to the traffic log, not to
   the instrument.
@@ -108,7 +108,7 @@ Three views, switched in the top bar. Nothing in the window needs scrolling at 1
 
 Users sign in from a list (new users add themselves); each user has a folder with their samples and methods. The
 administrator (password) sees the usage log with each session's log, reported problems, users (rename, merge,
-retire) and the settings: data folder, serial ports and automatic sign-out. Runs on the instruments go on after a
+retire) and the settings: data folder, control and automatic sign-out. Runs on the instruments go on after a
 user signs out.
 
 ## Install
@@ -147,8 +147,13 @@ manufacturer's software before connecting LibreSorb, and the other way round. Th
 This is needed once per version; afterwards LibreSorb opens normally.
 
 **Calibration.** Runs need the analyser's calibration file, from the manufacturer's software installed for the
-analyser (`<serial>.CAL`, or its current copy `hardware\cal<serial>.dat`). Choose it under Administration ▸
-Settings; it stays on your computer and is sent to the analyser on connecting.
+analyser (`<serial>.CAL`, or its current copy `hardware\cal<serial>.dat`). LibreSorb finds it in `C:\win3000\hardware`
+or its data folder; Instrument ▸ Calibration file… chooses another. It stays on your computer and is sent to the
+analyser on connecting.
+
+**Serial ports.** LibreSorb finds the TriStar and the SmartPrep by itself: on each free RS-232 port it sends the
+first message its driver sends anyway (the TriStar's link reset, the SmartPrep's serial-number request) and keeps the
+port that answers as that instrument. Instrument ▸ Connect to the instruments searches again.
 
 ## Command line
 

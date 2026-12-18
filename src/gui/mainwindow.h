@@ -88,9 +88,10 @@ private:
     // actions
     void onSignIn(const sorb::User& u, bool admin);
     void signOut(const QString& how);
-    void connectFromSettings();
+    void connectFromSettings(bool search = false);
+    void chooseCalibration();          // Instrument ▸ Calibration file…
     void connectSimulator();
-    void connectAsked();                  // from the menus: the serial ports, or say none are set
+    void connectAsked();                  // from the menus: searches the serial ports
     void instrumentMenu(QWidget* at);
     int runsInProgress() const;
     bool confirmEndRuns(const QString& what);

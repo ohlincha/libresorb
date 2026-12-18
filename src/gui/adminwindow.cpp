@@ -554,25 +554,6 @@ QWidget* AdminWindow::buildSettings() {
         reload();
     });
     f->addRow("Data folder", dr);
-    // serial ports: with neither set, the built-in simulator runs
-    auto portBox = [this](const QString& key, const QString& tip) {
-        auto* c = new QComboBox;
-        c->setMinimumWidth(300);
-        c->setToolTip(tip);
-        c->addItem("None", QString());
-        for (const QSerialPortInfo& p : QSerialPortInfo::availablePorts())
-            c->addItem(p.description().isEmpty() ? p.portName() : p.portName() + " — " + p.description(), p.portName());
-        const QString cur = m_settings->value(key).toString();
-        if (!cur.isEmpty() && c->findData(cur) < 0) c->addItem(cur + " (not present)", cur);
-        c->setCurrentIndex(std::max(0, c->findData(cur)));
-        connect(c, LS_INT_SIGNAL(QComboBox, activated), this, [this, c, key] {
-            m_settings->setValue(key, c->currentData().toString());
-            m_instrumentsChanged = true;
-        });
-        return c;
-    };
-    f->addRow("Analyser serial port", portBox("instruments/tristar", "The TriStar 3000's serial port"));
-    f->addRow("Degasser serial port", portBox("instruments/smartprep", "The SmartPrep's serial port"));
     auto* control = new QCheckBox("Start, skip, pause and stop runs");
     control->setChecked(m_settings->value("instruments/control", true).toBool());
     control->setToolTip("Off: LibreSorb only watches the instruments; the commands are written to the traffic log, not sent.");
@@ -581,32 +562,6 @@ QWidget* AdminWindow::buildSettings() {
         m_controlChanged = true;              // applied at once, also during runs; the ports stay open
     });
     f->addRow("Control", control);
-    // the TriStar's calibration file, sent after each connect (as the manufacturer's software does)
-    auto* calRow = new QHBoxLayout;
-    auto* calPath = new QLabel(m_settings->value("instruments/calibration").toString().isEmpty()
-                                   ? QStringLiteral("None")
-                                   : QFileInfo(m_settings->value("instruments/calibration").toString()).fileName());
-    calPath->setToolTip(m_settings->value("instruments/calibration").toString());
-    auto* calPick = button("Choose…");
-    calPick->setToolTip("The TriStar's current calibration file from the manufacturer's software (hardware folder, "
-                        "cal<serial>.dat or <serial>.cal). Needed to start runs.");
-    connect(calPick, &QPushButton::clicked, this, [this, calPath] {
-        const QString f = QFileDialog::getOpenFileName(this, "TriStar calibration file", m_settings->value("instruments/calibration").toString(),
-                                                       "Calibration files (*.cal *.CAL *.dat);;All files (*)");
-        if (f.isEmpty()) return;
-        QString e;
-        if (tristar::calibrationFromFile(f, &e).isEmpty()) {
-            QMessageBox::warning(this, "Calibration", e);
-            return;
-        }
-        m_settings->setValue("instruments/calibration", f);
-        calPath->setText(QFileInfo(f).fileName());
-        calPath->setToolTip(f);
-        m_controlChanged = true;
-    });
-    calRow->addWidget(calPath, 1);
-    calRow->addWidget(calPick);
-    f->addRow("Calibration", calRow);
     // auto sign-out
     auto* idle = new QComboBox;
     idle->setMaximumWidth(260);
@@ -655,7 +610,7 @@ QWidget* AdminWindow::buildSettings() {
     pr->addStretch(1);
     f->addRow("Administrator password", pr);
     outer->addLayout(f);
-    auto* note = new QLabel("Users, samples, methods, the usage log and the password are kept in the data folder. With no serial port set, the built-in simulator runs. A changed serial port is used when this window closes, if no run is going.");
+    auto* note = new QLabel("Users, samples, methods, the usage log and the password are kept in the data folder.");
     note->setProperty("role", "muted");
     note->setWordWrap(true);
     outer->addSpacing(10);

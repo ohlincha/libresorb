@@ -8,8 +8,8 @@
 //
 // Monitoring sends the link reset, the version query (channel 0, type 04), the status poll (channel 1, type 00) and
 // the read-backs: a point (1E), a log entry (12), the measured free space (15) and the measured P0 (1C, port, u16 0;
-// answer 70: port, u16, f32 P0 mmHg, u16: recorded 2026-12-11 in a real LN2 run). With control on (Administration ▸
-// Settings) it also sends what the manufacturer's software sends to run an analysis (recorded 2026-12-10): the
+// answer 70: port, u16, f32 P0 mmHg, u16: recorded 2026-12-11 in a real LN2 run). With control on (the Control
+// setting) it also sends what the manufacturer's software sends to run an analysis (recorded 2026-12-10): the
 // calibration on connecting (0E, from the lab's calibration file), the conditions (0F, one message for all ports that
 // start), start (10), skip (1F), suspend (20), resume (21), cancel (22) and the sign-off at the end (11).
 // checkMessage() refuses everything else (single valves, the dewar on its own, servo).
