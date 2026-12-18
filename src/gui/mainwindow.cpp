@@ -17,6 +17,7 @@
 #include "gui/widgets.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -357,17 +358,24 @@ void MainWindow::buildMenus() {
         QDir().mkpath(m_session->methodsDir());
         QDesktopServices::openUrl(QUrl::fromLocalFile(m_session->methodsDir()));
     });
+    QMenu* settings = menuBar()->addMenu("&Settings");
+    QMenu* look = settings->addMenu("&Appearance");
+    auto* looks = new QActionGroup(look);
+    const QString cur = m_settings->value("gui/theme", "dark").toString();
+    const std::pair<const char*, const char*> items[] = {{"light", "&Light"}, {"dark", "&Dark"}, {"system", "Follow the &desktop"}};
+    for (const auto& it : items) {
+        const QString n = it.first;
+        QAction* a = look->addAction(it.second, this, [this, n] { setTheme(n, true); });
+        a->setCheckable(true);
+        a->setChecked(n == cur);
+        looks->addAction(a);
+    }
     QMenu* help = menuBar()->addMenu("&Help");
     help->addAction("Instructions", this, [this] { showHelp("instructions", "Using LibreSorb"); })
         ->setShortcut(QKeySequence::HelpContents);
     help->addAction("Methods and references", this, [this] { showHelp("methods", "Methods and references"); });
     help->addSeparator();
     help->addAction("Report a problem…", this, &MainWindow::reportProblem);
-    QMenu* theme = help->addMenu("Appearance");
-    for (const char* t : {"dark", "light", "system"}) {
-        const QString n = t;
-        theme->addAction(n.left(1).toUpper() + n.mid(1), this, [this, n] { setTheme(n, true); });
-    }
     help->addAction("About LibreSorb", this, &MainWindow::about);
 }
 
