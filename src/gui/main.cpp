@@ -107,10 +107,18 @@ int main(int argc, char** argv) {
         QTimer::singleShot(100, &w, [&w] { w.signInBySlug(qEnvironmentVariable("LIBRESORB_SHOT_USER")); });
     else if (cl.isSet(demo) && (cl.isSet(show) || cl.isSet(tour)))   // a view to show: the demo user is signed in first
         QTimer::singleShot(100, &w, [&w] { w.signInBySlug(QStringLiteral("demo-user")); });
-    if (cl.isSet(demo) && cl.isSet(tour)) {   // 0 s an isotherm filling point by point, 8 s the results (IUPAC type)
-        w.session()->setSimSpeed(600);
+    if (cl.isSet(demo) && cl.isSet(tour)) {   // one sample: its isotherm (adsorption, then desorption), then its results
+        w.session()->setSimSpeed(2000);
         QTimer::singleShot(300, &w, [&w] { openView(w, QStringLiteral("analysis:0")); });
-        QTimer::singleShot(8000, &w, [&w] { openView(w, QStringLiteral("results:0:SBA-15")); });
+        auto* poll = new QTimer(&w);
+        QObject::connect(poll, &QTimer::timeout, &w, [&w, poll] {
+            for (const sorb::Sample& s : w.session()->samples())
+                if (s.name == QLatin1String("SBA-15 batch 2") && s.status == sorb::Status::Complete) {
+                    poll->stop();
+                    QTimer::singleShot(1200, &w, [&w] { openView(w, QStringLiteral("results:0:SBA-15 batch 2")); });
+                }
+        });
+        poll->start(300);
     }
 
     if (cl.isSet(show)) openView(w, cl.value(show));
