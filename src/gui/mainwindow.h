@@ -53,7 +53,8 @@ public:
     void setTheme(const QString& name, bool save);
     void startDemo();                       // the simulator with samples running (also for screenshots)
     void signInBySlug(const QString& slug); // screenshots
-    void showView(int i);                   // 0 degas, 1 analysis, 2 results
+    void showView(int i);
+    void fitAdvice();                   // 0 degas, 1 analysis, 2 results
     void selectStation(int i);
     void selectPort(int i);
     void selectResult(const QString& id, int tab = -1);
@@ -63,6 +64,7 @@ public:
     void showHelp(const QString& page, const QString& title);   // Help ▸ Instructions, Methods and references
 
 protected:
+    void resizeEvent(QResizeEvent* e) override;
     void closeEvent(QCloseEvent* e) override;
     bool eventFilter(QObject* o, QEvent* e) override;
 

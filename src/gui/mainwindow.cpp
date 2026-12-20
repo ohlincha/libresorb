@@ -178,6 +178,8 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     m_activity->setObjectName("activity");
     m_activity->setReadOnly(true);
     m_activity->setMaximumBlockCount(500);
+    m_activity->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);   // the newest three lines; all of it in the log file
+    m_activity->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     {   // three lines at the bar's own font (set here, not in the stylesheet, so the height can follow it)
         QFont f = m_activity->font();
         f.setPixelSize(12);
@@ -871,6 +873,9 @@ QWidget* MainWindow::buildAnalysis() {
     m_steps->setFixedHeight(118);
     m_steps->setFocusPolicy(Qt::NoFocus);
     m_steps->setSelectionMode(QAbstractItemView::NoSelection);
+    m_steps->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);   // follows the newest line
+    m_steps->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_steps->setTextElideMode(Qt::ElideRight);
     cv->addWidget(m_steps);
     sp->addWidget(centre);
     // right: the port's sample and method
@@ -1005,6 +1010,8 @@ QWidget* MainWindow::buildAnalysis() {
     m_anStepList->setObjectName("stepList");
     m_anStepList->setFocusPolicy(Qt::NoFocus);
     m_anStepList->setSelectionMode(QAbstractItemView::NoSelection);
+    m_anStepList->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);   // follows the current step
+    m_anStepList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_anStepList->setToolTip("The steps of this analysis: ✓ done, ▶ now, then the next ones.");
     runv->addWidget(m_anStepList, 1);
     m_anSkip = new QPushButton("Skip wait");
@@ -1264,6 +1271,7 @@ QWidget* MainWindow::buildResults() {
     m_resAdvice->setWordWrap(true);
     m_resAdvice->hide();
     m_resAdvice->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_resAdvice->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::MinimumExpanding);   // all of it, never cut off
     rv->addWidget(m_resAdvice);
     rv->addWidget(sectionLabel("Settings"));
     // one page of settings per tab: only the plot shown
@@ -1429,6 +1437,14 @@ QWidget* MainWindow::buildResults() {
 }
 
 // ---------------------------------------------------------------- view switching
+
+// the assessment wraps: its height follows the text at the panel's width (a splitter gives a label no height for width)
+void MainWindow::fitAdvice() {
+    QTimer::singleShot(0, this, [this] {
+        if (!m_resAdvice->isVisible() || m_resAdvice->width() < 50) return;
+        m_resAdvice->setMinimumHeight(m_resAdvice->heightForWidth(m_resAdvice->width()));
+    });
+}
 
 void MainWindow::showView(int i) {
     m_views->setCurrentIndex(i);
@@ -1765,6 +1781,7 @@ void MainWindow::refreshAnalysis() {
         for (int i = from; i < smp.log.size(); ++i)
             m_steps->addItem(smp.log[i].t.toString("HH:mm") + "   " + smp.log[i].text);
         if (p.busy() && !viewing) m_steps->addItem("now     " + p.step);
+        m_steps->scrollToBottom();
     } else {
         m_isoNow->clear();
         m_steps->clear();
@@ -2041,6 +2058,8 @@ void MainWindow::updateAdvice(int tab) {
     QString text, level = "ok";
     const QString name = tab >= 0 && tab < TabCount ? names[tab] : "";
     m_resTable->setVisible(tab != TabIsotherm || r.assessment.isEmpty());
+    if (auto* l = qobject_cast<QBoxLayout*>(m_resAdvice->parentWidget()->layout()))   // the space the table leaves
+        l->setStretchFactor(m_resAdvice, m_resTable->isHidden() ? 1 : 0);
     m_resAdvice->setTextFormat(tab == TabIsotherm ? Qt::RichText : Qt::PlainText);
     if (tab == TabIsotherm) {
         for (const Report::Advice& a : r.assessment)
@@ -2109,6 +2128,7 @@ void MainWindow::updateAdvice(int tab) {
     m_isoRange->setEnabled(r.betCheck.best >= 0);
     m_resAdvice->setText(text);
     m_resAdvice->setProperty("level", level);
+    fitAdvice();
     m_resAdvice->style()->unpolish(m_resAdvice);
     m_resAdvice->style()->polish(m_resAdvice);
     m_resAdvice->setVisible(!text.isEmpty());
@@ -2364,6 +2384,8 @@ void MainWindow::refreshResult() {
     const int tab = m_resTabs->checkedId();
     m_resStack->setCurrentIndex(tab == TabLog ? 1 : 0);
     m_resSettings->setCurrentIndex(tab);
+    // only the page shown takes room (a stack is as tall as its tallest page): the assessment gets the rest
+    m_resSettings->setMaximumHeight(m_resSettings->currentWidget()->sizeHint().height());
     for (int i = 0; i < m_resSettings->count(); ++i)   // the stack as tall as the page shown, not the tallest
         m_resSettings->widget(i)->setSizePolicy(QSizePolicy::Preferred, i == tab ? QSizePolicy::Maximum : QSizePolicy::Ignored);
     m_resSettings->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
@@ -3309,7 +3331,7 @@ void MainWindow::startDemo() {
         finished("sample-C", 0.1210, 1);
         auto* sa = qobject_cast<SimAnalyser*>(s->analyser());
         auto* sd = qobject_cast<SimDegasser*>(s->degasser());
-        Sample h = s->newSample("sample-07");
+        Sample h = s->newSample("SBA-15 batch 2");   // running: its capillary step and loop come next
         h.massBefore = 0.1531;
         h.massDegassed = 0.1503;
         h.method = AnalysisMethod::fullIsotherm();
@@ -3320,7 +3342,7 @@ void MainWindow::startDemo() {
         h.degasEnd = h.degasStart.addSecs(3 * 3600);
         QString e;
         if (s->startAnalysis(h, 1, &e) && sa)
-            for (int i = 0; i < 4000 && sa->state().ports[0].point < 31; ++i) sa->advance(30);
+            for (int i = 0; i < 4000 && sa->state().ports[0].point < 15; ++i) sa->advance(30);   // below the step
         Sample a = s->newSample("sample-A");
         a.massBefore = 0.1187;
         a.degas.stages = {{120, 10, 120}};
@@ -3340,3 +3362,8 @@ void MainWindow::startDemo() {
     refresh();
 }
 
+
+void MainWindow::resizeEvent(QResizeEvent* e) {
+    QMainWindow::resizeEvent(e);
+    if (m_resAdvice) fitAdvice();
+}

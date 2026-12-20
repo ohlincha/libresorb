@@ -79,8 +79,9 @@ int main(int argc, char** argv) {
     QCommandLineOption dataRoot("data-root", "Where samples are saved (default: the setting, Documents/LibreSorb; with --demo a temporary folder).", "dir");
     QCommandLineOption theme("theme", "dark, light or system (default: as chosen under Help → Appearance).", "name");
     QCommandLineOption demo("demo", "The built-in simulator with a demo user's samples.");
+    QCommandLineOption tour("tour", "With --demo: a 20 s tour at high speed (degassing, an isotherm filling, the results).");
     QCommandLineOption show("show", "Open on a view: degas[:station], analysis[:port] or results[:tab[:sample name]].", "view");
-    for (const auto& o : {settings, dataRoot, theme, demo, show}) cl.addOption(o);
+    for (const auto& o : {settings, dataRoot, theme, demo, show, tour}) cl.addOption(o);
     cl.process(app);
 
     QApplication::setStyle(QStyleFactory::create("Fusion"));
@@ -96,12 +97,21 @@ int main(int argc, char** argv) {
                                                                        : cl.value(settings);
     MainWindow w(settingsFile, root);
     w.setTheme(cl.isSet(theme) ? cl.value(theme) : w.setting("gui/theme", "dark").toString(), false);
-    w.show();
+    if (qEnvironmentVariableIsSet("LIBRE_MAXIMIZED")) {   // demonstrations: the whole screen
+        w.showMaximized();
+        // again once mapped: some window managers drop the first request
+        QTimer::singleShot(400, &w, [&w] { w.setWindowState(w.windowState() | Qt::WindowMaximized); });
+    } else w.show();
     if (cl.isSet(demo)) w.startDemo();
     if (qEnvironmentVariableIsSet("LIBRESORB_SHOT_USER"))
         QTimer::singleShot(100, &w, [&w] { w.signInBySlug(qEnvironmentVariable("LIBRESORB_SHOT_USER")); });
-    else if (cl.isSet(demo) && cl.isSet(show))   // a view to show: the demo user is signed in first
+    else if (cl.isSet(demo) && (cl.isSet(show) || cl.isSet(tour)))   // a view to show: the demo user is signed in first
         QTimer::singleShot(100, &w, [&w] { w.signInBySlug(QStringLiteral("demo-user")); });
+    if (cl.isSet(demo) && cl.isSet(tour)) {   // 0 s an isotherm filling point by point, 8 s the results (IUPAC type)
+        w.session()->setSimSpeed(600);
+        QTimer::singleShot(300, &w, [&w] { openView(w, QStringLiteral("analysis:0")); });
+        QTimer::singleShot(8000, &w, [&w] { openView(w, QStringLiteral("results:0:SBA-15")); });
+    }
 
     if (cl.isSet(show)) openView(w, cl.value(show));
     if (!qEnvironmentVariable("LIBRESORB_OPEN").isEmpty())   // a sample file opened at the start (screenshots)
