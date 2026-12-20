@@ -500,6 +500,16 @@ bool Session::skipAnalysis(int port, QString* error) {
 
 bool Session::stopAnalysis(int port, QString* error) { return m_analyser && m_analyser->stop(port, error); }
 
+bool Session::clearPort(int port, QString* error) {
+    if (!m_analyser) {
+        if (error) *error = "No instrument connected.";
+        return false;
+    }
+    if (!m_analyser->clear(port, error)) return false;
+    m_portSample.remove(port);
+    return true;
+}
+
 bool Session::finishAnalysis(int port, QString* error) {
     if (!m_analyser || !m_analyser->finish(port, error)) return false;
     if (Sample* s = live(m_portSample.value(port))) {

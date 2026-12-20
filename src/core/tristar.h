@@ -135,6 +135,7 @@ public:
     bool startPorts(const QVector<QPair<int, Sample>>& runs, QString* error) override;
     bool skip(int port, QString* error) override;
     bool stop(int port, QString* error) override;
+    bool clear(int port, QString* error) override;
     bool finish(int port, QString* error) override;
     bool pause(int port, QString* error) override;
     bool resume(int port, QString* error) override;

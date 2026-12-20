@@ -80,6 +80,13 @@ static void setMaterial(QComboBox* c, const QString& id) { c->setCurrentIndex(st
 
 
 namespace {
+
+// gas formulas with subscripts, for display only (stored names keep plain digits)
+static QString chem(QString t) {
+    static const QRegularExpression f(QStringLiteral("\\b(N|CO|O|H|Ar|Kr)2\\b"));
+    t.replace(f, QStringLiteral("\\1₂"));
+    return t;
+}
 QLabel* label(const QString& t, const char* role = nullptr) {
     auto* l = new QLabel(t);
     if (role) l->setProperty("role", role);
@@ -560,6 +567,24 @@ QWidget* MainWindow::buildDegas() {
     m_dgName = new QLineEdit;
     m_dgName->setPlaceholderText("Sample name");
     fv->addWidget(m_dgName);
+    {   // run controls under the sample name
+        auto* row = new QHBoxLayout;
+        auto* startDg = new QPushButton("Start degas");
+        startDg->setObjectName("measure");
+        connect(startDg, &QPushButton::clicked, this, &MainWindow::startDegas);
+        row->addWidget(startDg, 2);
+        auto* clr = new QPushButton("Clear");
+        clr->setToolTip("Empties the form.");
+        connect(clr, &QPushButton::clicked, this, [this] {
+            m_dgSample->setCurrentIndex(0);
+            emit m_dgSample->activated(0);
+            m_dgName->clear();
+            m_dgMass->clear();
+            setMaterial(m_dgMaterial, {});
+        });
+        row->addWidget(clr, 1);
+        fv->addLayout(row);
+    }
     m_dgMaterial = materialCombo();
     fv->addWidget(formRow("Material", m_dgMaterial));
     m_dgMass = massEdit();
@@ -653,10 +678,6 @@ QWidget* MainWindow::buildDegas() {
     m_dgPlanned->setToolTip("A degassed sample can go on any free port. Plan one here if you like.");
     fv->addWidget(formRow("Then analyse on", m_dgPlanned));
     fv->addStretch();
-    auto* startDg = new QPushButton("Start degas");
-    startDg->setObjectName("measure");
-    connect(startDg, &QPushButton::clicked, this, &MainWindow::startDegas);
-    fv->addWidget(startDg);
     m_degasPage->addWidget(free);
     // page 1: running
     auto* run = new QWidget;
@@ -667,6 +688,8 @@ QWidget* MainWindow::buildDegas() {
     m_dgRunSample = label({}, "title");
     m_dgRunSample->setWordWrap(true);
     runv->addWidget(m_dgRunSample);
+    auto* dgRunRow = new QHBoxLayout;
+    runv->addLayout(dgRunRow);
     m_dgRunLeft = new QLabel;
     m_dgRunLeft->setObjectName("remaining");
     m_dgRunLeft->setToolTip("Time left until the station has cooled down and the sample is ready");
@@ -675,13 +698,14 @@ QWidget* MainWindow::buildDegas() {
     m_dgRunInfo->setWordWrap(true);
     runv->addWidget(m_dgRunInfo);
     runv->addStretch();
-    auto* skip = new QPushButton("Skip to the next stage");
+    auto* skip = new QPushButton("Skip stage");
+    skip->setToolTip("Goes on to the next degas stage now.");
     connect(skip, &QPushButton::clicked, this, [this] {
         QString e;
         if (!m_session->skipDegas(m_station + 1, &e)) statusBar()->showMessage(e, 6000);
     });
-    runv->addWidget(skip);
-    auto* stop = new QPushButton("Stop degas");
+    dgRunRow->addWidget(skip);
+    auto* stop = new QPushButton("Stop");
     stop->setObjectName("stop");
     connect(stop, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, "Stop degas", QStringLiteral("Stop degassing on station %1? The heater switches off.").arg(m_station + 1)) != QMessageBox::Yes)
@@ -689,7 +713,7 @@ QWidget* MainWindow::buildDegas() {
         QString e;
         if (!m_session->stopDegas(m_station + 1, &e)) QMessageBox::warning(this, "Stop", e);
     });
-    runv->addWidget(stop);
+    dgRunRow->addWidget(stop);
     m_degasPage->addWidget(run);
     // page 2: finished
     auto* done = new QWidget;
@@ -700,6 +724,8 @@ QWidget* MainWindow::buildDegas() {
     m_dgDoneSample = label({}, "title");
     m_dgDoneSample->setWordWrap(true);
     dv->addWidget(m_dgDoneSample);
+    auto* dgDoneRow = new QHBoxLayout;
+    dv->addLayout(dgDoneRow);
     m_dgDoneInfo = label({}, "info");
     m_dgDoneInfo->setWordWrap(true);
     dv->addWidget(m_dgDoneInfo);
@@ -745,14 +771,15 @@ QWidget* MainWindow::buildDegas() {
             emit m_anSample->activated(k);
         }
     });
-    dv->addWidget(toAn);
-    auto* clear = new QPushButton("Free the station");
+    dgDoneRow->addWidget(toAn, 2);
+    auto* clear = new QPushButton("Clear");
+    clear->setToolTip("Frees the station for the next sample; the sample stays in Results.");
     connect(clear, &QPushButton::clicked, this, [this] {
         QString e;
         if (!m_session->clearStation(m_station + 1, &e)) QMessageBox::warning(this, "Station", e);
         m_degasFormKey.clear();
     });
-    dv->addWidget(clear);
+    dgDoneRow->addWidget(clear, 1);
     m_degasPage->addWidget(done);
     {   // page 3: a finished or imported sample, shown as it was degassed (read only)
         auto* vw = new QWidget;
@@ -763,6 +790,8 @@ QWidget* MainWindow::buildDegas() {
         m_dgViewSample = label({}, "title");
         m_dgViewSample->setWordWrap(true);
         vv->addWidget(m_dgViewSample);
+        auto* dgViewRow = new QHBoxLayout;
+        vv->addLayout(dgViewRow);
         m_dgViewInfo = label({}, "info");
         m_dgViewInfo->setWordWrap(true);
         m_dgViewInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -775,11 +804,11 @@ QWidget* MainWindow::buildDegas() {
             showView(2);
             selectResult(id);
         });
-        vv->addWidget(res);
-        auto* close = new QPushButton("Clear: degas another sample");
-        close->setToolTip("The sample and all its data stay in Results.");
+        dgViewRow->addWidget(res, 2);
+        auto* close = new QPushButton("Clear");
+        close->setToolTip("Back to the station; the sample and all its data stay in Results.");
         connect(close, &QPushButton::clicked, this, [this] { selectStation(m_station); });
-        vv->addWidget(close);
+        dgViewRow->addWidget(close, 1);
         m_degasPage->addWidget(vw);
     }
     sp->addWidget(right);
@@ -861,6 +890,23 @@ QWidget* MainWindow::buildAnalysis() {
     m_anName = new QLineEdit;
     m_anName->setPlaceholderText("Sample name");
     fv->addWidget(m_anName);
+    {   // run controls under the sample name
+        auto* row = new QHBoxLayout;
+        m_anStart = new QPushButton("Start analysis");
+        m_anStart->setObjectName("measure");
+        connect(m_anStart, &QPushButton::clicked, this, &MainWindow::startAnalysis);
+        row->addWidget(m_anStart, 2);
+        auto* clr = new QPushButton("Clear");
+        clr->setToolTip("Empties the form.");
+        connect(clr, &QPushButton::clicked, this, [this] {
+            m_anName->clear();
+            m_anMassBefore->clear();
+            m_anMassAfter->clear();
+            setMaterial(m_anMaterial, {});
+        });
+        row->addWidget(clr, 1);
+        fv->addLayout(row);
+    }
     m_anMaterial = materialCombo();
     fv->addWidget(formRow("Material", m_anMaterial));
     m_anMassBefore = massEdit();
@@ -891,10 +937,6 @@ QWidget* MainWindow::buildAnalysis() {
     connect(all, &QPushButton::clicked, this, &MainWindow::openMethodEditor);
     fv->addWidget(all);
     fv->addStretch();
-    m_anStart = new QPushButton("Start analysis");
-    m_anStart->setObjectName("measure");
-    connect(m_anStart, &QPushButton::clicked, this, &MainWindow::startAnalysis);
-    fv->addWidget(m_anStart);
     m_anPage->addWidget(free);
     connect(m_anSample, LS_INT_SIGNAL(QComboBox, activated), this, [this](int) {
         // the form shows the chosen sample, or an empty one for a new sample
@@ -942,6 +984,9 @@ QWidget* MainWindow::buildAnalysis() {
     m_anRunSample = label({}, "title");
     m_anRunSample->setWordWrap(true);
     runv->addWidget(m_anRunSample);
+    auto* runButtons = new QGridLayout;   // two rows: the four do not fit side by side at 1229 px
+    runButtons->setSpacing(6);
+    runv->addLayout(runButtons);
     m_anRunInfo = label({}, "info");
     m_anRunInfo->setWordWrap(true);
     runv->addWidget(m_anRunInfo);
@@ -955,8 +1000,6 @@ QWidget* MainWindow::buildAnalysis() {
     m_anStepList->setSelectionMode(QAbstractItemView::NoSelection);
     m_anStepList->setToolTip("The steps of this analysis: ✓ done, ▶ now, then the next ones.");
     runv->addWidget(m_anStepList, 1);
-    auto* runButtons = new QGridLayout;   // two rows: the four do not fit side by side at 1229 px
-    runButtons->setSpacing(6);
     m_anSkip = new QPushButton("Skip wait");
     m_anSkip->setToolTip("Ends the wait now (evacuation, leak test, cooling, or the point settling); a point may not have settled.");
     connect(m_anSkip, &QPushButton::clicked, this, [this] {
@@ -991,7 +1034,6 @@ QWidget* MainWindow::buildAnalysis() {
         if (!m_session->stopAnalysis(m_port + 1, &e)) QMessageBox::warning(this, "Stop", e);
     });
     runButtons->addWidget(stop, 1, 1);
-    runv->addLayout(runButtons);
     m_anPage->addWidget(run);
     auto* done = new QWidget;
     auto* dv = new QVBoxLayout(done);
@@ -1001,6 +1043,8 @@ QWidget* MainWindow::buildAnalysis() {
     m_anDoneSample = label({}, "title");
     m_anDoneSample->setWordWrap(true);
     dv->addWidget(m_anDoneSample);
+    auto* anDoneRow = new QHBoxLayout;
+    dv->addLayout(anDoneRow);
     m_anDoneInfo = label({}, "info");
     m_anDoneInfo->setWordWrap(true);
     dv->addWidget(m_anDoneInfo);
@@ -1012,13 +1056,19 @@ QWidget* MainWindow::buildAnalysis() {
         showView(2);
         selectResult(id);
     });
-    dv->addWidget(show);
-    auto* next = new QPushButton("Analyse another sample");
+    anDoneRow->addWidget(show, 2);
+    auto* next = new QPushButton("Clear");
+    next->setToolTip("Frees the port for the next sample; the sample stays in Results.");
     connect(next, &QPushButton::clicked, this, [this] {
-        m_anFormKey = "free-forced";
-        m_anPage->setCurrentIndex(0);
+        QString e;
+        if (!m_session->clearPort(m_port + 1, &e)) {
+            QMessageBox::warning(this, "Port", e);
+            return;
+        }
+        m_anFormKey.clear();
+        refresh();
     });
-    dv->addWidget(next);
+    anDoneRow->addWidget(next, 1);
     m_anPage->addWidget(done);
     {   // page 3: a finished or imported sample, shown as it was analysed (read only)
         auto* vw = new QWidget;
@@ -1029,6 +1079,8 @@ QWidget* MainWindow::buildAnalysis() {
         m_anViewSample = label({}, "title");
         m_anViewSample->setWordWrap(true);
         vv->addWidget(m_anViewSample);
+        auto* anViewRow = new QHBoxLayout;
+        vv->addLayout(anViewRow);
         m_anViewInfo = label({}, "info");
         m_anViewInfo->setWordWrap(true);
         m_anViewInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -1051,11 +1103,11 @@ QWidget* MainWindow::buildAnalysis() {
             showView(2);
             selectResult(id);
         });
-        vv->addWidget(res);
-        auto* close = new QPushButton("Clear: analyse another sample");
-        close->setToolTip("The sample and all its data stay in Results.");
+        anViewRow->addWidget(res, 2);
+        auto* close = new QPushButton("Clear");
+        close->setToolTip("Back to the port; the sample and all its data stay in Results.");
         connect(close, &QPushButton::clicked, this, [this] { selectPort(m_port); });
-        vv->addWidget(close);
+        anViewRow->addWidget(close, 1);
         m_anPage->addWidget(vw);
     }
     sp->addWidget(right);
@@ -1328,7 +1380,7 @@ QWidget* MainWindow::buildResults() {
     m_nldftKernel = new ElideCombo;
     m_nldftKernel->addItem("Automatic (from the isotherm)", "auto");
     for (const QString& id : nldft::kernelIds()) m_nldftKernel->addItem(nldft::kernelTitle(id), id);
-    m_nldftKernel->setToolTip("N2 at 77 K. Equilibrium kernels go with the desorption branch (or with isotherms "
+    m_nldftKernel->setToolTip("N₂ at 77 K. Equilibrium kernels go with the desorption branch (or with isotherms "
                               "without hysteresis); adsorption-branch kernels with the adsorption branch.");
     connect(m_nldftKernel, LS_INT_SIGNAL(QComboBox, activated), this, &MainWindow::saveReportSettings);
     pv->addWidget(formRow("Kernel", m_nldftKernel));
@@ -1663,7 +1715,7 @@ void MainWindow::refreshAnalysis() {
     if (a) {
         m_dewar->setText(QStringLiteral("Dewar %1%2\nP0 %3 mmHg")
                              .arg(st.dewarUp ? "raised" : "lowered")
-                             .arg(std::isfinite(st.dewarLevel) ? QStringLiteral(", LN2 %1 %").arg(st.dewarLevel * 100, 0, 'f', 0) : QString())
+                             .arg(std::isfinite(st.dewarLevel) ? QStringLiteral(", N₂(l) %1 %").arg(st.dewarLevel * 100, 0, 'f', 0) : QString())
                              .arg(num(st.p0, 1)));
         m_manifold->setText(QStringLiteral("Manifold %1 mmHg\nTemperature %2 °C\nPort 1  %3 mmHg\nPort 2  %4 mmHg\nPort 3  %5 mmHg")
                                 .arg(num(st.manifold, 2), num(st.temperature, 1), num(st.ports[0].pressure, 2),
@@ -1804,9 +1856,9 @@ void MainWindow::refreshAnalysis() {
 
 void MainWindow::loadAnalysisMethods() {
     m_anMethod->clear();
-    for (const AnalysisMethod& m : AnalysisMethod::standards()) m_anMethod->addItem(m.name, m.toJson());
+    for (const AnalysisMethod& m : AnalysisMethod::standards()) m_anMethod->addItem(chem(m.name), m.toJson());
     for (const auto& n : listAnalysisMethods(m_session->dataRoot(), m_session->userSlug()))
-        m_anMethod->addItem(n.m.name + (n.lab ? QStringLiteral(" (lab)") : QString()), n.m.toJson());
+        m_anMethod->addItem(chem(n.m.name) + (n.lab ? QStringLiteral(" (lab)") : QString()), n.m.toJson());
 }
 
 // The list shows each method once; a method changed in All method settings (or the sample's own, if it matches
@@ -1818,13 +1870,13 @@ void MainWindow::showAnalysisMethod() {
     const QJsonObject want = m.toJson();
     for (int i = 0; i < m_anMethod->count(); ++i)
         if (m_anMethod->itemData(i).toJsonObject() == want) return m_anMethod->setCurrentIndex(i);
-    m_anMethod->insertItem(0, m.name + " (edited)", QJsonObject());
+    m_anMethod->insertItem(0, chem(m.name) + " (edited)", QJsonObject());
     m_anMethod->setCurrentIndex(0);
 }
 
 void MainWindow::refreshAnalysisForm() {
     const AnalysisMethod m = m_anHaveEdited ? m_anEdited : AnalysisMethod::fullIsotherm();
-    m_anGas->setText(QStringLiteral("%1 at %2 K").arg(m.gas.formula).arg(m.gas.bathK, 0, 'f', 1));
+    m_anGas->setText(QStringLiteral("%1 at %2 K").arg(chem(m.gas.formula)).arg(m.gas.bathK, 0, 'f', 1));
     m_anFs->setText(m.freeSpace == "measured"     ? QStringLiteral("Measured (helium)")
                     : m.freeSpace == "calculated" ? QStringLiteral("Calculated: not available, edit the method")
                                                   : QStringLiteral("Entered %1 / %2 cm³").arg(m.warmFs).arg(m.coldFs));
@@ -2038,7 +2090,7 @@ void MainWindow::updateAdvice(int tab) {
                "reference, scaled by the area.";
     } else if (tab == TabHeat) {
         text = "Isosteric heat from the Clausius–Clapeyron equation at constant amount adsorbed: one sample, one gas, "
-               "two or more bath temperatures (e.g. CO2 at 273 and 298 K; N2 at 77 K alone cannot give it).";
+               "two or more bath temperatures (e.g. CO₂ at 273 and 298 K; N₂ at 77 K alone cannot give it).";
     } else if (tab == TabBjh && m_res.report.bjhCurve == "kjs") {
         const bool des = m_res.report.bjhBranch != "adsorption";
         text = QStringLiteral("KJS is calibrated on the adsorption branch of MCM-41 silicas for pores of about 2–6.5 nm%1.")

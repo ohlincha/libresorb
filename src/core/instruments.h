@@ -67,6 +67,7 @@ public:
     virtual void adopt(int port, const Sample& sample) { Q_UNUSED(port); Q_UNUSED(sample); }
     virtual bool skip(int port, QString* error) = 0;
     virtual bool stop(int port, QString* error) = 0;
+    virtual bool clear(int port, QString* error) = 0;   // a finished or stopped port becomes free
     // ends the isotherm after the points measured so far and finishes the run normally (complete, not stopped)
     virtual bool finish(int port, QString* error) = 0;
     virtual bool pause(int port, QString* error) = 0;    // suspend the run on the port; resume() continues it

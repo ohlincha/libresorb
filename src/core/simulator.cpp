@@ -300,6 +300,18 @@ bool SimAnalyser::finish(int port, QString* error) {
     return true;
 }
 
+bool SimAnalyser::clear(int port, QString* error) {
+    if (port < 1 || port > kPorts || m_run[port - 1].active || m_st.ports[port - 1].busy()) {
+        if (error) *error = "The port is in use.";
+        return false;
+    }
+    const double pressure = m_st.ports[port - 1].pressure;
+    m_st.ports[port - 1] = PortState();
+    m_st.ports[port - 1].pressure = pressure;
+    emit changed();
+    return true;
+}
+
 bool SimAnalyser::stop(int port, QString* error) {
     if (port < 1 || port > kPorts || !m_run[port - 1].active) {
         if (error) *error = "Nothing to stop.";

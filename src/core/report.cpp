@@ -53,9 +53,9 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
         warn(QStringLiteral("Degassed at %1 °C: zeolites hold water up to about 300 °C, so the micropore volume and area "
                             "are probably low. Degas at 300–350 °C.").arg(f(degasMax, 0)));
     if (m.id == "carbon" && micro)
-        info("Carbons: N2 at 77 K fills pores below about 0.7 nm too slowly to measure; CO2 at 273 K measures them.");
+        info("Carbons: N₂ at 77 K fills pores below about 0.7 nm too slowly to measure; CO₂ at 273 K measures them.");
     else if (m.id == "zeolite")
-        info("Zeolites: N2 interacts with the cations and diffuses slowly at 77 K; argon at 87 K gives more reliable "
+        info("Zeolites: N₂ interacts with the cations and diffuses slowly at 77 K; argon at 87 K gives more reliable "
              "micropore sizes. There is no zeolite NLDFT kernel here: the NLDFT sizes are indicative.");
     else if (m.id == "mof")
         info("Frameworks: the area depends on the activation (solvent exchange, temperature); report it with the result. "
@@ -73,7 +73,7 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
     if (r.bet.ok && mass > 0 && r.bet.area > 0) {
         const double tube = mass * r.bet.area;
         if (tube < kMinTubeArea)
-            warn(QStringLiteral("Only %1 m² of surface in the tube (%2 g × %3 m²/g): too little for a reliable N2 "
+            warn(QStringLiteral("Only %1 m² of surface in the tube (%2 g × %3 m²/g): too little for a reliable N₂ "
                                 "measurement, which needs about %4 m² or more. Next time use at least %5 g, or measure "
                                 "with krypton.")
                      .arg(f(tube, 2), f(mass, 4), f(r.bet.area, 2), f(kMinTubeArea, 0),

@@ -601,6 +601,21 @@ bool SerialAnalyser::finish(int port, QString* error) {
 
 // Cancel, as the manufacturer's software: 22 <port mask>; the instrument evacuates and backfills the port, and the
 // run ends when the status says so (11 is sent once the instrument reports all ports finished)
+bool SerialAnalyser::clear(int port, QString* error) {
+    if (port < 1 || port > kPorts || m_run[port - 1].active || m_st.ports[port - 1].busy()) {
+        if (error) *error = "The port is in use.";
+        return false;
+    }
+    PortState& p = m_st.ports[port - 1];
+    const double pressure = p.pressure;
+    const bool elsewhere = p.elsewhere;
+    p = PortState();
+    p.pressure = pressure;
+    p.elsewhere = elsewhere;
+    emit changed();
+    return true;
+}
+
 bool SerialAnalyser::stop(int port, QString* error) {
     if (!m_control) emit shadow(QStringLiteral("cancel, port %1").arg(port), cmd::portMessage(cmd::kCancel, port));
     if (!controlReady(error) || !runningOn(port, error)) return false;
