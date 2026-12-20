@@ -3342,7 +3342,7 @@ void MainWindow::startDemo() {
         h.degasEnd = h.degasStart.addSecs(3 * 3600);
         QString e;
         if (s->startAnalysis(h, 1, &e) && sa)
-            for (int i = 0; i < 4000 && sa->state().ports[0].point < 15; ++i) sa->advance(30);   // below the step
+            for (int i = 0; i < 4000 && !m_demoFromStart && sa->state().ports[0].point < 15; ++i) sa->advance(30);   // below the step
         Sample a = s->newSample("sample-A");
         a.massBefore = 0.1187;
         a.degas.stages = {{120, 10, 120}};

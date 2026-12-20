@@ -9,6 +9,8 @@
 #include "gui/mainwindow.h"
 #include "gui/theme.h"
 
+#include <QGuiApplication>
+#include <QScreen>
 #include <QApplication>
 #include <QDialog>
 #include <QCommandLineParser>
@@ -97,19 +99,29 @@ int main(int argc, char** argv) {
                                                                        : cl.value(settings);
     MainWindow w(settingsFile, root);
     w.setTheme(cl.isSet(theme) ? cl.value(theme) : w.setting("gui/theme", "dark").toString(), false);
+    if (const QString scr = qEnvironmentVariable("LIBRE_SCREEN"); !scr.isEmpty())   // demonstrations: on this screen
+        for (QScreen* sc : QGuiApplication::screens())
+            if (sc->name() == scr) w.move(sc->availableGeometry().topLeft() + QPoint(40, 40));
+    const bool touring = cl.isSet(demo) && cl.isSet(tour);
+    if (touring) {   // signed in and on the analysis before the window first appears (no sign-in page, no Degas view)
+        w.setDemoFromStart(true);
+        w.startDemo();
+        w.signInBySlug(QStringLiteral("demo-user"));
+        w.showView(1);
+        w.selectPort(0);
+    }
     if (qEnvironmentVariableIsSet("LIBRE_MAXIMIZED")) {   // demonstrations: the whole screen
         w.showMaximized();
         // again once mapped: some window managers drop the first request
         QTimer::singleShot(400, &w, [&w] { w.setWindowState(w.windowState() | Qt::WindowMaximized); });
     } else w.show();
-    if (cl.isSet(demo)) w.startDemo();
+    if (cl.isSet(demo) && !touring) w.startDemo();
     if (qEnvironmentVariableIsSet("LIBRESORB_SHOT_USER"))
         QTimer::singleShot(100, &w, [&w] { w.signInBySlug(qEnvironmentVariable("LIBRESORB_SHOT_USER")); });
-    else if (cl.isSet(demo) && (cl.isSet(show) || cl.isSet(tour)))   // a view to show: the demo user is signed in first
+    else if (cl.isSet(demo) && cl.isSet(show) && !touring)   // a view to show: the demo user is signed in first
         QTimer::singleShot(100, &w, [&w] { w.signInBySlug(QStringLiteral("demo-user")); });
     if (cl.isSet(demo) && cl.isSet(tour)) {   // one sample: its isotherm (adsorption, then desorption), then its results
         w.session()->setSimSpeed(2000);
-        QTimer::singleShot(300, &w, [&w] { openView(w, QStringLiteral("analysis:0")); });
         auto* poll = new QTimer(&w);
         QObject::connect(poll, &QTimer::timeout, &w, [&w, poll] {
             for (const sorb::Sample& s : w.session()->samples())

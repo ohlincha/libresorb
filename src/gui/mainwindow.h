@@ -60,6 +60,7 @@ public:
     void selectResult(const QString& id, int tab = -1);
     void openAdmin(int tab = 0);
     void openMethodEditor();
+    void setDemoFromStart(bool on) { m_demoFromStart = on; }   // the demo analysis from its first step (the tour)
     void openSampleFile(const QString& path) { importFiles({path}, true); }   // as File > Import sample files
     void showHelp(const QString& page, const QString& title);   // Help ▸ Instructions, Methods and references
 
@@ -137,6 +138,7 @@ private:
     QLabel *m_tsState = nullptr, *m_spState = nullptr, *m_sim = nullptr;
     QPushButton* m_userChip = nullptr;
     QComboBox* m_bjhModel = nullptr;
+    bool m_demoFromStart = false;
     QLabel* m_resAdvice = nullptr;      // what the isotherm says about the method of the tab
     QPushButton* m_isoRange = nullptr;  // BET: the ISO 9277 range
     QButtonGroup* m_viewGroup = nullptr;
