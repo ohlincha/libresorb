@@ -45,6 +45,17 @@ Material Material::fromName(const QString& name) {
     const QByteArray h = QCryptographicHash::hash(name.trimmed().toLower().toUtf8(), QCryptographicHash::Md5);
     auto u = [&](int i) { return (quint8(h[i]) * 256 + quint8(h[i + 1])) / 65535.0; };
     Material m;
+    // reference materials, one per IUPAC isotherm type (teaching and demonstration); other names get a material of
+    // their own made from the name
+    const QString lc = name.toLower();
+    auto preset = [&](double area, double micro, double meso, double mode, double sigma) {
+        m.area = area; m.microVolume = micro; m.mesoVolume = meso; m.modeNm = mode; m.sigma = sigma;
+        return m;
+    };
+    if (lc.contains("zeolite")) return preset(600, 0.28, 0, 8, 0.3);       // Type Ia
+    if (lc.contains("alumina")) return preset(12, 0, 0, 8, 0.3);          // Type II
+    if (lc.contains("sba-15")) return preset(650, 0.05, 1.0, 7, 0.08);    // Type IVa, H1
+    if (lc.contains("mcm-41")) return preset(1000, 0, 0.9, 3.2, 0.06);    // Type IVb
     m.area = std::exp(std::log(3.0) + u(0) * std::log(400.0 / 3.0));
     m.microVolume = m.area * 0.00018 * u(2) * u(2);
     m.modeNm = 3.0 + 25.0 * u(6) * u(6);
@@ -59,7 +70,6 @@ double Material::adsorbed(double x, bool desorption, double density) const {
     if (x <= 0) return 0;
     x = std::min(x, 0.9995);
     const double t = calc::thickness(calc::Curve::HarkinsJura, x);   // Å
-    const double film = area / (1e4 * density) * t;                    // t-plot: slope = area / (1e4 D)
     const double k = 3000.0;
     const double micro = microVolume / density * (k * x / (1 + k * x));
     // capillary condensation: a pore of diameter D (Å) fills when D <= 2 (rk/2 + t) (cylindrical meniscus) and, on
@@ -67,16 +77,25 @@ double Material::adsorbed(double x, bool desorption, double density) const {
     // so the loop closes by itself above P/P0 0.42 without a cavitation step.
     const double rk = -calc::kN2AdsorbateFactor / std::log(x);
     const double dAds = 2.0 * (rk / 2.0 + t), dDes = 2.0 * (rk + t);
-    double filled = 0, total = 0;
+    double filled = 0, total = 0, openWall = 0, wall = 0;   // wall: 1/D-weighted (a pore's wall area per volume)
     const int n = 160;
     for (int i = 0; i < n; ++i) {
         const double d = 10.0 * std::exp(std::log(1.5) + (std::log(300.0) - std::log(1.5)) * (i + 0.5) / n);   // Å
         const double z = (std::log(d / 10.0) - std::log(modeNm)) / sigma;
         const double w = std::exp(-0.5 * z * z);
         total += w;
+        wall += w / d;
         if (d <= dAds || (desorption && d >= 40.0 && d <= dDes)) filled += w;
+        else openWall += w / d;
     }
     const double meso = total > 0 ? mesoVolume / density * filled / total : 0;
+    // the multilayer grows only on surface still open: the outer surface and the walls of pores not yet filled (a
+    // filled pore, and the micropores, hold no film), so mesoporous solids level off at high P/P0 (Types I and IV)
+    const double microArea = 2000.0 * microVolume;   // m²/g, slit micropores about 1 nm wide
+    const double mesoArea = total > 0 ? 4000.0 * mesoVolume * (wall / total) * 10.0 : 0;   // 4000 V / D(nm)
+    const double outer = std::max(area - microArea - mesoArea, 0.02 * area);
+    const double open = outer + (wall > 0 ? mesoArea * openWall / wall : 0);
+    const double film = open / (1e4 * density) * t;   // t-plot: slope = area / (1e4 D)
     return film + micro + meso;
 }
 

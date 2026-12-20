@@ -14,6 +14,26 @@ using namespace sorb;
 class TestSimulator : public QObject {
     Q_OBJECT
 private slots:
+    void iupacReferences() {   // the reference materials are classified as the type they stand for
+        const QList<QPair<QString, QString>> cases = {{"zeolite 13X", "Type Ia"}, {"alumina", "Type II"},
+                                                      {"SBA-15", "Type IVa · H1"}, {"MCM-41", "Type IVb"}};
+        for (const auto& c : cases) {
+            const Material m = Material::fromName(c.first);
+            Sample s;
+            s.massBefore = 0.1;
+            s.method = AnalysisMethod::fullIsotherm();
+            for (const TablePoint& tp : s.method.table) {
+                Point p;
+                p.p0 = 760;
+                p.x = tp.x;
+                p.p = p.x * 760;
+                p.n = m.adsorbed(p.x, tp.desorption);
+                p.desorption = tp.desorption;
+                s.points << p;
+            }
+            QCOMPARE(computeReport(s).iupac.summary(), c.second);
+        }
+    }
     void standardMethods() {   // the lab's tables (archive survey) are usable and recognised whatever their name
         const AnalysisMethod f = AnalysisMethod::fullIsotherm();
         QCOMPARE(f.adsorptionPoints(), 41);

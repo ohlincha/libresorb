@@ -3301,6 +3301,7 @@ void MainWindow::startDemo() {
             x.note("Analysis complete", x.end);
             s->saveSample(x);
         };
+        finished("SBA-15", 0.0412, 10);   // a reference material: IUPAC Type IVa with an H1 loop
         finished("reference-1", 0.2104, 9);
         finished("sample-B (old)", 0.1388, 6);
         finished("sample-C", 0.1210, 1);

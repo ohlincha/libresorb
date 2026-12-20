@@ -36,6 +36,32 @@ public:
     }
 };
 
+namespace {
+// a view to open on (--show, or the screenshots' MODE): degas[:station], analysis[:port], results[:tab[:name]]
+void openView(MainWindow& w, const QString& mode) {
+    const QString a1 = mode.section(':', 1, 1), a2 = mode.section(':', 2);
+    if (mode.startsWith("degas"))
+        QTimer::singleShot(400, &w, [&w, a1] {
+            w.showView(0);
+            if (!a1.isEmpty()) w.selectStation(a1.toInt());
+        });
+    if (mode.startsWith("analysis"))
+        QTimer::singleShot(400, &w, [&w, a1] {
+            w.showView(1);
+            if (!a1.isEmpty()) w.selectPort(a1.toInt());
+        });
+    if (mode.startsWith("results"))
+        QTimer::singleShot(400, &w, [&w, a1, a2] {
+            w.showView(2);
+            for (const sorb::Sample& s : w.session()->samples())
+                if ((a2.isEmpty() && !s.points.isEmpty()) || s.name == a2) {
+                    w.selectResult(s.id, a1.isEmpty() ? 0 : a1.toInt());
+                    break;
+                }
+        });
+}
+}  // namespace
+
 int main(int argc, char** argv) {
 #ifdef LIBRESORB_XP
     // Windows XP draws fonts without smoothing (ClearType is off there by default): FreeType draws them smooth
@@ -53,7 +79,8 @@ int main(int argc, char** argv) {
     QCommandLineOption dataRoot("data-root", "Where samples are saved (default: the setting, Documents/LibreSorb; with --demo a temporary folder).", "dir");
     QCommandLineOption theme("theme", "dark, light or system (default: as chosen under Help → Appearance).", "name");
     QCommandLineOption demo("demo", "The built-in simulator with a demo user's samples.");
-    for (const auto& o : {settings, dataRoot, theme, demo}) cl.addOption(o);
+    QCommandLineOption show("show", "Open on a view: degas[:station], analysis[:port] or results[:tab[:sample name]].", "view");
+    for (const auto& o : {settings, dataRoot, theme, demo, show}) cl.addOption(o);
     cl.process(app);
 
     QApplication::setStyle(QStyleFactory::create("Fusion"));
@@ -71,6 +98,7 @@ int main(int argc, char** argv) {
     if (qEnvironmentVariableIsSet("LIBRESORB_SHOT_USER"))
         QTimer::singleShot(100, &w, [&w] { w.signInBySlug(qEnvironmentVariable("LIBRESORB_SHOT_USER")); });
 
+    if (cl.isSet(show)) openView(w, cl.value(show));
     if (!qEnvironmentVariable("LIBRESORB_OPEN").isEmpty())   // a sample file opened at the start (screenshots)
         QTimer::singleShot(250, &w, [&w] { w.openSampleFile(qEnvironmentVariable("LIBRESORB_OPEN")); });
     const QString shot = qEnvironmentVariable("LIBRESORB_SHOT");
@@ -83,26 +111,8 @@ int main(int argc, char** argv) {
             if (QWidget* d = QApplication::activeModalWidget()) d->grab().save(QString(p[0]).replace(".png", suffix + ".png"));
         };
         const QString mode = p.size() > 3 ? p[3] : QString();
-        const QString a1 = mode.section(':', 1, 1), a2 = mode.section(':', 2);
-        if (mode.startsWith("degas"))
-            QTimer::singleShot(400, &w, [&w, a1] {
-                w.showView(0);
-                if (!a1.isEmpty()) w.selectStation(a1.toInt());
-            });
-        if (mode.startsWith("analysis"))
-            QTimer::singleShot(400, &w, [&w, a1] {
-                w.showView(1);
-                if (!a1.isEmpty()) w.selectPort(a1.toInt());
-            });
-        if (mode.startsWith("results"))
-            QTimer::singleShot(400, &w, [&w, a1, a2] {
-                w.showView(2);
-                for (const sorb::Sample& s : w.session()->samples())
-                    if ((a2.isEmpty() && !s.points.isEmpty()) || s.name == a2) {
-                        w.selectResult(s.id, a1.isEmpty() ? 0 : a1.toInt());
-                        break;
-                    }
-            });
+        const QString a1 = mode.section(QLatin1Char(':'), 1, 1);
+        openView(w, mode);
         if (mode.startsWith("help")) {   // help:instructions|methods: the help page as file-help.png
             const QString page = a1.isEmpty() ? QStringLiteral("instructions") : a1;
             QTimer::singleShot(400, &w, [&w, page] { w.showHelp(page, QStringLiteral("Help")); });

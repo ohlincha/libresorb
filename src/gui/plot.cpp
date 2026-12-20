@@ -251,7 +251,7 @@ void XYPlot::paintEvent(QPaintEvent*) {
     if (!read.isEmpty()) p.drawText(QRectF(r.right() - 300, r.top() + 2, 296, 18), Qt::AlignRight, read);
     if (!m_note.isEmpty()) {
         p.setPen(th.accentHover);
-        p.drawText(QRectF(r.right() - 500, r.top() + 20, 496, 18), Qt::AlignRight, m_note);
+        p.drawText(QRectF(r.right() - 500, r.bottom() - 24, 492, 18), Qt::AlignRight, m_note);   // bottom right: clear of an isotherm
     }
 }
 
