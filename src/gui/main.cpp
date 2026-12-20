@@ -91,12 +91,17 @@ int main(int argc, char** argv) {
         root = QDir(QDir::tempPath()).filePath("LibreSorb-demo");
         QDir(root).removeRecursively();
     }
-    MainWindow w(cl.value(settings), root);
+    // the demo's settings too (window layout, speed, sign-in) are its own, never the user's
+    const QString settingsFile = cl.isSet(demo) && !cl.isSet(settings) ? QDir(root.isEmpty() ? QDir::tempPath() : root).filePath("demo-settings.ini")
+                                                                       : cl.value(settings);
+    MainWindow w(settingsFile, root);
     w.setTheme(cl.isSet(theme) ? cl.value(theme) : w.setting("gui/theme", "dark").toString(), false);
     w.show();
     if (cl.isSet(demo)) w.startDemo();
     if (qEnvironmentVariableIsSet("LIBRESORB_SHOT_USER"))
         QTimer::singleShot(100, &w, [&w] { w.signInBySlug(qEnvironmentVariable("LIBRESORB_SHOT_USER")); });
+    else if (cl.isSet(demo) && cl.isSet(show))   // a view to show: the demo user is signed in first
+        QTimer::singleShot(100, &w, [&w] { w.signInBySlug(QStringLiteral("demo-user")); });
 
     if (cl.isSet(show)) openView(w, cl.value(show));
     if (!qEnvironmentVariable("LIBRESORB_OPEN").isEmpty())   // a sample file opened at the start (screenshots)
