@@ -54,6 +54,7 @@
 #include <QRegularExpressionValidator>
 #include <QSet>
 #include <QSettings>
+#include <QResizeEvent>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -1272,6 +1273,7 @@ QWidget* MainWindow::buildResults() {
     m_resAdvice->hide();
     m_resAdvice->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     m_resAdvice->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::MinimumExpanding);   // all of it, never cut off
+    m_resAdvice->installEventFilter(this);   // its width changes (window or splitter): fit its height again
     rv->addWidget(m_resAdvice);
     rv->addWidget(sectionLabel("Settings"));
     // one page of settings per tab: only the plot shown
@@ -3139,6 +3141,9 @@ void MainWindow::checkIdle() {
 }
 
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
+    if (o == m_resAdvice && e->type() == QEvent::Resize &&
+        static_cast<QResizeEvent*>(e)->size().width() != static_cast<QResizeEvent*>(e)->oldSize().width())
+        fitAdvice();
     if (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::KeyPress || e->type() == QEvent::Wheel) {
         m_lastInput = QDateTime::currentMSecsSinceEpoch();
         m_recorder->activity();
