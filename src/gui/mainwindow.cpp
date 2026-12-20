@@ -1454,6 +1454,7 @@ bool MainWindow::leaveView() {
 }
 
 void MainWindow::selectStation(int i) {
+    if (i < 0 || i >= sorb::kStations) return;
     setView({});   // back to the live stations
     m_station = i;
     m_degasFormKey.clear();
@@ -1461,6 +1462,7 @@ void MainWindow::selectStation(int i) {
 }
 
 void MainWindow::selectPort(int i) {
+    if (i < 0 || i >= sorb::kPorts) return;
     setView({});
     m_port = i;
     m_anFormKey.clear();
@@ -1951,7 +1953,7 @@ void MainWindow::selectResult(const QString& id, int tab) {
     Sample s;
     if (!m_session->findSample(id, &s)) return;
     m_res = s;
-    if (tab >= 0) m_resTabs->button(tab)->setChecked(true);
+    if (QAbstractButton* b = tab >= 0 ? m_resTabs->button(tab) : nullptr) b->setChecked(true);
     for (int i = 0; i < m_results->count(); ++i)
         if (m_results->item(i)->data(Qt::UserRole).toString() == id && m_results->currentRow() != i) {
             QSignalBlocker b(m_results);
