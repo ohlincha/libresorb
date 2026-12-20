@@ -899,6 +899,13 @@ QWidget* MainWindow::buildAnalysis() {
         auto* clr = new QPushButton("Clear");
         clr->setToolTip("Empties the form.");
         connect(clr, &QPushButton::clicked, this, [this] {
+            // a new, empty sample (also unloads one loaded on this port for a joint start)
+            if (m_ready.remove(m_port + 1)) refresh();
+            const int k = m_anSample->findData(QStringLiteral("new"));
+            if (k >= 0) {
+                m_anSample->setCurrentIndex(k);
+                emit m_anSample->activated(k);
+            }
             m_anName->clear();
             m_anMassBefore->clear();
             m_anMassAfter->clear();
