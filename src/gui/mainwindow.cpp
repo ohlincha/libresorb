@@ -1278,6 +1278,7 @@ QWidget* MainWindow::buildResults() {
     rv->addWidget(sectionLabel("Settings"));
     // one page of settings per tab: only the plot shown
     m_resSettings = new QStackedWidget;
+    m_resSettings->installEventFilter(this);   // its width changes: fit the page shown again (wrapped text)
     QVBoxLayout* pv = nullptr;
     auto page = [&] {
         auto* w = new QWidget;
@@ -1441,6 +1442,15 @@ QWidget* MainWindow::buildResults() {
 // ---------------------------------------------------------------- view switching
 
 // the assessment wraps: its height follows the text at the panel's width (a splitter gives a label no height for width)
+// the settings page shown sets the stack's height, at the stack's width (its wrapped text on as many lines as needed)
+void MainWindow::fitResSettings() {
+    QWidget* w = m_resSettings->currentWidget();
+    if (!w) return;
+    const int width = m_resSettings->width();
+    const int h = w->hasHeightForWidth() && width > 50 ? w->heightForWidth(width) : w->sizeHint().height();
+    m_resSettings->setMaximumHeight(std::max(h, w->minimumSizeHint().height()));
+}
+
 void MainWindow::fitAdvice() {
     QTimer::singleShot(0, this, [this] {
         if (!m_resAdvice->isVisible() || m_resAdvice->width() < 50) return;
@@ -2387,7 +2397,7 @@ void MainWindow::refreshResult() {
     m_resStack->setCurrentIndex(tab == TabLog ? 1 : 0);
     m_resSettings->setCurrentIndex(tab);
     // only the page shown takes room (a stack is as tall as its tallest page): the assessment gets the rest
-    m_resSettings->setMaximumHeight(m_resSettings->currentWidget()->sizeHint().height());
+    fitResSettings();
     for (int i = 0; i < m_resSettings->count(); ++i)   // the stack as tall as the page shown, not the tallest
         m_resSettings->widget(i)->setSizePolicy(QSizePolicy::Preferred, i == tab ? QSizePolicy::Maximum : QSizePolicy::Ignored);
     m_resSettings->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
@@ -3141,9 +3151,9 @@ void MainWindow::checkIdle() {
 }
 
 bool MainWindow::eventFilter(QObject* o, QEvent* e) {
-    if (o == m_resAdvice && e->type() == QEvent::Resize &&
+    if ((o == m_resAdvice || o == m_resSettings) && e->type() == QEvent::Resize &&
         static_cast<QResizeEvent*>(e)->size().width() != static_cast<QResizeEvent*>(e)->oldSize().width())
-        fitAdvice();
+        o == m_resAdvice ? fitAdvice() : fitResSettings();
     if (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::KeyPress || e->type() == QEvent::Wheel) {
         m_lastInput = QDateTime::currentMSecsSinceEpoch();
         m_recorder->activity();

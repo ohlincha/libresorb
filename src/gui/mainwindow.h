@@ -54,7 +54,8 @@ public:
     void startDemo();                       // the simulator with samples running (also for screenshots)
     void signInBySlug(const QString& slug); // screenshots
     void showView(int i);
-    void fitAdvice();                   // 0 degas, 1 analysis, 2 results
+    void fitAdvice();
+    void fitResSettings();                   // 0 degas, 1 analysis, 2 results
     void selectStation(int i);
     void selectPort(int i);
     void selectResult(const QString& id, int tab = -1);
