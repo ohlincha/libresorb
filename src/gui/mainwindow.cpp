@@ -128,7 +128,11 @@ double massValue(const QLineEdit* e) {
     const double v = e->text().toDouble(&ok);
     return ok && v > 0 ? v : NAN;
 }
-void setMass(QLineEdit* e, double v) { e->setText(std::isfinite(v) && v > 0 ? QString::number(v, 'f', 4) : QString()); }
+void setMass(QLineEdit* e, double v) {
+    // 4 decimals, or 5 when the stored mass has them (the field takes 5), so reading it back changes nothing
+    const int d = std::abs(v * 1e4 - std::round(v * 1e4)) > 1e-6 ? 5 : 4;
+    e->setText(std::isfinite(v) && v > 0 ? QString::number(v, 'f', d) : QString());
+}
 QWidget* formRow(const QString& name, QWidget* w) {
     auto* r = new QWidget;
     auto* h = new QHBoxLayout(r);
@@ -2722,6 +2726,11 @@ void MainWindow::startAnalysis() {
         s.massBefore = massValue(m_anMassBefore);
     }
     s.massDegassed = massValue(m_anMassAfter);
+    if (!m_anMassAfter->text().trimmed().isEmpty() && !std::isfinite(s.massDegassed)) {
+        QMessageBox::warning(this, "Analysis", "Enter the degassed mass in grams (e.g. 0.1500), or leave it empty.");
+        m_anMassAfter->setFocus();
+        return;
+    }
     s.material = m_anMaterial->currentData().toString();
     if (!(s.mass() > 0)) {
         QMessageBox::warning(this, "Analysis", "Enter the sample mass in grams (e.g. 0.1500).");
