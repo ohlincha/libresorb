@@ -914,6 +914,8 @@ QWidget* MainWindow::buildAnalysis() {
             }
             m_anName->clear();
             m_anMassBefore->clear();
+            m_anMassBefore->setReadOnly(false);
+            m_anMassBefore->setEnabled(true);
             m_anMassAfter->clear();
             setMaterial(m_anMaterial, {});
         });
@@ -960,13 +962,20 @@ QWidget* MainWindow::buildAnalysis() {
         setMaterial(m_anMaterial, found ? s.material : QString());
         setMass(m_anMassBefore, found ? s.massBefore : NAN);
         setMass(m_anMassAfter, found ? s.massDegassed : NAN);
+        // degassed here with its mass known: only the degassed mass is asked (12-21, user feedback); the mass before
+        // degas stays in view, read-only
+        const bool degassedHere = found && s.degasEnd.isValid() && std::isfinite(s.massBefore) && s.massBefore > 0;
+        m_anMassBefore->setReadOnly(degassedHere);
+        m_anMassBefore->setEnabled(!degassedHere);
+        m_anMassBefore->setToolTip(degassedHere ? QStringLiteral("Weighed before degas (entered at the degas).")
+                                                : QStringLiteral("Sample mass (g), weighed before degas."));
         m_anDegas->setText(found && s.degasEnd.isValid() ? s.degas.summary() + QStringLiteral(" · station %1").arg(s.station)
                                                          : QStringLiteral("not degassed here"));
         m_anEdited = found ? s.method : AnalysisMethod::fullIsotherm();
         m_anHaveEdited = true;
         showAnalysisMethod();
         refreshAnalysisForm();
-        (found ? static_cast<QWidget*>(m_anMassBefore) : m_anName)->setFocus();
+        (degassedHere ? static_cast<QWidget*>(m_anMassAfter) : found ? static_cast<QWidget*>(m_anMassBefore) : m_anName)->setFocus();
     });
     connect(m_anMaterial, LS_INT_SIGNAL(QComboBox, activated), this, [this](int) {
         // the analysis method that suits the material, from the standard ones
