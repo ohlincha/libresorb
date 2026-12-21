@@ -964,7 +964,7 @@ QWidget* MainWindow::buildAnalysis() {
         setMass(m_anMassAfter, found ? s.massDegassed : NAN);
         // degassed here with its mass known: only the degassed mass is asked (12-21, user feedback); the mass before
         // degas stays in view, read-only
-        const bool degassedHere = found && s.degasEnd.isValid() && std::isfinite(s.massBefore) && s.massBefore > 0;
+        const bool degassedHere = found && s.status == Status::Degassed && std::isfinite(s.massBefore) && s.massBefore > 0;
         m_anMassBefore->setReadOnly(degassedHere);
         m_anMassBefore->setEnabled(!degassedHere);
         m_anMassBefore->setToolTip(degassedHere ? QStringLiteral("Weighed before degas (entered at the degas).")
@@ -2716,7 +2716,11 @@ void MainWindow::startAnalysis() {
                QMessageBox::question(this, "Analysis", s.name + " has not been degassed. Start anyway?") != QMessageBox::Yes) {
         return;
     }
-    s.massBefore = massValue(m_anMassBefore);
+    if (!m_anMassBefore->isEnabled() && std::isfinite(s.massBefore) && s.massBefore > 0) {
+        // locked: the mass entered at the degas, unrounded
+    } else {
+        s.massBefore = massValue(m_anMassBefore);
+    }
     s.massDegassed = massValue(m_anMassAfter);
     s.material = m_anMaterial->currentData().toString();
     if (!(s.mass() > 0)) {
