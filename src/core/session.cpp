@@ -128,8 +128,8 @@ void Session::disconnectInstruments() {
     // go on and are taken up again when LibreSorb connects
     for (auto it = m_live.begin(); it != m_live.end(); ++it) {
         Sample& s = it.value();
-        const bool real = s.status == Status::Analysing ? (m_analyser && !m_analyser->simulated())
-                                                        : (m_degasser && !m_degasser->simulated());
+        // by the sample's own instrument: one kept from an earlier connection, not saved yet, is no simulated run
+        const bool real = s.status == Status::Analysing ? s.instrument != "simulator" : s.degasInstrument != "simulator";
         if ((s.status == Status::Analysing || s.status == Status::Degassing) && real) {
             s.note(s.status == Status::Analysing ? "LibreSorb disconnected: the analysis goes on in the TriStar"
                                                  : "LibreSorb disconnected: the degas goes on in the SmartPrep");
@@ -340,7 +340,7 @@ bool Session::saveUnsaved() {
         m_unsaved.remove(id);
         if (s) emit sampleChanged(id);
         const bool runs = s && (s->status == Status::Analysing || s->status == Status::Degassing);
-        if (!runs || !(m_analyser || m_degasser)) m_live.remove(id);   // it had ended, or is not followed now
+        if (!runs || !(m_portSample.values().contains(id) || m_stationSample.values().contains(id))) m_live.remove(id);   // it had ended, or is not followed now
     }
     return m_unsaved.isEmpty();
 }

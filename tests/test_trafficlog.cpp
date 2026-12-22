@@ -134,6 +134,33 @@ private slots:
         QVERIFY(QFile::exists(other.fileName()));   // not this log's
     }
 
+    // one bad day beyond the cap: the newest parts stay, numbers are not used again
+    void oneDayBeyondTheCap() {
+        QTemporaryDir dir;
+        TrafficLog log(dir.path());
+        log.setLimits(1000, 5000);
+        for (int k = 0; k < 400; ++k) log.shadow("tristar", QString::number(k), "x", t0 + k * 1000);
+        const auto v = lines(dir.path());
+        for (int k = 0; k < v.size(); ++k) QCOMPARE(v[k]["what"].toString().toInt(), 400 - int(v.size()) + k);   // the last ones, in order
+        QVERIFY(v.size() > 20);
+        qint64 total = 0;
+        for (const QFileInfo& f : QDir(dir.path()).entryInfoList(QDir::Files)) total += f.size();
+        QVERIFY(total <= 5200);
+    }
+
+    // a long command cut off by a link reset: the polls after it are left out as always; a stray ';' is kept
+    void resetsAndStrayBytes() {
+        QTemporaryDir dir;
+        TrafficLog log(dir.path());
+        const auto parts = tristar::messageParts(QByteArray(1, '\x0f') + QByteArray(5000, 'a'));
+        log.add("tristar", true, tristar::frame(tristar::word(1, 0, 0, parts[0].first), parts[0].second), t0);
+        log.add("tristar", true, tristar::frame(0x03E0), t0);
+        for (int k = 0; k < 50; ++k) log.add("tristar", true, message("00"), t0 + k * 500);
+        QCOMPARE(lines(dir.path()).size(), 2);
+        log.add("smartprep", false, ";", t0);
+        QCOMPARE(lines(dir.path()).size(), 3);
+    }
+
     void realLog() {
         const QString path = qEnvironmentVariable("TRAFFIC_LOG");
         if (path.isEmpty()) QSKIP("TRAFFIC_LOG not set");

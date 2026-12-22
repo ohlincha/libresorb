@@ -162,7 +162,7 @@ class TestReconnect : public QObject {
             s.port = port, s.status = Status::Analysing, s.instrument = "TriStar 3000", s.start = start;
             for (int k = 0; k < points; ++k) {
                 Point p;
-                p.p = 75.123f + 75 * k, p.dosed = 3.1f + 0.5f * k, p.t = 40 + 15 * k;
+                p.p = 75.123f + 75 * k, p.x = p.p / 750, p.dosed = 3.1f + 0.5f * k, p.t = 40 + 15 * k;
                 s.points << p;
             }
             const QString dir = samplesDir(l.root.path(), s.ownerSlug);
@@ -829,9 +829,15 @@ private slots:
         d.tri.state[0] = 0;
         d.tri.phase[0] = 0x1C;
         QTRY_VERIFY_WITH_TIMEOUT(!l.ses->analyser()->state().ports[0].busy(), 8000);
+        d.measured(2, 1);   // the running one's point is not saved either
+        QTRY_COMPARE_WITH_TIMEOUT(int(l.now(1).points.size()), 1, 8000);
         QString e;
-        l.ses->connectInstruments(m_dir.filePath("a"), "", &e);   // as Disconnect and Connect
+        l.ses->disconnectInstruments();
+        QCOMPARE(l.now(1).points.size(), 1);
+        l.ses->connectInstruments(m_dir.filePath("a"), "", &e);
         QCOMPARE(l.now(0).points.size(), 2);
+        QCOMPARE(l.now(1).status, Status::Analysing);
+        QCOMPARE(l.now(1).points.size(), 1);
         d.measured(2, 2);
         d.tri.finishAll();
         QTest::qWait(4000);
@@ -1106,6 +1112,8 @@ private slots:
         QCOMPARE(count(r.dev->received, QByteArray::fromHex("1c010000")), 2);
         QVERIFY(qAbs(points.at(1).at(1).value<Point>().p0 - 761.25) < 1e-3);
         // port 2 ends while port 1 goes on: state 0, phase 0x1C = complete
+        r.dev->pts[1] << FakeTriStar::Pt{152.0f, 2.5f, 55};
+        QTRY_COMPARE_WITH_TIMEOUT(points.count(), 3, 5000);
         r.dev->state[1] = 0;
         r.dev->phase[1] = 0x1C;
         QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 1, 5000);

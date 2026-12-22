@@ -19,6 +19,7 @@ constexpr int kNoFrame = 8192;   // bytes without the end of a frame: written as
 }
 
 void TrafficLog::add(const QString& device, bool out, const QByteArray& bytes, qint64 now) {
+    m_lastNow = now;
     m_devices[device].line[out].buf += bytes;
     frames(device, out, now);
 }
@@ -49,7 +50,7 @@ void TrafficLog::frames(const QString& device, bool out, qint64 now) {
                 ++j;
             }
         } else {
-            const int j = int(buf.indexOf(';', 1));
+            const int j = int(buf.indexOf(';', out && buf.startsWith(';') ? 1 : 0));   // ";0STT;" out, "0…;" in
             end = j < 0 ? -1 : j + 1;
         }
         if (end < 0) {
@@ -77,7 +78,11 @@ bool TrafficLog::wantedTriStar(Device& d, bool out, const QByteArray& frame, qin
     QByteArray body = frame.mid(2, frame.size() - 4);
     body.replace(QByteArray("\x10\x32", 2), QByteArray("\x10", 1));
     const tristar::Frame f = tristar::parseBody(body);
-    if (!f.crcOk || f.ns == 31) return true;   // damaged, or a link reset
+    if (!f.crcOk) return true;   // damaged
+    if (f.ns == 31) {            // a link reset: a long message under way ends with it
+        d.line[0].more = d.line[1].more = 0;
+        return true;
+    }
     if (f.payload.isEmpty()) return false;     // an acknowledgement
     int& more = d.line[out].more;
     if (more > 0) {   // a part of a long message
@@ -109,7 +114,7 @@ bool TrafficLog::wantedSmartPrep(Device& d, bool out, const QByteArray& text, qi
     }
     if (!d.statusAsked) return true;
     d.statusAsked = false;
-    QByteArray answer = text.startsWith(';') ? text.mid(1) : text;
+    QByteArray answer = text;
     answer.chop(1);
     if (!answer.startsWith('0') || !answer.endsWith(':') || answer.count(':') != kStations) return true;   // damaged
     const QVector<smartprep::Record> records = smartprep::parseStatus(answer.mid(1));   // after the address
@@ -146,9 +151,13 @@ bool TrafficLog::open(qint64 now) {
     if (!QDir().mkpath(m_dir)) return false;
     m_day = day;
     const QString name = m_dir + "/" + day.toString("yyyy-MM-dd");
-    QString path = name + ".jsonl";
-    for (int part = 2; QFileInfo(path).size() >= m_fileLimit; ++part) path = QStringLiteral("%1-%2.jsonl").arg(name).arg(part, 3, 10, QLatin1Char('0'));
-    m_file.reset(new QFile(path));
+    // the day's last part, or the next one: never a number used before (the first ones may have gone already)
+    int part = 1;
+    for (const QString& f : QDir(m_dir).entryList({day.toString("yyyy-MM-dd") + "-*.jsonl"}, QDir::Files))
+        part = std::max(part, f.mid(11, int(f.size()) - 11 - 6).toInt());
+    const auto path = [&](int k) { return k == 1 ? name + ".jsonl" : QStringLiteral("%1-%2.jsonl").arg(name).arg(k, 3, 10, QLatin1Char('0')); };
+    if (QFileInfo(path(part)).size() >= m_fileLimit) ++part;
+    m_file.reset(new QFile(path(part)));
     if (!m_file->open(QIODevice::Append)) return false;
     prune();
     return true;
@@ -156,13 +165,16 @@ bool TrafficLog::open(qint64 now) {
 
 // Only files of this log's own names, the oldest first; the one being written stays
 void TrafficLog::prune() {
-    QFileInfoList files = QDir(m_dir).entryInfoList({"????-??-??.jsonl", "????-??-??-???.jsonl"}, QDir::Files);
-    static const QRegularExpression own(QStringLiteral("^(\\d{4}-\\d\\d-\\d\\d)(-\\d{3})?$"));
+    QFileInfoList files = QDir(m_dir).entryInfoList({"????-??-??.jsonl", "????-??-??-*.jsonl"}, QDir::Files);
+    static const QRegularExpression own(QStringLiteral("^(\\d{4}-\\d\\d-\\d\\d)(-\\d{3,6})?$"));
     files.erase(std::remove_if(files.begin(), files.end(), [](const QFileInfo& f) {
         const auto m = own.match(f.completeBaseName());
         return !m.hasMatch() || !QDate::fromString(m.captured(1), "yyyy-MM-dd").isValid();
     }), files.end());
-    const auto rank = [](const QFileInfo& f) { return f.completeBaseName().size() == 10 ? f.completeBaseName() + "-001" : f.completeBaseName(); };
+    const auto rank = [](const QFileInfo& f) {
+        const QString b = f.completeBaseName();
+        return b.left(10) + QStringLiteral("%1").arg(b.size() == 10 ? 1 : b.mid(11).toInt(), 6, 10, QLatin1Char('0'));
+    };
     std::sort(files.begin(), files.end(), [&](const QFileInfo& a, const QFileInfo& b) { return rank(a) < rank(b); });
     qint64 total = 0;
     const QString current = QFileInfo(m_file->fileName()).fileName();
@@ -175,7 +187,7 @@ void TrafficLog::prune() {
 }
 
 void TrafficLog::close() {
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 now = m_lastNow;
     for (auto it = m_devices.begin(); it != m_devices.end(); ++it)
         for (int out : {0, 1})
             if (!it->line[out].buf.isEmpty()) {

@@ -52,6 +52,7 @@ private:
     QString m_dir;
     std::unique_ptr<QFile> m_file;
     QDate m_day;
+    qint64 m_lastNow = 0;   // of the last bytes
     qint64 m_fileLimit = 50 * 1024 * 1024, m_totalLimit = 300 * 1024 * 1024;
     QHash<QString, Device> m_devices;
 };
