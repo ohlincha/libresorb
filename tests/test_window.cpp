@@ -5,6 +5,7 @@
 #include "gui/mainwindow.h"
 
 #include <QAbstractButton>
+#include <QDir>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
@@ -19,10 +20,14 @@ class TestWindow : public QObject {
     Q_OBJECT
     QTemporaryDir m_dir;
     int m_n = 0;
-    MainWindow* window() {
-        const QString ini = m_dir.filePath(QStringLiteral("s%1.ini").arg(++m_n));
-        QSettings(ini, QSettings::IniFormat).setValue("users/sign_in", false);
-        auto* w = new MainWindow(ini, m_dir.filePath("data"));
+    QString ini() {
+        const QString f = m_dir.filePath(QStringLiteral("s%1.ini").arg(++m_n));
+        QSettings(f, QSettings::IniFormat).setValue("users/sign_in", false);
+        return f;
+    }
+    MainWindow* window() { return window(ini(), m_dir.filePath("data")); }
+    static MainWindow* window(const QString& ini, const QString& data) {
+        auto* w = new MainWindow(ini, data);
         w->show();
         return w;
     }
@@ -72,6 +77,57 @@ private slots:
         QCOMPARE(menu(*w)->key(), QString("tristar-smartprep"));
         QVERIFY(connectButton(*w)->isVisible());
         QVERIFY(!w->session()->analyser() && !w->session()->degasser());
+    }
+    void theLastChoiceIsSelectedAgain() {
+        const QString f = ini(), data = m_dir.filePath("data");
+        std::unique_ptr<MainWindow> w(window(f, data));
+        menu(*w)->choose("tristar-smartprep");
+        w.reset(window(f, data));
+        QCOMPARE(menu(*w)->key(), QString("tristar-smartprep"));
+        QVERIFY(!w->session()->analyser() && !w->session()->degasser());   // selected, not connected
+        menu(*w)->choose(InstrumentMenu::simulatorKey());
+        QVERIFY(w->session()->simulated());
+        w.reset(window(f, data));   // never the simulator
+        QCOMPARE(menu(*w)->key(), QString("tristar-smartprep"));
+        menu(*w)->choose(InstrumentMenu::filesKey());
+        w.reset(window(f, data));
+        QVERIFY(menu(*w)->filesOnly());
+    }
+    void runsLeftOnTheInstrumentsAreTakenUp_data() {
+        QTest::addColumn<QString>("instrument");
+        QTest::addColumn<bool>("ports");
+        QTest::addColumn<bool>("connects");
+        QTest::newRow("a real run") << "TriStar 3000" << true << true;
+        QTest::newRow("a simulated run") << "simulator" << true << false;
+        QTest::newRow("no port known") << "TriStar 3000" << false << false;
+    }
+    void runsLeftOnTheInstrumentsAreTakenUp() {
+        QFETCH(QString, instrument);
+        QFETCH(bool, ports);
+        QFETCH(bool, connects);
+        const QString f = ini(), data = m_dir.filePath(QStringLiteral("runs%1").arg(m_n));
+        // a port that is not there: the driver keeps trying it, nothing is sent
+        if (ports) QSettings(f, QSettings::IniFormat).setValue("instruments/tristar", m_dir.filePath("no-such-port"));
+        QString id;
+        {
+            std::unique_ptr<MainWindow> w(window(f, data));
+            QVERIFY(!w->session()->analyser());   // no run left: nothing connects
+            Sample s = w->session()->newSample("SBA-15");
+            s.status = Status::Analysing;
+            s.instrument = instrument;
+            s.port = 2;
+            s.id = id = newSampleId(data);
+            s.path = samplesDir(data, s.ownerSlug) + "/" + s.id + ".json";
+            QDir().mkpath(samplesDir(data, s.ownerSlug));
+            QVERIFY(s.save());
+        }
+        std::unique_ptr<MainWindow> w(window(f, data));
+        QCOMPARE(w->session()->analyser() != nullptr, connects);
+        QCOMPARE(menu(*w)->key(), connects ? QString("tristar-smartprep") : InstrumentMenu::filesKey());
+        if (!connects) return;
+        QVERIFY(!w->session()->simulated());
+        QCOMPARE(w->session()->sampleOnPort(2), id);
+        QCOMPARE(connectButton(*w)->text(), QString("Disconnect"));
     }
 };
 

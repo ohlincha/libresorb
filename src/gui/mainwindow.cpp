@@ -257,6 +257,7 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     m_activity->setVisible(m_stack->currentIndex() == 1);
     m_signedIn = !signIn;
     detectInstruments();
+    takeUpRuns();
     showView(0);
     resize(1229, 660);
     refresh();
@@ -400,6 +401,8 @@ QWidget* MainWindow::buildHeader() {
     l->addWidget(label("LibreSorb", "brand"));
     m_instrument = new InstrumentMenu({{kInstruments, QStringLiteral("TriStar + SmartPrep")}});
     m_instrument->chosen = [this](const QString& to, const QString&) { return onInstrumentChosen(to); };
+    m_instrument->remember = [this](const QString& key) { m_settings->setValue(QStringLiteral("gui/instrument_menu"), key); };
+    m_instrument->restore(m_settings->value(QStringLiteral("gui/instrument_menu")).toString());
     l->addWidget(m_instrument);
     m_connect = new QPushButton("Connect");
     m_connect->setObjectName("connectBtn");
@@ -3258,6 +3261,15 @@ void MainWindow::detectInstruments() {
     m_instrument->setDetected(found ? kInstruments : QString());
 }
 
+// Runs were left on the instruments when LibreSorb closed: it connects by itself, on the ports used last (no search), so
+// that no point is missed. The one case where starting connects.
+void MainWindow::takeUpRuns() {
+    const QString a = m_settings->value("instruments/tristar").toString(), d = m_settings->value("instruments/smartprep").toString();
+    if ((a.isEmpty() && d.isEmpty()) || !m_session->runsToTakeUp()) return;
+    m_instrument->select(kInstruments);
+    openInstruments(a, d);
+}
+
 // Connect: a search of the serial ports; the calibration file last used, else found in the manufacturer's software's
 // folder or the data folder
 void MainWindow::connectInstruments() {
@@ -3278,6 +3290,10 @@ void MainWindow::connectInstruments() {
         refresh();
         return;
     }
+    openInstruments(a, d);
+}
+
+void MainWindow::openInstruments(const QString& a, const QString& d) {
     m_session->setControl(m_settings->value("instruments/control", true).toBool());
     QString cal = m_settings->value("instruments/calibration").toString();
     if (cal.isEmpty() || !QFileInfo::exists(cal)) {

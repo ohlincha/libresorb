@@ -156,6 +156,16 @@ void Session::disconnectInstruments() {
     emit instrumentsChanged();
 }
 
+bool Session::runsToTakeUp() const {
+    for (const Sample& s : listSamples(m_root, {})) {
+        if (s.status == Status::Analysing && s.instrument != "simulator" && s.port >= 1 && s.port <= kPorts) return true;
+        if (s.status == Status::Degassing && !s.degasInstrument.isEmpty() && s.degasInstrument != "simulator" && s.station >= 1 &&
+            s.station <= kStations)
+            return true;
+    }
+    return false;
+}
+
 void Session::closeStaleRuns() {
     // A sample marked as running that no instrument runs now was left by a program that closed. On the real
     // instruments the run goes on without the PC: it is taken up again (the driver ends it if the instrument is idle).

@@ -94,6 +94,8 @@ private:
     void onSignIn(const sorb::User& u, bool admin);
     void signOut(const QString& how);
     void detectInstruments();
+    void takeUpRuns();
+    void openInstruments(const QString& tristar, const QString& smartprep);
     void connectInstruments();
     bool onInstrumentChosen(const QString& to);
     void chooseCalibration();          // Instrument ▸ Calibration file…
