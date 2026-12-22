@@ -807,19 +807,12 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
             m_tries = 0;
             m_st.connected = true;
             emit message("TriStar " + i.application + ", BIOS " + i.bios, false);
-            // as the manufacturer's software: the calibration, then polling (monitoring only: nothing is written).
-            // With a run taken up again the calibration waits until the instrument is idle (onStatus)
-            bool active = false;
-            for (const Run& r : m_run) active = active || r.active;
-            if (active) {
-                m_stage = Stage::Poll;
-                m_st.note = m_control ? QString() : QStringLiteral("Monitoring only");
-            } else if (m_control && !m_calibration.isEmpty()) {
-                sendCalibration();
-            } else {
-                m_stage = Stage::Poll;
-                m_st.note = !m_control ? "Monitoring only" : "No calibration file: runs cannot be started";
-            }
+            // Polling first: the calibration is written once the status says the instrument is idle (onStatus), never
+            // into a run, LibreSorb's own or one started elsewhere
+            m_stage = Stage::Poll;
+            m_st.note = !m_control               ? QStringLiteral("Monitoring only")
+                        : m_calibration.isEmpty() ? QStringLiteral("No calibration file: runs cannot be started")
+                                                  : QString();
         } else if (i.state == 2) {
             if (m_stage != Stage::Halted) emit message("TriStar start-up failed (state 2)", true);
             m_stage = Stage::Halted;

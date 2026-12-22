@@ -101,6 +101,7 @@ private slots:
         QTest::addColumn<bool>("connects");
         QTest::newRow("a real run") << "TriStar 3000" << true << false << true;
         QTest::newRow("a simulated run") << "simulator" << true << false << false;
+        QTest::newRow("the port is not on this computer") << "gone" << true << false << false;
         QTest::newRow("no port known") << "TriStar 3000" << false << false << false;
         QTest::newRow("a degas, the SmartPrep's port not known") << "SmartPrep" << true << true << false;
     }
@@ -110,8 +111,12 @@ private slots:
         QFETCH(bool, degas);
         QFETCH(bool, connects);
         const QString f = ini(), data = m_dir.filePath(QStringLiteral("runs%1").arg(m_n));
-        // a port that is not there: the driver keeps trying it, nothing is sent
-        if (ports) QSettings(f, QSettings::IniFormat).setValue("instruments/tristar", m_dir.filePath("no-such-port"));
+        // a file, not a serial port: the driver keeps trying to open it, nothing is sent
+        const QString port = m_dir.filePath("port");
+        QFile file(port);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        if (instrument == "gone") QVERIFY(file.remove());
+        if (ports) QSettings(f, QSettings::IniFormat).setValue("instruments/tristar", port);
         QString id;
         {
             std::unique_ptr<MainWindow> w(window(f, data));

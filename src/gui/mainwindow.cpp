@@ -3263,7 +3263,13 @@ void MainWindow::detectInstruments() {
 // Runs were left on the instruments when LibreSorb closed: it connects by itself, on the ports used last (no search), so
 // that no point is missed. The one case where starting connects.
 void MainWindow::takeUpRuns() {
-    const QString a = m_settings->value("instruments/tristar").toString(), d = m_settings->value("instruments/smartprep").toString();
+    QStringList present;
+    for (const QSerialPortInfo& i : QSerialPortInfo::availablePorts()) present << i.portName();
+    const auto port = [&](const char* k) {   // the one used last, if it is on this computer (a copied data folder: not)
+        const QString p = m_settings->value(k).toString();
+        return !p.isEmpty() && (present.contains(p) || (p.startsWith('/') && QFileInfo::exists(p))) ? p : QString();
+    };
+    const QString a = port("instruments/tristar"), d = port("instruments/smartprep");
     if (!m_session->runsToTakeUp(!a.isEmpty(), !d.isEmpty())) return;
     m_instrument->select(kInstruments, false);   // (the user's own choice stays for the next start)
     openInstruments(a, d);

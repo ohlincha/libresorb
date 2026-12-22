@@ -617,6 +617,22 @@ private slots:
         done(r);
     }
 
+    // Connected while an analysis started elsewhere runs: no calibration is written into it
+    void triStarNoCalibrationIntoAForeignRun() {
+        Rig r = rig();
+        r.dev->run = 1;
+        r.dev->state[0] = 3;
+        QString e;
+        QVERIFY2(r.a->open(&e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(r.a->state().connected, 8000);
+        QTest::qWait(2500);
+        QVERIFY(r.dev->calibration.isEmpty());
+        r.dev->run = 0;
+        r.dev->state[0] = 0;
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->calibration, testCalibration(), 8000);
+        done(r);
+    }
+
     // A run taken up again at the start: no calibration is written during it, only once the instrument is idle
     void triStarTakenUpWithoutCalibration() {
         Rig r = rig();
