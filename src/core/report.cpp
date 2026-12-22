@@ -18,7 +18,11 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
     const calc::Classification& k = r.iupac;
     const QString t = k.type;
     const bool micro = t == "I" || t == "Ia" || t == "Ib" || t == "I + II";
-    // 0. a measurement that failed
+    // 0. points that may be another sample's
+    if (!s.uncertain.isEmpty())
+        warn(QStringLiteral("Do not report these points as %1's until it is settled whose they are. %2. "
+                            "Compare them with the results of the analysis started then.").arg(s.name, s.uncertain));
+    // a measurement that failed
     double nmin = 0, nmax = 0;
     for (double v : r.adsN) nmin = std::min(nmin, v), nmax = std::max(nmax, v);
     if (!r.adsN.isEmpty() && (nmin < -0.01 || nmax <= 0)) {
@@ -371,6 +375,7 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
     };
     QByteArray out = "quantity,value,unit\n";
     out += "sample,\"" + QString(s.name).replace('"', "\"\"").toUtf8() + "\",\n";   // quoted: a name may hold a comma
+    if (!s.uncertain.isEmpty()) out += "points uncertain,\"" + QString(s.uncertain).replace('"', "\"\"").toUtf8() + "\",\n";
     out += row("mass", s.mass(), "g");
     if (r.bet.ok) {
         out += row("BET surface area", r.bet.area, "m2/g");

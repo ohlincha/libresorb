@@ -199,7 +199,7 @@ private:
     QLabel *m_anStepHead = nullptr, *m_anLeak = nullptr;   // "Step 34 of 91: …"; the method's leak test
     QListWidget* m_anStepList = nullptr;                   // the run's steps: done, current, next
     QVector<int> m_isoPointIdx[2];   // isotherm plot: series 0 (adsorption) / 1 (desorption) marker → index in m_res.points
-    QPushButton *m_anSkip = nullptr, *m_anPause = nullptr, *m_anFinish = nullptr;
+    QPushButton *m_anSkip = nullptr, *m_anPause = nullptr, *m_anFinish = nullptr, *m_anWhose = nullptr;
     QString m_anRunKey;   // sample + step the step list was last scrolled to
     sorb::AnalysisMethod m_anEdited;   // the method chosen or edited for the next start
     bool m_anHaveEdited = false;

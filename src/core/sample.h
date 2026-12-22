@@ -154,6 +154,7 @@ struct Sample {
     QVector<Point> points;
     QVector<QPointF> p0Readings;   // (minutes, mmHg)
     double warmFs = NAN, coldFs = NAN;
+    QString uncertain;        // why the points may be another sample's (a run taken up again); empty: they are this one's
     QString instrument;       // "TriStar 3000", "simulator", serial number of the source
     QVector<LogEntry> log;
     ReportSettings report;

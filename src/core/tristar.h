@@ -17,6 +17,10 @@
 // The analysis runs inside the instrument: the PC only polls, fetches the points and log entries as their counts in
 // the status grow, and signs off (11) when the instrument reports the run finished. A broken link or a closed program
 // does not stop it: LibreSorb reconnects, takes the run up again (adopt) and fetches the points it missed.
+// Another program may have ended that run and started its own meanwhile. The status counts the seconds since the last
+// start: the run is the samples' own if that start is theirs. If not (another run, or the PC's clock was changed) the
+// last point held is read again: the same point, the same run. With no point to compare it stays uncertain: the points
+// are kept and marked, and the sign-off waits for the operator (confirmRun).
 #include "core/instruments.h"
 #include "core/portkeeper.h"
 
@@ -83,6 +87,8 @@ struct Status {        // channel 1 type 64, 276 bytes
     int logCount = 0, step = 0;   // step: port 1's step number (kept for older callers)
     bool ok = false;
     int run = 0;                  // byte 100: 0 idle, 1 running, 3 terminating, 4 finished (the PC signs off with 11)
+    quint32 seconds = 0;          // since the last start (10), counted on after the end too (u32 at 108; one count for
+                                  // all ports; within 2 s of the PC's clock over 10 recorded starts, 2026-12-10/11)
     PortStatus ports[3];
 };
 Status parseStatus(const QByteArray& msg);   // msg starts with the type byte 64
@@ -140,6 +146,7 @@ public:
     bool pause(int port, QString* error) override;
     bool resume(int port, QString* error) override;
     void adopt(int port, const Sample& sample) override;
+    bool confirmRun(bool own, QString* error) override;
     void close() override;
     bool open(QString* error);
 
@@ -181,6 +188,10 @@ private:
     struct Run {
         bool active = false, seen = false, cancelled = false;
         bool adopted = false;        // taken up again after a reconnection (not started in this connection)
+        enum { Own, Compare, Uncertain } whose = Own;   // Compare: the last point held is being read again
+        QString doubt;               // Uncertain: why, as shown
+        bool wasUncertain = false;   // the points held were uncertain already: they prove nothing
+        double lastP = NAN, lastDosed = NAN;   // the last point held
         qint64 startedAt = 0;        // the start was sent (ms); an idle status within kStartGrace is not the end
         qint64 fsRetryAt = 0;        // a free space read back unusable: asked again from then
         QString sampleId, sampleName;
@@ -203,6 +214,12 @@ private:
     int m_logFetched = -1;           // log entries read (-1: not known yet: the old ones are not read)
     QByteArray m_query;              // the read-back waiting for its answer (1E, 12, 15, 1C), empty: none
     qint64 m_queryAt = 0;
+    bool m_verify = false;           // a new link or a run taken up again: is the instrument's run ours?
+    qint64 m_ownStart = 0;           // when the run of m_ownRun started (ms)
+    bool startedThen(qint64 at, qint64 now) const;   // the instrument's last start was at that time
+    void verifyRuns(qint64 now);
+    void claim(int i, qint64 now);   // port i's run is the instrument's: so are those started with it, and no others
+    void doubt(int i, qint64 now);
     bool m_ownRun = false;           // the instrument's run is one LibreSorb started or took up (11 is ours to send)
     qint64 m_signOffAt = 0;          // 11 sent (ms); sent again if the instrument still shows the end later
     std::function<bool()> m_signOffGate;

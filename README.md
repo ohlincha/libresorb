@@ -35,7 +35,9 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   free space and log back as they are measured, computes the quantity adsorbed, and signs off at the end. Skip,
   suspend, resume and cancel act on one port. The SmartPrep's program is started after power-on, start and end flags
   are cleared, and a free station's gas and heater can be set (Instrument ▸ Degas station). Runs go on in the
-  instruments when LibreSorb or the link stops; LibreSorb takes them up again when it connects.
+  instruments when LibreSorb or the link stops; LibreSorb takes them up again when it connects. If the TriStar's
+  analysis was started at another time than the sample's (somebody else ran one meanwhile), its points are marked as
+  uncertain and the TriStar is not freed until you answer *Whose points?*. Tested on a simulated TriStar only.
 - **Checked against a real run (0.9.2).** A three-port nitrogen analysis on the TriStar (11 December 2026), recorded
   while the manufacturer's software ran it: LibreSorb builds the same analysis conditions byte for byte from the
   sample files, and for the sample checked its results (single point, BET, Langmuir, t-plot, BJH) match the

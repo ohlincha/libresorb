@@ -357,7 +357,7 @@ QJsonObject Sample::toJson() const {
     for (const QPointF& q : p0Readings) p0.append(QJsonArray{q.x(), q.y()});
     for (const QPointF& q : degasTrace) trace.append(QJsonArray{q.x(), q.y()});
     for (const LogEntry& e : log) lg.append(QJsonArray{iso(e.t), e.text});
-    return {{"format", "libresorb-sample-1"},
+    QJsonObject o{{"format", "libresorb-sample-1"},
             {"id", id},
             {"name", name},
             {"owner", owner},
@@ -379,6 +379,8 @@ QJsonObject Sample::toJson() const {
                                      {"points", pts}}},
             {"report", report.toJson()},
             {"log", lg}};
+    if (!uncertain.isEmpty()) o["points_uncertain"] = uncertain;
+    return o;
 }
 
 Sample Sample::fromJson(const QJsonObject& o) {
@@ -412,6 +414,7 @@ Sample Sample::fromJson(const QJsonObject& o) {
     s.start = fromIso(a["start"]);
     s.end = fromIso(a["end"]);
     s.instrument = a["instrument"].toString();
+    s.uncertain = o["points_uncertain"].toString();
     s.warmFs = num(a, "free_space_warm_cm3", NAN);
     s.coldFs = num(a, "free_space_cold_cm3", NAN);
     for (const QJsonValue& v : a["p0_min_mmHg"].toArray()) {

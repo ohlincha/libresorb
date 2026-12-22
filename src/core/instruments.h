@@ -31,6 +31,7 @@ struct PortState {
     bool canSkip = false;       // a wait that Skip wait may end now
     bool canFinish = false;     // Finish now may end the isotherm here (points measured, driver supports it)
     bool paused = false;
+    QString uncertain;          // the points may not be this sample's: why (see Analyser::confirmRun); empty: they are
     bool elsewhere = false;     // an analysis on this port that LibreSorb does not follow (started by other software)
     bool busy() const { return phase != Phase::Idle && phase != Phase::Done && phase != Phase::Stopped; }
 };
@@ -65,6 +66,13 @@ public:
     // a run on the real instrument that LibreSorb was not connected to (program closed, cable pulled): take it up
     // again; the points it already has are not fetched again
     virtual void adopt(int port, const Sample& sample) { Q_UNUSED(port); Q_UNUSED(sample); }
+    // the operator's answer for a run taken up again that may be somebody else's (PortState::uncertain): it is the
+    // samples' own (true), or not (false: LibreSorb leaves it to the program that started it)
+    virtual bool confirmRun(bool own, QString* error) {
+        Q_UNUSED(own);
+        if (error) *error = "There is no analysis in doubt.";
+        return false;
+    }
     virtual bool skip(int port, QString* error) = 0;
     virtual bool stop(int port, QString* error) = 0;
     virtual bool clear(int port, QString* error) = 0;   // a finished or stopped port becomes free
@@ -79,6 +87,7 @@ signals:
     void pointMeasured(int port, const sorb::Point& p);
     void p0Measured(int port, double minutes, double p0);
     void freeSpace(int port, double warm, double cold);
+    void uncertain(int port, const QString& why);   // the points from now on may not be the sample's; empty: they are
     void step(int port, const QString& text);
     void finished(int port, bool complete, const QString& text);
     void message(const QString& text, bool error);   // for the session log

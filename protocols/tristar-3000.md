@@ -53,6 +53,19 @@ first 1024 bytes; the following parts carry the rest.
    changes while connected, at the next status that shows the instrument idle (never during a run).
 5. Channel 1, type `00`, polled: the status (answer `64`, 276 bytes), below.
 
+### Whose run it is
+
+Another program may have ended LibreSorb's run and started its own while LibreSorb was closed or the link was down.
+Nothing the instrument sends names the run or the sample; the port, the method's table and the free space can be the
+same. What tells runs apart, and what LibreSorb does at the first status of a run after each new link:
+
+1. The start by the instrument's count (offset 108) against the start in the sample's record. The same within 60 s
+   (plus 0.05 % of the time gone): the sample's own run, running or finished, with or without points.
+2. Otherwise another run, or the PC's clock was changed in between. Points held: the last one is read again (`1E`);
+   the same pressure and gas dosed is the same run, others another run (closed as ended, nothing fetched).
+3. No point held: it cannot be decided. The points are fetched and saved, marked as uncertain, and `11` is not sent until
+   the operator answers *Whose points?*.
+
 A reconnection repeats 1, 2 and 4. A lost link never ends a run: the analysis goes on in the instrument and its points
 are fetched when the link is back.
 
@@ -61,6 +74,7 @@ are fetched when the link is back.
 | Offset | What |
 |---|---|
 | 100 | run state: 0 idle, 1 running, 3 terminating, 4 finished (waits for the PC's `11`, then 0) |
+| 108 | u32 seconds since the last start (`10`). It goes on through suspend, skip, cancel, a restart of the PC's program and a pulled cable, and after the end and the sign-off, until the next start sets it to 0. In the recordings of 10 and 11 December 2026 (10 starts) it agrees with the PC's clock at the start to within 2 s (5 s right after a link reset); over 22 h the two clocks drifted 17 s apart. Not seen: the instrument switched off and on during a run |
 | 124 | u16 log count |
 | 126 + 40·k | port k (0–2), 40 bytes: state (3 running, 4 finished, 0 idle, cancelled, or ended while other ports go on), phase (low nibble `E` isotherm, `C` terminating; bit `10` once P0 is measured: `12`, `1E`, `1C`), step (21–31 evacuation, 18 end of evacuation, 27 leak test). A port that ends while others go on: state 0 with phase `1C` when it finished, phase 0 when it was cancelled |
 | 264 + 4·k | u16 points measured on port k; +2 the adsorption points |
@@ -90,7 +104,7 @@ and C the gas's non-ideality.
 | `20 <mask> 00` | suspend |
 | `21 <mask> 00` | resume |
 | `22 <mask> 00` | cancel; nothing else is sent (no valve commands) |
-| `11` | sign-off once the status shows 4 (finished): the run state returns to 0. LibreSorb sends it only for a run it started or took up again, once all its points are fetched and saved; again after 20 s if the status still shows 4 |
+| `11` | sign-off once the status shows 4 (finished): the run state returns to 0. LibreSorb sends it only for a run known to be its own (*Whose run it is*, above) or confirmed by the operator, once all its points are fetched and saved; again after 20 s if the status still shows 4 |
 
 `<mask>`: 1, 2, 4 for ports 1–3. All ports of a run start together with one `0F` + `10`; no port can join a running
 analysis.

@@ -1066,12 +1066,41 @@ QWidget* MainWindow::buildAnalysis() {
     stop->setObjectName("stop");
     stop->setToolTip("Ends the analysis; the points measured so far are kept.");
     connect(stop, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, "Stop analysis", QStringLiteral("Stop the analysis on port %1? The points measured so far are kept.").arg(m_port + 1)) != QMessageBox::Yes)
+        if (QMessageBox::question(this, "Stop analysis", 
+                                  (m_anWhose->isVisible() ? QStringLiteral("This may be somebody else's analysis. ") : QString()) +
+                                      QStringLiteral("Stop the analysis on port %1? The points measured so far are kept.").arg(m_port + 1)) != QMessageBox::Yes)
             return;
         QString e;
         if (!m_session->stopAnalysis(m_port + 1, &e)) QMessageBox::warning(this, "Stop", e);
     });
     runButtons->addWidget(stop, 1, 1);
+    m_anWhose = new QPushButton("Whose points?");   // only for a run taken up again that may be somebody else's
+    m_anWhose->setObjectName("whosePoints");
+    m_anWhose->hide();
+    connect(m_anWhose, &QPushButton::clicked, this, [this] {
+        const Analyser* a = m_session->analyser();
+        if (!a) return;
+        const AnalyserState st = a->state();
+        QStringList names;
+        for (const PortState& p : st.ports)
+            if (!p.uncertain.isEmpty()) names << p.sampleName;
+        if (names.isEmpty()) return;
+        const QString which = names.join(" and ");
+        QMessageBox q(QMessageBox::Question, "Whose points?",
+                      st.ports[m_port].uncertain + QStringLiteral(".\n\nFrom %1: the points are kept and the TriStar is freed at the end.\n"
+                                                                  "Not from %1: the points are removed here and stay in the TriStar for the "
+                                                                  "program that started the analysis.").arg(which), QMessageBox::NoButton, this);
+        q.setTextFormat(Qt::PlainText);
+        auto* own = q.addButton("From " + which, QMessageBox::AcceptRole);
+        auto* other = q.addButton("Not from " + which, QMessageBox::DestructiveRole);
+        q.setDefaultButton(q.addButton(QMessageBox::Cancel));
+        q.exec();
+        if (q.clickedButton() != own && q.clickedButton() != other) return;
+        QString e;
+        if (!m_session->confirmRun(q.clickedButton() == own, &e)) QMessageBox::warning(this, "Whose points?", e);
+        refresh();
+    });
+    runButtons->addWidget(m_anWhose, 2, 0, 1, 2);
     m_anPage->addWidget(run);
     auto* done = new QWidget;
     auto* dv = new QVBoxLayout(done);
@@ -1768,7 +1797,8 @@ void MainWindow::refreshAnalysis() {
         const PortState& p = st.ports[i];
         const bool show = !p.sampleName.isEmpty() && p.phase != Phase::Idle;
         m_ptTitle[i]->setText(show ? QStringLiteral("%1 · %2").arg(i + 1).arg(p.sampleName) : QString::number(i + 1));
-        if (p.phase == Phase::Adsorption || p.phase == Phase::Desorption)
+        if (!p.uncertain.isEmpty()) setBadge(m_ptBadge[i], "Whose points?", "stop");
+        else if (p.phase == Phase::Adsorption || p.phase == Phase::Desorption)
             setBadge(m_ptBadge[i], QStringLiteral("Point %1 of %2").arg(p.point).arg(p.total), "now");
         else if (p.busy()) setBadge(m_ptBadge[i], phaseText(p.phase), "now");
         else if (m_ready.contains(i + 1)) setBadge(m_ptBadge[i], "Loaded", "now");
@@ -1896,6 +1926,9 @@ void MainWindow::refreshAnalysis() {
                                  .arg(smp.method.name)
                                  .arg(smp.mass(), 0, 'f', 4)
                                  .arg(smp.method.pointsSummary(), smp.start.toString("HH:mm"), minutesText(p.minutesLeft)));
+        if (!p.uncertain.isEmpty())
+            m_anRunInfo->setText(p.uncertain + ". Choose Whose points?; the TriStar keeps them until then.");
+        m_anWhose->setVisible(!p.uncertain.isEmpty());
         // "Step 34 of 91: settling at P/P₀ 0.20 · 35 s", "Step 1 of 91: evacuating · 2 min 40 s left"
         auto secs = [](double v) {
             const int t = int(std::round(v));
@@ -2003,7 +2036,7 @@ void MainWindow::refreshResultsList() {
             continue;
         const QString when = (s.end.isValid() ? s.end : s.start.isValid() ? s.start : s.created).toString("d MMM yyyy");
         auto* it = new QListWidgetItem(QStringLiteral("%1\n%2 · %3%4")
-                                           .arg(s.name, statusText(s.status), when,
+                                           .arg(s.name, statusText(s.status) + (s.uncertain.isEmpty() ? QString() : QStringLiteral(", points uncertain")), when,
                                                 m_everyone->isChecked() ? " · " + s.owner : QString()),
                                        m_results);
         it->setData(Qt::UserRole, s.id);

@@ -3,6 +3,7 @@
 #include "core/smartprep.h"
 #include "core/tristar.h"
 #include "core/commands.h"
+#include "core/report.h"
 #include "core/session.h"
 #include "core/smp.h"
 
@@ -91,6 +92,7 @@ public:
     bool answer = true;
     int step = 0;                    // port 1's step number
     int run = 0;                     // status byte 100
+    QDateTime started = QDateTime::currentDateTime();   // the last start (10): the status counts the seconds since
     int state[3] = {0, 0, 0};
     struct Pt { float p, q; quint32 min; };
     QVector<Pt> pts[3];
@@ -160,6 +162,7 @@ public:
             st.servo = 0;
             st.step = step;
             st.run = run;
+            st.seconds = quint32(started.secsTo(QDateTime::currentDateTime()));
             st.logCount = int(log.size());
             for (int i = 0; i < 3; ++i) {
                 st.ports[i].state = state[i];
@@ -177,6 +180,7 @@ public:
         } else if (t == 0x10) {
             auto go = [this] {
                 run = 1;
+                started = QDateTime::currentDateTime();
                 for (int p : cmd::scriptPorts(conditions)) state[p - 1] = 3;
             };
             if (startDelay) QTimer::singleShot(startDelay, this, go);
@@ -313,6 +317,65 @@ class TestReconnect : public QObject {
     }
     QVector<Rig> m_rigs;   // not yet torn down (a failed check leaves the test early)
     static int count(const QVector<QByteArray>& v, const QByteArray& m) { return int(std::count(v.begin(), v.end(), m)); }
+    // A record of a run left by a closed LibreSorb, in a data folder of its own, and LibreSorb opened again
+    struct Left {
+        QTemporaryDir root;
+        QVector<Sample> s;
+        QScopedPointer<Session> ses;
+        QScopedPointer<QSignalSpy> said;
+        Sample now(int i = 0) const {
+            Sample x;
+            ses->findSample(s[i].id, &x);
+            return x;
+        }
+    };
+    void left(Left& l, const QDateTime& start, int points = 0, const QVector<int>& ports = {1}) {
+        for (int port : ports) {
+            Sample s;
+            s.id = QStringLiteral("2612-%1").arg(port, 3, 10, QChar('0')), s.name = QStringLiteral("alumina %1").arg(port);
+            s.ownerSlug = "guest", s.massBefore = 0.2, s.method = twoPoints();
+            s.port = port, s.status = Status::Analysing, s.instrument = "TriStar 3000", s.start = start;
+            for (int k = 0; k < points; ++k) {
+                Point p;
+                p.p = 75.123f + 75 * k, p.dosed = 3.1f + 0.5f * k, p.t = 40 + 15 * k;
+                s.points << p;
+            }
+            const QString dir = samplesDir(l.root.path(), s.ownerSlug);
+            QDir().mkpath(dir);
+            s.path = dir + "/" + s.id + ".json";
+            QVERIFY(s.save());
+            l.s << s;
+        }
+    }
+    void reopen(Left& l) {
+        l.said.reset();
+        l.ses.reset();   // closed
+        l.ses.reset(new Session(l.root.path()));
+        l.ses->setControl(true);
+        l.said.reset(new QSignalSpy(l.ses.data(), &Session::message));
+        QString e;
+        l.ses->connectInstruments(m_dir.filePath("a"), "", &e);
+    }
+    static bool said(const Left& l, const QString& text) {
+        for (const auto& m : *l.said)
+            if (m.at(0).toString().contains(text)) return true;
+        return false;
+    }
+    struct Dev {   // the fake instrument on its cable, for a Session
+        TestReconnect* t;
+        QProcess* cable;
+        FakeTriStar tri;
+        explicit Dev(TestReconnect* t) : t(t), cable(t->cable()), tri(t->m_dir.filePath("b")) { tri.open(); }
+        ~Dev() {
+            tri.port.close();
+            pull(cable);
+        }
+        void measured(int port, int n) {   // the points as left() records them
+            for (int k = int(tri.pts[port - 1].size()); k < n; ++k) tri.pts[port - 1] << FakeTriStar::Pt{75.123f + 75 * k, 3.1f + 0.5f * k, quint32(40 + 15 * k)};
+        }
+        bool signedOff() const { return tri.received.contains(QByteArray(1, 0x11)); }
+    };
+
 private slots:
     void cleanup() {
         while (!m_rigs.isEmpty()) {
@@ -641,6 +704,7 @@ private slots:
         r.dev->pts[0] << FakeTriStar::Pt{75.0f, 3.0f, 40};
         Sample s;
         s.id = "s1", s.name = "alumina", s.massBefore = 0.2, s.method = twoPoints();
+        s.start = r.dev->started;
         QSignalSpy points(r.a, &Analyser::pointMeasured);
         QString e;
         QVERIFY2(r.a->open(&e), qPrintable(e));
@@ -686,6 +750,7 @@ private slots:
         q.dev->state[1] = 3;
         Sample s1, s2;
         s1.id = "s1", s1.name = "one", s1.massBefore = 0.2, s1.method = twoPoints();
+        s1.start = q.dev->started;
         s2 = s1;
         s2.id = "s2", s2.name = "two";
         s2.note("Paused");
@@ -699,6 +764,173 @@ private slots:
         QTest::qWait(1500);
         QCOMPARE(ended2.count(), 1);
         done(q);
+    }
+
+    // LibreSorb closed before the first point; the run goes on (also finished meanwhile): taken up by its start time,
+    // all points fetched, signed off
+    void ownRunTakenUp_data() {
+        QTest::addColumn<int>("run");
+        QTest::addColumn<int>("held");
+        QTest::addColumn<int>("clock");   // s: the PC's clock moved meanwhile
+        QTest::newRow("running, no point held") << 1 << 0 << 0;
+        QTest::newRow("finished, no point held") << 4 << 0 << 0;
+        QTest::newRow("a point held") << 1 << 1 << 0;
+        QTest::newRow("the clocks 20 s apart after 10 h") << 4 << 0 << 20;
+        QTest::newRow("the PC's clock put right by 13 min, a point held") << 1 << 1 << 780;
+        QTest::newRow("the PC's clock put back an hour, all points held") << 4 << 2 << -3600;
+    }
+    void ownRunTakenUp() {
+        QFETCH(int, run);
+        QFETCH(int, held);
+        QFETCH(int, clock);
+        Dev d(this);
+        d.tri.run = run;
+        d.tri.state[0] = run == 4 ? 4 : 3;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-36000);
+        d.measured(1, 2);
+        Left l;
+        left(l, d.tri.started.addSecs(-clock), held);
+        reopen(l);
+        QTRY_COMPARE_WITH_TIMEOUT(int(l.now().points.size()), 2, 10000);
+        if (run == 1) {
+            QTest::qWait(1200);
+            QVERIFY(l.ses->analyser()->state().ports[0].busy());
+            QVERIFY(!d.signedOff());
+            d.tri.finishAll();
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(d.tri.run, 0, 8000);
+        QVERIFY(d.signedOff());
+        QCOMPARE(l.now().status, Status::Complete);
+        QVERIFY(l.now().uncertain.isEmpty());
+        QCOMPARE(l.now().points.size(), 2);
+    }
+
+    // The reported fault: closed before the first point, another program ended the run and started its own. Its points
+    // are kept but marked, never signed off by itself (also after LibreSorb is opened once more), the user is told
+    void foreignRunIsNotTakenForOurs_data() {
+        QTest::addColumn<int>("run");
+        QTest::addColumn<QString>("then");
+        for (int run : {1, 4})
+            for (const char* then : {"own", "other", "ended"}) QTest::addRow("%d %s", run, then) << run << QString(then);
+    }
+    void foreignRunIsNotTakenForOurs() {
+        QFETCH(int, run);
+        QFETCH(QString, then);
+        Dev d(this);
+        d.tri.run = run;
+        d.tri.state[0] = run == 4 ? 4 : 3;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        d.measured(1, 1);
+        Left l;
+        left(l, d.tri.started.addSecs(-300));   // five minutes before the other
+        for (int k = 0; k < 2; ++k) {
+            reopen(l);
+            QTRY_COMPARE_WITH_TIMEOUT(int(l.now().points.size()), 1, 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(!l.ses->analyser()->state().ports[0].uncertain.isEmpty(), 5000);
+            QTRY_VERIFY(said(l, "Choose Whose points?"));
+        }
+        d.measured(1, 2);
+        d.tri.finishAll();
+        d.tri.state[0] = 4;
+        QTRY_COMPARE_WITH_TIMEOUT(int(l.now().points.size()), 2, 8000);
+        QTest::qWait(2500);
+        QVERIFY(!d.signedOff());
+        QCOMPARE(d.tri.run, 4);
+        QVERIFY(l.now().uncertain.contains("alumina 1"));
+        QVERIFY(computeReport(l.now()).assessment.value(0).text.contains("Do not report these points"));
+        QString e;
+        Sample next = l.ses->newSample("silica");
+        next.massBefore = 0.1, next.method = twoPoints();
+        QVERIFY(!l.ses->startAnalysis(next, 2, &e));   // the instrument still holds the other's points
+        if (then == "own") {
+            QVERIFY2(l.ses->confirmRun(true, &e), qPrintable(e));
+            QTRY_COMPARE_WITH_TIMEOUT(d.tri.run, 0, 8000);
+            QVERIFY(d.signedOff());
+            QCOMPARE(l.now().status, Status::Complete);
+            QVERIFY(l.now().uncertain.isEmpty());
+            QCOMPARE(l.now().points.size(), 2);
+        } else if (then == "other") {
+            QVERIFY2(l.ses->confirmRun(false, &e), qPrintable(e));
+            QTest::qWait(2500);
+            QVERIFY(!d.signedOff());
+            QCOMPARE(l.now().status, Status::Stopped);
+            QCOMPARE(l.now().points.size(), 0);   // can be measured again
+            QVERIFY(l.now().uncertain.isEmpty());
+            QVERIFY(!l.ses->confirmRun(false, &e));
+        } else {   // signed off by the program that started it
+            d.tri.run = 0, d.tri.state[0] = 0, d.tri.pts[0].clear();
+            QTRY_COMPARE_WITH_TIMEOUT(l.now().status, Status::Stopped, 8000);
+            QCOMPARE(l.now().points.size(), 2);
+            QVERIFY(!l.now().uncertain.isEmpty());
+            QVERIFY(!d.signedOff());
+        }
+    }
+
+    // Points held from the own run, and the other run already has more: the last one held is read again and differs, so
+    // nothing of the other run is taken and it is not signed off
+    void foreignRunWithMorePoints() {
+        Dev d(this);
+        d.tri.run = 4;
+        d.tri.state[0] = 4;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        d.tri.pts[0] << FakeTriStar::Pt{75.4f, 3.0f, 41} << FakeTriStar::Pt{149.9f, 3.6f, 55};
+        Left l;
+        left(l, d.tri.started.addSecs(-7200), 1);
+        reopen(l);
+        QTRY_COMPARE_WITH_TIMEOUT(l.now().status, Status::Stopped, 10000);
+        QTest::qWait(2000);
+        QCOMPARE(l.now().points.size(), 1);
+        QVERIFY(l.now().uncertain.isEmpty());
+        QVERIFY(!d.signedOff());
+        QVERIFY(l.ses->analyser()->state().ports[0].elsewhere);
+    }
+
+    // Records of two runs: the one that started when the instrument's did is followed, the older one is closed
+    void recordsOfTwoRuns() {
+        Dev d(this);
+        d.tri.run = 1;
+        d.tri.state[0] = d.tri.state[1] = 3;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        d.measured(1, 1);
+        d.measured(2, 1);
+        Left l;
+        left(l, d.tri.started.addSecs(-7200), 0, {1});
+        left(l, d.tri.started, 0, {2});
+        reopen(l);
+        QTRY_COMPARE_WITH_TIMEOUT(int(l.now(1).points.size()), 1, 10000);
+        QCOMPARE(l.now(0).status, Status::Stopped);
+        QCOMPARE(l.now(0).points.size(), 0);
+        QCOMPARE(l.now(1).status, Status::Analysing);
+        QVERIFY(l.now(1).uncertain.isEmpty());
+    }
+
+    // The link lost for a while, LibreSorb open: the run is checked again when it is back
+    void foreignRunAfterALostLink() {
+        Rig r = rig();
+        QString e;
+        QVERIFY2(r.a->open(&e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->calibration, testCalibration(), 8000);
+        QTest::qWait(1200);
+        Sample s;
+        s.id = "s1", s.name = "alumina", s.massBefore = 0.2, s.method = twoPoints();
+        QVERIFY2(r.a->startPorts({{1, s}}, &e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->run, 1, 5000);
+        r.dev->answer = false;
+        QTRY_VERIFY_WITH_TIMEOUT(!r.a->state().connected, 12000);
+        r.dev->answer = true;                          // the same run: nothing in doubt
+        QTRY_VERIFY_WITH_TIMEOUT(r.a->state().connected, 15000);
+        QTest::qWait(1500);
+        QVERIFY(r.a->state().ports[0].busy() && r.a->state().ports[0].uncertain.isEmpty());
+        r.dev->answer = false;
+        QTRY_VERIFY_WITH_TIMEOUT(!r.a->state().connected, 12000);
+        r.dev->started = QDateTime::currentDateTime().addSecs(-600);   // not the start LibreSorb sent
+        r.dev->pts[0] << FakeTriStar::Pt{75.0f, 3.0f, 40};
+        r.dev->finishAll();
+        r.dev->answer = true;
+        QTRY_VERIFY_WITH_TIMEOUT(!r.a->state().ports[0].uncertain.isEmpty(), 15000);
+        QTest::qWait(2000);
+        QCOMPARE(r.dev->run, 4);
+        done(r);
     }
 
     // Measured free space on two ports: read back only once a port is on its isotherm (a log entry is not enough);

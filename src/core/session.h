@@ -76,6 +76,9 @@ public:
     bool finishAnalysis(int port, QString* error);
     bool pauseAnalysis(int port, QString* error);
     bool resumeAnalysis(int port, QString* error);
+    // the analyser's run, taken up again, may be somebody else's (PortState::uncertain). own: the points are the
+    // samples'; otherwise the points received are removed from them again (the instrument still has them)
+    bool confirmRun(bool own, QString* error);
     // the sample on a port or station (running or finished there), or empty
     QString sampleOnPort(int port) const { return m_portSample.value(port); }
     QString sampleOnStation(int station) const { return m_stationSample.value(station); }
@@ -96,6 +99,7 @@ private:
     void onPoint(int port, const Point& p);
     void onP0(int port, double minutes, double p0);
     void onFreeSpace(int port, double warm, double cold);
+    void onUncertain(int port, const QString& why);
     void onStep(int port, const QString& text);
     void onAnalysisFinished(int port, bool complete, const QString& text);
     void onTemperature(int station, double minutes, double temp);

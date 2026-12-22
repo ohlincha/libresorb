@@ -92,6 +92,7 @@ bool Session::connectInstruments(const QString& aPort, const QString& dPort, QSt
         connect(m_analyser, &Analyser::pointMeasured, this, &Session::onPoint);
         connect(m_analyser, &Analyser::p0Measured, this, &Session::onP0);
         connect(m_analyser, &Analyser::freeSpace, this, &Session::onFreeSpace);
+        connect(m_analyser, &Analyser::uncertain, this, &Session::onUncertain);
         connect(m_analyser, &Analyser::step, this, &Session::onStep);
         connect(m_analyser, &Analyser::finished, this, &Session::onAnalysisFinished);
         connect(m_analyser, &Analyser::message, this, [this](const QString& t, bool err) {
@@ -488,6 +489,7 @@ bool Session::startAnalyses(const QVector<QPair<Sample*, int>>& runs, QString* e
         s.end = {};
         s.points.clear();
         s.p0Readings.clear();
+        s.uncertain.clear();
         s.instrument = m_analyser->simulated() ? QStringLiteral("simulator") : m_analyser->state().model;
         s.note(QStringLiteral("Analysis started on port %1: %2, %3").arg(port).arg(s.method.name, s.method.pointsSummary()));
         m_live[s.id] = s;
@@ -571,6 +573,42 @@ void Session::onFreeSpace(int port, double warm, double cold) {
     s->warmFs = warm;
     s->coldFs = cold;
     persist(s->id);
+}
+
+void Session::onUncertain(int port, const QString& why) {
+    Sample* s = live(m_portSample.value(port));
+    if (!s) return;
+    if (!why.isEmpty() && s->uncertain != why) s->note(why);
+    else if (why.isEmpty() && !s->uncertain.isEmpty()) s->note("The points are this sample's");
+    s->uncertain = why;
+    persist(s->id);
+    if (!why.isEmpty()) emit message(QStringLiteral("Port %1: %2. Choose Whose points?").arg(port).arg(why), true);
+}
+
+bool Session::confirmRun(bool own, QString* error) {
+    if (!m_analyser) {
+        if (error) *error = "No instrument connected.";
+        return false;
+    }
+    QVector<int> ports;
+    const AnalyserState st = m_analyser->state();
+    for (int i = 0; i < kPorts; ++i)
+        if (!st.ports[i].uncertain.isEmpty()) ports << i + 1;
+    if (!m_analyser->confirmRun(own, error)) return false;
+    QStringList names;
+    for (int port : ports) {
+        Sample s;
+        if (!findSample(m_portSample.value(port), &s)) continue;
+        names << s.name;
+        if (own) continue;
+        s.points.clear();
+        s.p0Readings.clear();
+        s.warmFs = s.coldFs = NAN;
+        s.uncertain.clear();
+        saveSample(s);
+    }
+    emit event({{"kind", "confirm_run"}, {"text", (own ? QStringLiteral("The TriStar's analysis is of ") : QStringLiteral("The TriStar's analysis is not of ")) + names.join(", ")}});
+    return true;
 }
 
 void Session::onStep(int port, const QString& text) {
