@@ -139,6 +139,7 @@ private:
     // header
     InstrumentMenu* m_instrument = nullptr;   // files only, the instruments, or the simulator
     QPushButton* m_connect = nullptr;
+    bool m_choosing = false;                  // a choice in the menu is being carried out
     Dot *m_tsDot = nullptr, *m_spDot = nullptr;
     QLabel *m_tsState = nullptr, *m_spState = nullptr, *m_sim = nullptr;
     QPushButton* m_userChip = nullptr;

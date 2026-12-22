@@ -53,6 +53,7 @@
 #include <QGridLayout>
 #include <QPushButton>
 #include <QRegularExpressionValidator>
+#include <QScopedValueRollback>
 #include <QSerialPortInfo>
 #include <QSet>
 #include <QSettings>
@@ -1562,7 +1563,7 @@ void MainWindow::refreshHeader() {
     // the menu shows what is connected (also a demonstration); a simulator that has gone is files only again
     const QString shown = connected ? (m_session->simulated() ? InstrumentMenu::simulatorKey() : kInstruments)
                           : m_instrument->simulator() ? InstrumentMenu::filesKey() : m_instrument->key();
-    if (shown != m_instrument->key()) m_instrument->select(shown);
+    if (!m_choosing && shown != m_instrument->key()) m_instrument->select(shown);   // (not while the question about runs is open)
     m_connect->setVisible(m_instrument->key() == kInstruments);   // files and the simulator have nothing to connect
     m_connect->setText(connected ? "Disconnect" : "Connect");
     for (Dot* dot : {m_tsDot, m_spDot}) dot->parentWidget()->setVisible(!m_instrument->filesOnly());
@@ -3305,6 +3306,7 @@ bool MainWindow::confirmEndRuns(const QString& what) {
 // The instrument menu: files only and the instruments just end the connection there is (Connect connects), the simulator
 // starts at once. Runs take hours, so the menu stays usable during one and asks first.
 bool MainWindow::onInstrumentChosen(const QString& to) {
+    const QScopedValueRollback<bool> choosing(m_choosing, true);
     if (!confirmEndRuns(to == InstrumentMenu::simulatorKey() ? QStringLiteral("Change to the simulator")
                         : to == InstrumentMenu::filesKey()   ? QStringLiteral("Change to files only")
                                                              : QStringLiteral("Leave the simulator")))

@@ -28,8 +28,8 @@ class TestWindow : public QObject {
     }
     static InstrumentMenu* menu(MainWindow& w) { return static_cast<InstrumentMenu*>(w.findChild<QComboBox*>("instrumentMenu")); }
     static QPushButton* connectButton(MainWindow& w) { return w.findChild<QPushButton*>("connectBtn"); }
-    static void answerNextQuestion(QMessageBox::StandardButton b) {
-        QTimer::singleShot(200, qApp, [b] {
+    static void answerNextQuestion(QMessageBox::StandardButton b, int ms = 200) {
+        QTimer::singleShot(ms, qApp, [b] {
             if (auto* q = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) q->button(b)->click();
         });
     }
@@ -67,9 +67,10 @@ private slots:
         menu(*w)->choose(InstrumentMenu::filesKey());   // a run in progress: asked, refused
         QVERIFY(menu(*w)->simulator());
         QVERIFY(w->session()->simulated());
-        answerNextQuestion(QMessageBox::Yes);
-        menu(*w)->choose(InstrumentMenu::filesKey());
-        QVERIFY(menu(*w)->filesOnly());
+        answerNextQuestion(QMessageBox::Yes, 1300);   // (the window refreshes twice meanwhile)
+        menu(*w)->choose("tristar-smartprep");
+        QCOMPARE(menu(*w)->key(), QString("tristar-smartprep"));
+        QVERIFY(connectButton(*w)->isVisible());
         QVERIFY(!w->session()->analyser() && !w->session()->degasser());
     }
 };
