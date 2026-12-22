@@ -408,6 +408,7 @@ QWidget* MainWindow::buildHeader() {
         if (!m_session->analyser() && !m_session->degasser()) return connectAsked();
         if (!confirmEndRuns("Disconnect")) return;
         m_session->disconnectInstruments();
+        m_connectError.clear();
         refresh();
     });
     l->addWidget(m_connect);
@@ -1564,9 +1565,15 @@ void MainWindow::refreshHeader() {
     const QString shown = connected ? (m_session->simulated() ? InstrumentMenu::simulatorKey() : kInstruments)
                           : m_instrument->simulator() ? InstrumentMenu::filesKey() : m_instrument->key();
     if (!m_choosing && shown != m_instrument->key()) m_instrument->select(shown);   // (not while the question about runs is open)
-    m_connect->setVisible(m_instrument->key() == kInstruments);   // files and the simulator have nothing to connect
+    m_connect->setVisible(shown == kInstruments);   // files and the simulator have nothing to connect
     m_connect->setText(connected ? "Disconnect" : "Connect");
-    for (Dot* dot : {m_tsDot, m_spDot}) dot->parentWidget()->setVisible(!m_instrument->filesOnly());
+    if (m_connect->property("connected").toBool() != connected) {
+        m_connect->setProperty("connected", connected);
+        m_connect->style()->unpolish(m_connect);
+        m_connect->style()->polish(m_connect);
+    }
+    for (QWidget* x : {static_cast<QWidget*>(m_instrument), static_cast<QWidget*>(m_connect)}) x->setEnabled(m_signedIn);   // (not on the sign-in page)
+    for (Dot* dot : {m_tsDot, m_spDot}) dot->parentWidget()->setVisible(shown != InstrumentMenu::filesKey());
     m_sim->setVisible(m_session->simulated());
     m_userChip->setVisible(m_signedIn && !m_session->userName().isEmpty());
     m_userChip->setText(m_session->isAdmin() ? QStringLiteral("Admin") : m_session->userName());
@@ -1920,7 +1927,8 @@ void MainWindow::refreshAnalysis() {
         m_anPause->setText(p.paused ? "Resume" : "Pause");
     }
     if (page == 0 && !viewing) m_anStart->setEnabled(a && a->canControl() && m_anSample->count() > 0);
-    m_anStart->setToolTip(a && !a->canControl() ? QStringLiteral("The instrument is connected for monitoring only.") : QString());
+    m_anStart->setToolTip(!a ? QStringLiteral("Choose the instruments or the simulator at the top left")
+                          : !a->canControl() ? QStringLiteral("The instrument is connected for monitoring only.") : QString());
 }
 
 void MainWindow::loadAnalysisMethods() {

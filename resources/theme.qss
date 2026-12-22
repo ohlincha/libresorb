@@ -212,5 +212,4 @@ QLabel#advice[level="no"] { color: {{muted}}; }
 QLabel#remaining { font-size: 24px; font-weight: 700; color: {{accent}}; padding: 4px 0; }
 QSplitter::handle { background: transparent; }
 QSplitter::handle:hover { background: {{accentSoft}}; }
-QFrame#pill:hover { border-color: {{accent}}; }
 QComboBox QAbstractItemView::item { min-height: 28px; padding: 0 6px; }
