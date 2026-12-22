@@ -48,6 +48,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     MainWindow(const QString& settingsFile, const QString& dataRoot, QWidget* parent = nullptr);
+    void takeUpRuns();   // at the start, not in a demo: connects when runs were left on the instruments
     ~MainWindow() override;
     sorb::Session* session() const { return m_session; }
     QVariant setting(const QString& key, const QVariant& def = QVariant()) const;
@@ -94,7 +95,6 @@ private:
     void onSignIn(const sorb::User& u, bool admin);
     void signOut(const QString& how);
     void detectInstruments();
-    void takeUpRuns();
     void openInstruments(const QString& tristar, const QString& smartprep);
     void connectInstruments();
     bool onInstrumentChosen(const QString& to);

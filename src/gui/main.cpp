@@ -102,6 +102,7 @@ int main(int argc, char** argv) {
     if (const QString scr = qEnvironmentVariable("LIBRE_SCREEN"); !scr.isEmpty())   // demonstrations: on this screen
         for (QScreen* sc : QGuiApplication::screens())
             if (sc->name() == scr) w.move(sc->availableGeometry().topLeft() + QPoint(40, 40));
+    if (!cl.isSet(demo)) w.takeUpRuns();   // a demo never opens a port
     const bool touring = cl.isSet(demo) && cl.isSet(tour);
     if (touring) {   // signed in and on the analysis before the window first appears (no sign-in page, no Degas view)
         w.setDemoFromStart(true);

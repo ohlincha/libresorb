@@ -257,7 +257,6 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     m_activity->setVisible(m_stack->currentIndex() == 1);
     m_signedIn = !signIn;
     detectInstruments();
-    takeUpRuns();
     showView(0);
     resize(1229, 660);
     refresh();
@@ -3265,8 +3264,8 @@ void MainWindow::detectInstruments() {
 // that no point is missed. The one case where starting connects.
 void MainWindow::takeUpRuns() {
     const QString a = m_settings->value("instruments/tristar").toString(), d = m_settings->value("instruments/smartprep").toString();
-    if ((a.isEmpty() && d.isEmpty()) || !m_session->runsToTakeUp()) return;
-    m_instrument->select(kInstruments);
+    if (!m_session->runsToTakeUp(!a.isEmpty(), !d.isEmpty())) return;
+    m_instrument->select(kInstruments, false);   // (the user's own choice stays for the next start)
     openInstruments(a, d);
 }
 

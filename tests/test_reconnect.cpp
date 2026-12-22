@@ -617,6 +617,27 @@ private slots:
         done(r);
     }
 
+    // A run taken up again at the start: no calibration is written during it, only once the instrument is idle
+    void triStarTakenUpWithoutCalibration() {
+        Rig r = rig();
+        r.dev->run = 1;
+        r.dev->state[0] = 3;
+        r.dev->pts[0] << FakeTriStar::Pt{75.0f, 3.0f, 40};
+        Sample s;
+        s.id = "s1", s.name = "alumina", s.massBefore = 0.2, s.method = twoPoints();
+        QSignalSpy points(r.a, &Analyser::pointMeasured);
+        QString e;
+        QVERIFY2(r.a->open(&e), qPrintable(e));
+        r.a->adopt(1, s);
+        QTRY_COMPARE_WITH_TIMEOUT(points.count(), 1, 8000);   // measured while LibreSorb was closed
+        QVERIFY(r.dev->calibration.isEmpty());
+        QVERIFY(r.a->pause(1, &e));                           // the run can still be controlled
+        r.dev->run = 0;
+        r.dev->state[0] = 0;
+        QTRY_COMPARE_WITH_TIMEOUT(r.dev->calibration, testCalibration(), 8000);
+        done(r);
+    }
+
     // Taken up again after a reconnection: a port with fewer points than the sample has runs someone else's analysis
     // (nothing fetched into the sample, no sign-off); a port cancelled while LibreSorb was away ends at once; a run
     // paused from LibreSorb comes back paused

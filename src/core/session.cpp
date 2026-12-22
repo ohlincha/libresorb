@@ -156,10 +156,10 @@ void Session::disconnectInstruments() {
     emit instrumentsChanged();
 }
 
-bool Session::runsToTakeUp() const {
+bool Session::runsToTakeUp(bool tristar, bool smartprep) const {
     for (const Sample& s : listSamples(m_root, {})) {
-        if (s.status == Status::Analysing && s.instrument != "simulator" && s.port >= 1 && s.port <= kPorts) return true;
-        if (s.status == Status::Degassing && !s.degasInstrument.isEmpty() && s.degasInstrument != "simulator" && s.station >= 1 &&
+        if (tristar && s.status == Status::Analysing && s.instrument != "simulator" && s.port >= 1 && s.port <= kPorts) return true;
+        if (smartprep && s.status == Status::Degassing && !s.degasInstrument.isEmpty() && s.degasInstrument != "simulator" && s.station >= 1 &&
             s.station <= kStations)
             return true;
     }

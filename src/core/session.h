@@ -33,7 +33,8 @@ public:
     // on; empty: none (monitoring works, runs cannot start). Returns false with the reason if it cannot be read.
     bool setCalibrationFile(const QString& path, QString* error = nullptr);
     void disconnectInstruments();
-    bool runsToTakeUp() const;   // runs left on the real instruments, with a record to go on with (nothing connected needed)
+    // runs left on the real instruments, with a record to go on with: on the TriStar, on the SmartPrep (nothing connected needed)
+    bool runsToTakeUp(bool tristar, bool smartprep) const;
     Analyser* analyser() const { return m_analyser; }
     Degasser* degasser() const { return m_degasser; }
     bool simulated() const;

@@ -28,6 +28,7 @@ class TestWindow : public QObject {
     MainWindow* window() { return window(ini(), m_dir.filePath("data")); }
     static MainWindow* window(const QString& ini, const QString& data) {
         auto* w = new MainWindow(ini, data);
+        w->takeUpRuns();   // as main does
         w->show();
         return w;
     }
@@ -96,14 +97,17 @@ private slots:
     void runsLeftOnTheInstrumentsAreTakenUp_data() {
         QTest::addColumn<QString>("instrument");
         QTest::addColumn<bool>("ports");
+        QTest::addColumn<bool>("degas");
         QTest::addColumn<bool>("connects");
-        QTest::newRow("a real run") << "TriStar 3000" << true << true;
-        QTest::newRow("a simulated run") << "simulator" << true << false;
-        QTest::newRow("no port known") << "TriStar 3000" << false << false;
+        QTest::newRow("a real run") << "TriStar 3000" << true << false << true;
+        QTest::newRow("a simulated run") << "simulator" << true << false << false;
+        QTest::newRow("no port known") << "TriStar 3000" << false << false << false;
+        QTest::newRow("a degas, the SmartPrep's port not known") << "SmartPrep" << true << true << false;
     }
     void runsLeftOnTheInstrumentsAreTakenUp() {
         QFETCH(QString, instrument);
         QFETCH(bool, ports);
+        QFETCH(bool, degas);
         QFETCH(bool, connects);
         const QString f = ini(), data = m_dir.filePath(QStringLiteral("runs%1").arg(m_n));
         // a port that is not there: the driver keeps trying it, nothing is sent
@@ -113,9 +117,9 @@ private slots:
             std::unique_ptr<MainWindow> w(window(f, data));
             QVERIFY(!w->session()->analyser());   // no run left: nothing connects
             Sample s = w->session()->newSample("SBA-15");
-            s.status = Status::Analysing;
-            s.instrument = instrument;
-            s.port = 2;
+            s.status = degas ? Status::Degassing : Status::Analysing;
+            (degas ? s.degasInstrument : s.instrument) = instrument;
+            (degas ? s.station : s.port) = 2;
             s.id = id = newSampleId(data);
             s.path = samplesDir(data, s.ownerSlug) + "/" + s.id + ".json";
             QDir().mkpath(samplesDir(data, s.ownerSlug));
@@ -128,6 +132,7 @@ private slots:
         QVERIFY(!w->session()->simulated());
         QCOMPARE(w->session()->sampleOnPort(2), id);
         QCOMPARE(connectButton(*w)->text(), QString("Disconnect"));
+        QVERIFY(!QSettings(f, QSettings::IniFormat).contains("gui/instrument_menu"));   // the user's choice is as it was
     }
 };
 
