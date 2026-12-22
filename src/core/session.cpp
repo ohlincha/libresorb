@@ -594,7 +594,7 @@ QVector<int> Session::inDoubtWith(int port) const {
     if (port < 1 || port > kPorts || st.ports[port - 1].uncertain.isEmpty() || !liveSample(m_portSample.value(port), &s)) return ports;
     for (int k = 1; k <= kPorts; ++k)
         if (!st.ports[k - 1].uncertain.isEmpty() && liveSample(m_portSample.value(k), &o) &&
-            (k == port || std::abs(s.start.secsTo(o.start)) <= 60))
+            (k == port || (s.start.isValid() && o.start.isValid() && std::abs(s.start.secsTo(o.start)) <= 60)))
             ports << k;
     return ports;
 }
@@ -621,7 +621,13 @@ bool Session::confirmRun(int port, bool own, QString* error) {
         s.p0Readings.clear();
         s.warmFs = s.coldFs = NAN;
         s.uncertain.clear();
-        saveSample(s);
+        if (Sample* l = live(id)) {   // its end could not be saved: saved without the points as soon as it can be
+            *l = s;
+            saveUnsaved();
+            emit sampleChanged(id);
+        } else {
+            saveSample(s);
+        }
     }
     emit event({{"kind", "confirm_run"}, {"text", (own ? QStringLiteral("The TriStar's analysis is of ") : QStringLiteral("The TriStar's analysis is not of ")) + names.join(", ")}});
     return true;

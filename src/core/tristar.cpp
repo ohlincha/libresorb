@@ -392,6 +392,8 @@ void SerialAnalyser::lostLink(const QString& note) {
     const bool was = m_st.connected;
     m_st.connected = false;
     m_st.note = note;
+    m_statusSeen = false;
+    m_verify = true;   // whose run it is when the link is back
     m_stage = Stage::Reset;
     m_tries = 0;
     m_lastSent = 0;
@@ -588,9 +590,26 @@ void SerialAnalyser::verifyRuns(qint64 now) {
     for (int i = 0; i < kPorts; ++i) {
         Run& r = m_run[i];
         if (!r.active) continue;
-        if (r.fetched > 0) r.whose = Run::Compare;
-        else doubt(i, now);
+        r.whose = r.fetched > 0 ? Run::Compare : Run::Pending;
     }
+    doubtPending(now);
+}
+
+void SerialAnalyser::doubtPending(qint64 now) {
+    for (const Run& r : m_run)
+        if (r.active && r.whose == Run::Compare) return;
+    for (int i = 0; i < kPorts; ++i)
+        if (m_run[i].active && m_run[i].whose == Run::Pending) doubt(i, now);
+}
+
+static bool together(qint64 a, qint64 b) { return a > 0 && b > 0 && std::abs(a - b) <= kSameStart; }
+
+void SerialAnalyser::replaced(int i) {
+    const qint64 started = m_run[i].startedAt;
+    for (int k = 0; k < kPorts; ++k)
+        if (k == i || (m_run[k].active && together(m_run[k].startedAt, started)))
+            finishRun(k + 1, false, QStringLiteral("The TriStar runs another analysis now: the run on port %1 ended "
+                                                   "earlier (%2 points received)").arg(k + 1).arg(m_run[k].fetched));
 }
 
 void SerialAnalyser::claim(int i, qint64 now) {
@@ -600,7 +619,7 @@ void SerialAnalyser::claim(int i, qint64 now) {
     for (int k = 0; k < kPorts; ++k) {
         Run& r = m_run[k];
         if (!r.active) continue;
-        if (k != i && std::abs(r.startedAt - started) > kSameStart) {   // all ports of a run start together
+        if (k != i && !together(r.startedAt, started)) {   // all ports of a run start together
             finishRun(k + 1, false, QStringLiteral("The run on port %1 ended earlier: the TriStar's analysis was started "
                                                    "later (%2 points received)").arg(k + 1).arg(r.fetched));
             continue;
@@ -637,7 +656,8 @@ bool SerialAnalyser::confirmRun(int port, bool own, QString* error) {
     } else {
         const qint64 started = m_run[port - 1].startedAt;
         for (int i = 0; i < kPorts; ++i)
-            if (m_run[i].active && m_run[i].whose == Run::Uncertain && std::abs(m_run[i].startedAt - started) <= kSameStart)
+            if (m_run[i].active && m_run[i].whose == Run::Uncertain &&
+                (i == port - 1 || together(m_run[i].startedAt, started)))
                 finishRun(i + 1, false, QStringLiteral("The TriStar's analysis on port %1 is not this sample's").arg(i + 1));
     }
     emit changed();
@@ -821,6 +841,8 @@ void SerialAnalyser::onFrame(const Frame& f) {
         m_ns = 0;
         m_nr = 30;
         m_tries = 0;
+        m_statusSeen = false;
+        m_verify = true;
         m_stage = Stage::Info;
         sendMessage(0, QByteArray(1, 0x04));
         return;
@@ -944,7 +966,7 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
     if (type == 0x70) {   // measured P0
         if (msg.size() >= 2 && answers(m_query, type, quint8(msg[1]))) m_query.clear();
         const P0Reply r = parseP0(msg);
-        if (r.ok && m_run[r.port - 1].active) {
+        if (r.ok && !m_verify && m_run[r.port - 1].active) {
             Run& run = m_run[r.port - 1];
             if (r.p0 > 100 && r.p0 < 2000 && std::isfinite(r.p0)) {
                 run.p0At = QDateTime::currentMSecsSinceEpoch();
@@ -966,6 +988,7 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
         if (answers(m_query, type, quint8(msg[1]))) m_query.clear();
         const int i = quint8(msg[1]);
         const double warm = f32(msg, 2), cold = f32(msg, 8);
+        if (m_verify) return;
         if (i >= 0 && i < kPorts && m_run[i].active && !(warm > 0 && cold > 0 && std::isfinite(warm) && std::isfinite(cold))) {
             if (!m_run[i].fsRetryAt) emit step(i + 1, "The free space read back is not usable yet: asked again");
             m_run[i].fsRetryAt = QDateTime::currentMSecsSinceEpoch() + 5000;
@@ -997,9 +1020,8 @@ void SerialAnalyser::onStatus(const Status& s) {
     for (int i = 0; i < kPorts; ++i)
         if (m_run[i].active && s.run != 0 && s.ports[i].points < m_run[i].fetched) {
             m_ownRun = false;
-            m_verify = true;   // the other ports' records: each by its own start
-            finishRun(i + 1, false, QStringLiteral("The TriStar runs another analysis now: the run on port %1 ended "
-                                                   "earlier (%2 points received)").arg(i + 1).arg(m_run[i].fetched));
+            m_verify = true;   // records of another start: each by its own
+            replaced(i);
         }
     if (m_verify && s.run != 0) {
         m_verify = false;
@@ -1029,14 +1051,15 @@ void SerialAnalyser::onStatus(const Status& s) {
         p.stepIndex = -1;
         p.canSkip = ps.state == 3;
         QString t;
-        if (ps.state == 3) {
+        if (r.whose == Run::Uncertain && s.run == 4) {
+            t = "Finished: choose Whose points?";
+        } else if (ps.state == 3) {
             if (isotherm)
                 t = QStringLiteral("%1: point %2 of %3 (P/P₀ %4)").arg(phaseText(p.phase)).arg(ps.points + 1).arg(p.total).arg(p.target, 0, 'f', 3);
             else
                 t = QStringLiteral("%1 (instrument step %2)").arg(phaseText(p.phase)).arg(ps.step);
         } else if (ps.state == 4) {
-            t = r.whose == Run::Uncertain && s.run == 4 ? QStringLiteral("Finished: choose Whose points?")
-                                                        : QStringLiteral("Finishing: the instrument evacuates and backfills");
+            t = "Finishing: the instrument evacuates and backfills";
         } else if (r.seen) {
             t = "Stopped on the instrument";
         } else {
@@ -1117,19 +1140,20 @@ void SerialAnalyser::onStatus(const Status& s) {
 // One read-back at a time, as the manufacturer's software: free space before the points that need it, then the
 // points, then the log entries
 void SerialAnalyser::nextQuery() {
-    if (!m_query.isEmpty() || m_stage != Stage::Poll || !m_statusSeen) return;
+    if (!m_query.isEmpty() || m_stage != Stage::Poll || !m_statusSeen || m_verify) return;
     QByteArray q;
+    for (int i = 0; i < kPorts && q.isEmpty(); ++i) {   // the last point held, once more: before anything else is read
+        const Run& r = m_run[i];
+        if (!r.active || r.whose != Run::Compare || m_last.ports[i].points < r.fetched) continue;
+        q = QByteArray(4, 0);
+        q[0] = 0x1E;
+        q[1] = char(i);
+        qToLittleEndian(quint16(r.fetched - 1), q.data() + 2);
+    }
     for (int i = 0; i < kPorts && q.isEmpty(); ++i) {
         const Run& r = m_run[i];
         if (!r.active) continue;
-        if (r.whose == Run::Compare) {   // the last point held, once more; nothing else before the answer
-            if (m_last.ports[i].points < r.fetched) continue;
-            q = QByteArray(4, 0);
-            q[0] = 0x1E;
-            q[1] = char(i);
-            qToLittleEndian(quint16(r.fetched - 1), q.data() + 2);
-            continue;
-        }
+        if (r.whose == Run::Compare || r.whose == Run::Pending) continue;
         const bool needFs = r.method.freeSpace == "measured" && std::isnan(r.cold);
         // asked once the port is on its isotherm (all its free space measured) or has points: the instrument's log
         // entry "free space measured" comes per measurement, not per port, and an earlier answer can be stale
@@ -1187,16 +1211,16 @@ void SerialAnalyser::onPoint(const PointReply& rp) {
         const auto same = [](double held, double read) { return std::isnan(held) || std::abs(held - read) <= 1e-6 * std::abs(held); };
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         if (!std::isfinite(r.lastP) || !same(r.lastP, rp.p) || !same(r.lastDosed, rp.dosed))
-            finishRun(rp.port, false, QStringLiteral("The TriStar runs another analysis now: the run on port %1 ended "
-                                                     "earlier (%2 points received)").arg(rp.port).arg(r.fetched));
+            replaced(i);
         else if (r.wasUncertain)
             doubt(i, now);
         else
             claim(i, now);
+        doubtPending(now);
         emit changed();
         return;
     }
-    if (!r.active || r.whose == Run::Compare || rp.index != r.fetched) return;
+    if (!r.active || r.whose == Run::Compare || r.whose == Run::Pending || rp.index != r.fetched) return;
     ++r.fetched;
     r.lastP = rp.p;
     r.lastDosed = rp.dosed;

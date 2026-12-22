@@ -188,7 +188,8 @@ private:
     struct Run {
         bool active = false, seen = false, cancelled = false;
         bool adopted = false;        // taken up again after a reconnection (not started in this connection)
-        enum { Own, Compare, Uncertain } whose = Own;   // Compare: the last point held is being read again
+        enum { Own, Compare, Pending, Uncertain } whose = Own;   // Compare: the last point held is being read again;
+                                                                 // Pending: another port's comparison comes first
         QString doubt;               // Uncertain: why, as shown
         bool wasUncertain = false;   // the points held were uncertain already: they prove nothing
         double lastP = NAN, lastDosed = NAN;   // the last point held
@@ -218,6 +219,8 @@ private:
     qint64 m_ownStart = 0;           // when the run of m_ownRun started (ms)
     bool startedThen(qint64 at, qint64 now) const;   // the instrument's last start was at that time
     void verifyRuns(qint64 now);
+    void replaced(int i);           // port i's run, and those started with it, ended: the instrument runs another
+    void doubtPending(qint64 now);  // once no comparison is left
     void claim(int i, qint64 now);   // port i's run is the instrument's: so are those started with it, and no others
     void doubt(int i, qint64 now);
     bool m_ownRun = false;           // the instrument's run is one LibreSorb started or took up (11 is ours to send)

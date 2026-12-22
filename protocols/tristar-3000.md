@@ -66,6 +66,8 @@ same. What tells runs apart, and what LibreSorb does at the first status of a ru
 3. No such point held: it cannot be decided. The points are fetched and saved, marked as uncertain, and `11` is not sent until
    the operator answers *Whose points?*.
 
+All ports of a run start together, so what is found for one port holds for the records started with it.
+
 A reconnection repeats 1, 2 and 4. A lost link never ends a run: the analysis goes on in the instrument and its points
 are fetched when the link is back.
 

@@ -930,6 +930,40 @@ private slots:
         QCOMPARE(l.now(1).status, Status::Complete);
     }
 
+    // One port's record holds a point, the other's none, and the start does not tell (the PC's clock was moved, or
+    // another run): the comparison comes first and decides for both, nothing is fetched into the empty one before
+    void onePortsPointDecidesForBoth_data() {
+        QTest::addColumn<bool>("ours");
+        QTest::addColumn<int>("apart");   // s between the two records' starts
+        QTest::newRow("ours") << true << 0;
+        QTest::newRow("another run") << false << 0;
+        QTest::newRow("ours, an older record beside it") << true << 7200;
+    }
+    void onePortsPointDecidesForBoth() {
+        QFETCH(bool, ours);
+        QFETCH(int, apart);
+        Dev d(this);
+        d.tri.run = 1;
+        d.tri.state[0] = d.tri.state[1] = 3;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        d.measured(1, 2);
+        if (ours) d.measured(2, 2);
+        else d.tri.pts[1] << FakeTriStar::Pt{70.0f, 2.0f, 30} << FakeTriStar::Pt{140.0f, 2.5f, 45};
+        Left l;
+        left(l, d.tri.started.addSecs(-900 - apart), 0, {1});
+        left(l, d.tri.started.addSecs(-900), 1, {2});
+        reopen(l);
+        QTest::qWait(8000);
+        QVERIFY(!said(l, "Choose Whose points?"));
+        for (int i = 0; i < 2; ++i) QVERIFY(l.now(i).uncertain.isEmpty());
+        QCOMPARE(int(l.now(0).points.size()), ours && !apart ? 2 : 0);
+        QCOMPARE(int(l.now(1).points.size()), ours ? 2 : 1);
+        QCOMPARE(l.now(0).status, ours && !apart ? Status::Analysing : Status::Stopped);
+        d.tri.finishAll();
+        QTest::qWait(3000);
+        QCOMPARE(d.signedOff(), ours);
+    }
+
     // Two records of different runs, neither started when the instrument's was: the answer is for the port asked
     void twoRecordsInDoubt() {
         Dev d(this);
