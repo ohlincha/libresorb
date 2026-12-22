@@ -3267,7 +3267,7 @@ void MainWindow::takeUpRuns() {
     for (const QSerialPortInfo& i : QSerialPortInfo::availablePorts()) present << i.portName();
     const auto port = [&](const char* k) {   // the one used last, if it is on this computer (a copied data folder: not)
         const QString p = m_settings->value(k).toString();
-        return !p.isEmpty() && (present.contains(p) || (p.startsWith('/') && QFileInfo::exists(p))) ? p : QString();
+        return !p.isEmpty() && (present.contains(p) || (QFileInfo(p).isAbsolute() && QFileInfo::exists(p))) ? p : QString();
     };
     const QString a = port("instruments/tristar"), d = port("instruments/smartprep");
     if (!m_session->runsToTakeUp(!a.isEmpty(), !d.isEmpty())) return;
