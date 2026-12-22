@@ -383,6 +383,23 @@ QJsonObject Sample::toJson() const {
     return o;
 }
 
+// LibreSorb before 0.9.17 took the two bytes after a point's time for a part of it: 42 min was saved as
+// 47 · 65536 + 42. The time is the low 16 bits (tristar-3000.md). Only for whole numbers of that size whose low bits
+// run forward, in a run of the real analyser shorter than 45 days (where 16 bits would start again); else left as saved.
+static void repairMinutes(const QVector<double*>& minutes) {
+    bool wrong = false;
+    double before = 0;
+    for (const double* t : minutes) {
+        if (!(*t >= 0 && *t <= 4294967295.0 && *t == std::floor(*t))) return;
+        const double low = double(quint32(*t) & 0xFFFF);
+        if (low < before) return;
+        before = low;
+        wrong = wrong || *t > 0xFFFF;
+    }
+    if (wrong)
+        for (double* t : minutes) *t = double(quint32(*t) & 0xFFFF);
+}
+
 Sample Sample::fromJson(const QJsonObject& o) {
     Sample s;
     s.id = o["id"].toString();
@@ -425,6 +442,13 @@ Sample Sample::fromJson(const QJsonObject& o) {
         const QJsonArray r = v.toArray();
         s.points.append({r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble(), r[4].toDouble(), r[5].toInt() != 0,
                          r.size() > 6 ? r[6].toDouble() : NAN});
+    }
+    if (s.instrument != "simulator" && !(s.end.isValid() && s.start.isValid() && s.start.daysTo(s.end) >= 45)) {
+        QVector<double*> points, p0;
+        for (Point& p : s.points) points << &p.t;
+        for (QPointF& q : s.p0Readings) p0 << &q.rx();
+        repairMinutes(points);
+        repairMinutes(p0);
     }
     s.report = ReportSettings::fromJson(o["report"].toObject());
     for (const QJsonValue& v : o["log"].toArray()) {

@@ -1,13 +1,20 @@
 // The window with the instrument menu: files only at the start (no port opened), the instruments are connected only with
 // Connect, the simulator runs an analysis and a run in progress asks before the menu leaves it.
+#include "faketristar.h"
+
 #include "core/session.h"
 #include "gui/instrumentmenu.h"
 #include "gui/mainwindow.h"
+#include "gui/theme.h"
 
 #include <QAbstractButton>
 #include <QDir>
 #include <QMessageBox>
+#include <QLabel>
+#include <QListWidget>
+#include <QProcess>
 #include <QPushButton>
+#include <QStandardPaths>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -138,6 +145,117 @@ private slots:
         QCOMPARE(w->session()->sampleOnPort(2), id);
         QCOMPARE(connectButton(*w)->text(), QString("Disconnect"));
         QVERIFY(!QSettings(f, QSettings::IniFormat).contains("gui/instrument_menu"));   // the user's choice is as it was
+    }
+
+    // Whose points?: a run on the TriStar that was not started when the sample was. The dialog, clicked
+    void whosePoints_data() {
+        QTest::addColumn<QString>("click");
+        QTest::newRow("cancel") << "Cancel";
+        QTest::newRow("from it") << "Yes";
+        QTest::newRow("not from it") << "No";
+        QTest::newRow("the run changed meanwhile") << "changed";
+    }
+    void whosePoints() {
+        QFETCH(QString, click);
+        const QString socat = QStandardPaths::findExecutable("socat");
+        if (socat.isEmpty()) QSKIP("socat not installed");
+        const QString a = m_dir.filePath("a"), b = m_dir.filePath("b");
+        QFile::remove(a);
+        QFile::remove(b);
+        QProcess cable;
+        cable.start(socat, {"pty,raw,echo=0,link=" + a, "pty,raw,echo=0,link=" + b});
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(a) && QFile::exists(b), 5000);
+        FakeTriStar tri(b);
+        QVERIFY(tri.open());
+        tri.run = 4;
+        tri.state[0] = 4;
+        tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        tri.pts[0] << FakeTriStar::Pt{75, 3, 40} << FakeTriStar::Pt{150, 3.5f, 55};
+        Theme::apply(qApp, "dark");
+        const QString f = ini(), data = m_dir.filePath(QStringLiteral("whose%1").arg(m_n));
+        QSettings(f, QSettings::IniFormat).setValue("instruments/tristar", a);
+        Sample s;
+        s.id = "2612-001", s.name = "alumina 1", s.ownerSlug = "guest", s.massBefore = 0.2;
+        s.method = AnalysisMethod::betSixPoint();
+        s.method.table = {TablePoint{0.1, false, {}, 0}, TablePoint{0.2, false, {}, 0}};
+        s.method.p0Mode = "entered", s.method.freeSpace = "entered";
+        s.port = 1, s.status = Status::Analysing, s.instrument = "TriStar 3000", s.start = tri.started.addSecs(-300);
+        QDir().mkpath(samplesDir(data, s.ownerSlug));
+        s.path = samplesDir(data, s.ownerSlug) + "/" + s.id + ".json";
+        QVERIFY(s.save());
+        std::unique_ptr<MainWindow> w(window(f, data));
+        w->resize(1520, 790);
+        w->showView(1);
+        auto* whose = w->findChild<QPushButton*>("whosePoints");
+        QVERIFY(whose);
+        const auto now = [&] {
+            Sample x;
+            w->session()->findSample(s.id, &x);
+            return x;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(!w->session()->analyser()->state().ports[0].uncertain.isEmpty() && now().points.size() == 2, 15000);
+        if (!whose->isVisible())   // the card of port 1
+            for (QLabel* l : w->findChildren<QLabel*>())
+                if (l->isVisible() && l->text().startsWith("1 · alumina 1")) QTest::mouseClick(l->parentWidget(), Qt::LeftButton);
+        QTRY_VERIFY_WITH_TIMEOUT(whose->isVisible() && whose->isEnabled(), 5000);
+        const QString shots = qEnvironmentVariable("LIBRESORB_SHOTS");
+        QString asked, warned;
+        bool cut = false;   // a button narrower than its text
+        QTimer::singleShot(300, qApp, [&] {
+            auto* q = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!q) return;
+            asked = q->text();
+            if (!shots.isEmpty() && click == "Cancel") {
+                w->grab().save(shots + "/libresorb-whose-window.png");
+                q->grab().save(shots + "/libresorb-whose-dialog.png");
+            }
+            if (click == "changed") {   // the link lost and another run by the time the answer comes
+                tri.started = tri.started.addSecs(1200);
+                tri.answer = false;
+                QTest::qWait(8000);
+                tri.answer = true;
+                QTRY_VERIFY_WITH_TIMEOUT(w->session()->analyser()->state().connected, 15000);
+                QTest::qWait(2000);
+                QTimer::singleShot(500, qApp, [&] {
+                    if (auto* m = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) warned = m->text(), m->accept();
+                });
+            }
+            for (QAbstractButton* x : q->buttons()) cut = cut || x->width() < x->sizeHint().width() || x->fontMetrics().horizontalAdvance(x->text()) + 30 > x->width();
+            for (QAbstractButton* x : q->buttons())
+                if (x->text().remove('&') == (click == "changed" ? QString("Yes") : click)) return QTest::mouseClick(x, Qt::LeftButton);
+            q->reject();
+        });
+        QTest::mouseClick(whose, Qt::LeftButton);
+        QVERIFY2(asked.contains("alumina 1") && asked.contains("Results"), qPrintable(asked));
+        QVERIFY(!cut);
+        const auto signedOff = [&] { return tri.received.contains(QByteArray(1, 0x11)); };
+        if (click == "Yes") {
+            QTRY_VERIFY_WITH_TIMEOUT(signedOff(), 8000);
+            QTRY_COMPARE_WITH_TIMEOUT(now().status, Status::Complete, 5000);
+            QCOMPARE(now().points.size(), 2);
+            QVERIFY(now().uncertain.isEmpty());
+        } else {
+            QTest::qWait(2500);
+            QVERIFY(!signedOff());
+            const bool moved = click == "No";
+            QCOMPARE(now().points.size(), moved ? 0 : 2);
+            QCOMPARE(w->session()->samples(true).size(), moved ? 2 : 1);
+            QCOMPARE(whose->isVisible(), !moved);
+            if (click == "changed") QVERIFY2(warned.contains("changed"), qPrintable(warned));
+            if (moved) {
+                w->showView(2);
+                bool listed = false;
+                for (auto* list : w->findChildren<QListWidget*>())
+                    for (int k = 0; k < list->count(); ++k)
+                        if (list->item(k)->text().startsWith("Points not from alumina 1, port 1")) listed = true, list->setCurrentRow(k);
+                QVERIFY(listed);
+                QTest::qWait(300);
+                if (!shots.isEmpty()) w->grab().save(shots + "/libresorb-points-not-from.png");
+            }
+        }
+        w.reset();
+        cable.kill();
+        cable.waitForFinished();
     }
 };
 

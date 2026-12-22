@@ -87,10 +87,16 @@ All three ports' fields were seen in a real three-port run (11 Dec 2026): ports 
 
 | PC | Answer |
 |---|---|
-| `1E <k> <u16 n>` | `72 <k> <u16 n>` f32 pressure (mmHg), f32 quantity dosed (cm³ STP), u32 minutes: point n of port k |
+| `1E <k> <u16 n>` | `72 <k> <u16 n>` f32 pressure (mmHg), f32 quantity dosed (cm³ STP), u16 minutes since the start, u16 (not the time, see below): point n of port k |
 | `12 <u16 n>` | `66 <u16 n> <u16 a> <u16 code> <u32 time, 0.01 s>` 4 × f32: log entry n. Codes: `0F` free space, `11` cancel, `12` suspend, `13` resume, `14` skip. `a` is not yet understood. |
 | `15 <k>` | `69 <k>` f32 warm free space, u16, f32 cold free space, u16 |
 | `1C <k> 00 00` | `70 <k> 00 00` f32 P0 (mmHg) measured in the P0 tube, u16 (40; not understood): asked once per port when the port's status phase gains bit `10` (P0 measured: phase `12`, then `1E` on the isotherm), before its first point (real LN2 run, 11 Dec 2026: 769.82 mmHg, the value the manufacturer's report shows) |
+
+The two bytes after a point's minutes are not understood: 0 in the one-port run of 10 December 2026, but 47, 32, 608 and
+64 in turn, the same on all ports, in the three-port run of 11 December. The minutes are the low 16 bits alone: in all 236
+points recorded (8; 77, 76 and 75 on ports 1, 2 and 3) they equal the times in the manufacturer's sample files, and the
+status's seconds since the start to the minute. LibreSorb up to 0.9.16 read all 32 bits; it corrects such times when it
+opens a sample (the file itself is not rewritten).
 
 The quantity adsorbed (cm³/g STP) is computed on the PC, as the manufacturer's software does (checked against its
 files): n = (Q − P/760 · (cold + P · V · C)) / mass, with V = (cold − warm)/(1 − T/298), T the bath temperature

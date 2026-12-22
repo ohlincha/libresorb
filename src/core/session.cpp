@@ -613,10 +613,45 @@ bool Session::confirmRun(int port, bool own, QString* error) {
         if (group.contains(k)) names << st.ports[k - 1].sampleName;
         if (group.contains(k) != own) others << m_portSample.value(k);
     }
-    if (!m_analyser->confirmRun(port, own, error)) return false;
+    // first of all those points go into a record of their own: a wrong answer loses nothing
+    QVector<Sample> kept;
+    const auto giveUp = [&] {
+        for (const Sample& k : kept) QFile::remove(k.path);
+        return false;
+    };
+    for (const QString& id : others) {
+        Sample s;
+        if (!liveSample(id, &s) || !s.hasData()) continue;
+        Sample k;
+        k.name = QStringLiteral("Points not from %1, port %2, %3").arg(s.name).arg(s.port).arg(QDate::currentDate().toString("d MMM yyyy"));
+        k.owner = s.owner;
+        k.ownerSlug = s.ownerSlug;
+        k.created = k.end = QDateTime::currentDateTime();
+        k.status = Status::Stopped;
+        k.instrument = s.instrument;
+        k.port = s.port;
+        k.method = s.method;
+        k.massBefore = s.mass();
+        k.points = s.points;
+        k.p0Readings = s.p0Readings;
+        k.warmFs = s.warmFs;
+        k.coldFs = s.coldFs;
+        k.uncertain = QStringLiteral("They were answered to be not from %1 (%2), but P/P₀ and the quantities are calculated with its method "
+                                     "and mass, %3 g. %4").arg(s.name, s.id, QString::number(s.mass(), 'f', 4), s.uncertain);
+        k.note(k.uncertain);
+        QString why;
+        if (!saveSample(k, &why)) {
+            if (error) *error = why + "\nThe points could not be put aside: nothing was changed.";
+            return giveUp();
+        }
+        kept << k;
+    }
+    if (!m_analyser->confirmRun(port, own, error)) return giveUp();
+    for (const Sample& k : kept) emit message("The points are kept as \"" + k.name + "\" in Results", false);
     for (const QString& id : others) {
         Sample s;
         if (!findSample(id, &s) || s.status == Status::Analysing) continue;
+        if (s.hasData()) s.note(QStringLiteral("The points received are not this sample's: kept as \"Points not from %1\"").arg(s.name));
         s.points.clear();
         s.p0Readings.clear();
         s.warmFs = s.coldFs = NAN;

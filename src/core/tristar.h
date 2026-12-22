@@ -99,7 +99,7 @@ struct PointReply {    // 72: a measured point
     int index = 0;     // 0-based
     float p = NAN;     // mmHg
     float dosed = NAN; // total gas dosed into the tube, cm³ STP
-    quint32 minutes = 0;
+    quint32 minutes = 0;   // since the start
     bool ok = false;
 };
 PointReply parsePoint(const QByteArray& msg);

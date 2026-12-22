@@ -1086,12 +1086,12 @@ QWidget* MainWindow::buildAnalysis() {
         if (names.isEmpty()) return;
         const QString which = names.join(" and ");
         QMessageBox q(QMessageBox::Question, "Whose points?",
-                      asked + QStringLiteral(".\n\nFrom %1: the points are kept and the TriStar is freed at the end.\n"
-                                                                  "Not from %1: the points are removed here and stay in the TriStar for the "
-                                                                  "program that started the analysis.").arg(which), QMessageBox::NoButton, this);
+                      asked + QStringLiteral(".\n\nAre the points from %1?\n\nYes: they are kept, and the TriStar is freed at the end.\n"
+                                              "No: they go into a sample of their own under Results, and stay in the TriStar for the "
+                                              "program that started the analysis.").arg(which), QMessageBox::NoButton, this);
         q.setTextFormat(Qt::PlainText);
-        auto* own = q.addButton("From " + which, QMessageBox::AcceptRole);
-        auto* other = q.addButton("Not from " + which, QMessageBox::DestructiveRole);
+        auto* own = q.addButton("Yes", QMessageBox::YesRole);
+        auto* other = q.addButton("No", QMessageBox::NoRole);
         q.setDefaultButton(q.addButton(QMessageBox::Cancel));
         q.exec();
         if (q.clickedButton() != own && q.clickedButton() != other) return;
@@ -2494,7 +2494,7 @@ void MainWindow::refreshResult() {
     m_report = computeReport(m_res);
     const Report& r = m_report;
     m_resHead->setText(QStringLiteral("%1 · %2 g%3").arg(m_res.name, num(m_res.mass(), 4),
-                                                         m_res.material.isEmpty() ? QString() : " · " + material(m_res.material).title.section(',', 0, 0)));
+                                                         m_res.material.isEmpty() ? QString() : " · " + material(m_res.material).title.section(',', 0, 0)) + (m_res.uncertain.isEmpty() ? QString() : QStringLiteral(" · points uncertain")));
     for (const auto& kv : resultRows(tab, false)) {
         const int i = m_resTable->rowCount();
         m_resTable->insertRow(i);

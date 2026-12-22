@@ -3,6 +3,7 @@
 #include "core/smartprep.h"
 #include "core/tristar.h"
 
+#include <QTemporaryDir>
 #include <QtTest>
 #include <cmath>
 
@@ -13,6 +14,56 @@ class TestDrivers : public QObject {
 private slots:
     void crc() {
         QCOMPARE(tristar::crc16("123456789"), quint16(0x31C3));   // CRC-16/XMODEM check value
+    }
+
+    // a point as recorded in a three-port run (synthetic values): the minutes are the low 16 bits, whatever follows them
+    void pointMinutes() {
+        for (const char* after : {"0000", "2f00", "2000", "6002", "4000"}) {
+            const tristar::PointReply r = tristar::parsePoint(QByteArray::fromHex("7201000000009642000040409800") + QByteArray::fromHex(after));
+            QVERIFY(r.ok);
+            QCOMPARE(r.port, 2);
+            QCOMPARE(r.p, 75.0f);
+            QCOMPARE(r.dosed, 3.0f);
+            QCOMPARE(r.minutes, 152u);
+        }
+    }
+
+    // Samples saved with all 32 bits as the time: corrected when opened, the file left as it is; anything else as saved
+    void savedMinutes() {
+        QTemporaryDir dir;
+        const auto times = [&](const QVector<double>& t, const QString& instrument, const QVector<double>& p0 = {}, int days = 0) {
+            Sample s;
+            s.id = "1", s.name = "alumina", s.instrument = instrument;
+            s.path = dir.filePath("1.json");
+            s.start = QDateTime(QDate(2026, 12, 11), QTime(15, 10));
+            s.end = s.start.addDays(days).addSecs(9000);
+            for (double m : t) {
+                Point p;
+                p.t = m;
+                s.points << p;
+            }
+            for (double m : p0) s.p0Readings << QPointF(m, 760);
+            if (!s.save()) return QVector<double>();
+            const auto content = [&] {
+                QFile f(s.path);
+                return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+            };
+            const QByteArray before = content();
+            Sample back;
+            if (!Sample::load(s.path, &back) || content() != before) return QVector<double>();
+            QVector<double> out;
+            for (const Point& p : back.points) out << p.t;
+            for (const QPointF& q : back.p0Readings) out << q.x();
+            return out;
+        };
+        const double a = 47 * 65536.0, b = 32 * 65536.0, c = 608 * 65536.0;
+        using T = QVector<double>;
+        QCOMPARE(times({a + 42, a + 47, b + 57, c + 96, c + 150}, "TriStar 3000", {0, c + 96}), (T{42, 47, 57, 96, 150, 0, 96}));
+        QCOMPARE(times({12, 20, 31}, "TriStar 3000", {0, 12}), (T{12, 20, 31, 0, 12}));
+        QCOMPARE(times({a + 42, a + 30}, "TriStar 3000"), (T{a + 42, a + 30}));                 // they do not run forward
+        QCOMPARE(times({a + 42.5, a + 50}, "TriStar 3000"), (T{a + 42.5, a + 50}));             // never read as a whole number
+        QCOMPARE(times({a + 42, a + 47}, "simulator"), (T{a + 42, a + 47}));
+        QCOMPARE(times({a + 42, a + 47}, "TriStar 3000", {}, 60), (T{a + 42, a + 47}));         // 16 bits would have started again
     }
 
     void frameRoundTrip() {

@@ -20,8 +20,8 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
     const bool micro = t == "I" || t == "Ia" || t == "Ib" || t == "I + II";
     // 0. points that may be another sample's
     if (!s.uncertain.isEmpty())
-        warn(QStringLiteral("Do not report these points as %1's until it is settled whose they are. %2. "
-                            "Compare them with the results of the analysis started then.").arg(s.name, s.uncertain));
+        warn(QStringLiteral("Do not report these points until it is settled whose they are. %1. "
+                            "Compare them with the results of the analysis started then.").arg(s.uncertain));
     // a measurement that failed
     double nmin = 0, nmax = 0;
     for (double v : r.adsN) nmin = std::min(nmin, v), nmax = std::max(nmax, v);

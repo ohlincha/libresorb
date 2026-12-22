@@ -77,7 +77,7 @@ public:
     bool pauseAnalysis(int port, QString* error);
     bool resumeAnalysis(int port, QString* error);
     // the analyser's run, taken up again, may be somebody else's (PortState::uncertain). own: the points are the
-    // samples'; otherwise the points received are removed from them again (the instrument still has them)
+    // samples'; otherwise the points received are moved from them to a record of their own ("Points not from X, port N, date")
     // Answered for the port's sample and those started with it (inDoubtWith)
     bool confirmRun(int port, bool own, QString* error);
     QVector<int> inDoubtWith(int port) const;

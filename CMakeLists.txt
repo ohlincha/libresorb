@@ -44,12 +44,13 @@ if(LIBRESORB_GUI)
   # synthetic example samples (File ▸ Load example samples), written by tools/make_examples.py
   file(GLOB EXAMPLE_FILES CONFIGURE_DEPENDS resources/examples/*.json)
   qt_add_resources(libresorb-gui examples PREFIX "/" BASE resources FILES ${EXAMPLE_FILES})
-  qt_add_resources(libresorb-gui icon PREFIX "/" BASE resources FILES resources/icon.png resources/icon-small.png resources/theme.qss resources/chevron.png
+  set(LOOK_FILES resources/icon.png resources/icon-small.png resources/theme.qss resources/chevron.png
                    resources/help/instructions.html resources/help/methods.html
                    resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
                    resources/fonts/Inter-Bold.ttf resources/fonts/JetBrainsMono-Regular.ttf
                    resources/fonts/JetBrainsMono-SemiBold.ttf resources/fonts/Inter-OFL.txt
                    resources/fonts/JetBrainsMono-OFL.txt)
+  qt_add_resources(libresorb-gui icon PREFIX "/" BASE resources FILES ${LOOK_FILES})
   target_link_libraries(libresorb-gui PRIVATE libresorb_core Qt6::Gui Qt6::Widgets)
   set_target_properties(libresorb-gui PROPERTIES OUTPUT_NAME LibreSorb)
 endif()
@@ -72,6 +73,7 @@ if(LIBRESORB_TESTS)
       list(FILTER WINDOW_SOURCES EXCLUDE REGEX "/main\\.cpp$")
       target_sources(${name} PRIVATE ${WINDOW_SOURCES})
       target_link_libraries(${name} PRIVATE Qt6::Gui Qt6::Widgets)
+      qt_add_resources(${name} testicon PREFIX "/" BASE resources FILES ${LOOK_FILES})
     endif()
     target_compile_definitions(${name} PRIVATE CLI_PATH="$<TARGET_FILE:libresorb-cli>")
     add_dependencies(${name} libresorb-cli)

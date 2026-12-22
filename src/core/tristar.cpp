@@ -268,7 +268,7 @@ PointReply parsePoint(const QByteArray& msg) {
     r.index = qFromLittleEndian<quint16>(msg.constData() + 2);
     r.p = f32(msg, 4);
     r.dosed = f32(msg, 8);
-    r.minutes = qFromLittleEndian<quint32>(msg.constData() + 12);
+    r.minutes = qFromLittleEndian<quint16>(msg.constData() + 12);   // the two bytes after it are no part of the time
     r.ok = r.port >= 1 && r.port <= 3;
     return r;
 }
