@@ -33,6 +33,7 @@ class QStackedWidget;
 class QTableWidget;
 class QTimer;
 class ClickFrame;
+class InstrumentMenu;
 class Dot;
 class LoginPage;
 class XYPlot;
@@ -92,11 +93,12 @@ private:
     // actions
     void onSignIn(const sorb::User& u, bool admin);
     void signOut(const QString& how);
-    void connectFromSettings(bool search = false);
+    void detectInstruments();
+    void connectInstruments();
+    bool onInstrumentChosen(const QString& to);
     void chooseCalibration();          // Instrument ▸ Calibration file…
     void connectSimulator();
-    void connectAsked();                  // from the menus: searches the serial ports
-    void instrumentMenu(QWidget* at);
+    void connectAsked();                  // Connect: searches the serial ports
     int runsInProgress() const;
     bool confirmEndRuns(const QString& what);
     void startDegas();
@@ -135,6 +137,8 @@ private:
     QMap<int, sorb::Sample> m_ready;   // ports loaded and waiting to start together (analysers that start all ports at once)
 
     // header
+    InstrumentMenu* m_instrument = nullptr;   // files only, the instruments, or the simulator
+    QPushButton* m_connect = nullptr;
     Dot *m_tsDot = nullptr, *m_spDot = nullptr;
     QLabel *m_tsState = nullptr, *m_spState = nullptr, *m_sim = nullptr;
     QPushButton* m_userChip = nullptr;
@@ -187,7 +191,7 @@ private:
     QLineEdit *m_anMassBefore = nullptr, *m_anMassAfter = nullptr, *m_anName = nullptr;
     QLabel *m_anDegas = nullptr, *m_anGas = nullptr, *m_anFs = nullptr, *m_anP0 = nullptr, *m_anPoints = nullptr;
     QLabel *m_anRunSample = nullptr, *m_anRunInfo = nullptr, *m_anDoneSample = nullptr, *m_anDoneInfo = nullptr;
-    QPushButton* m_anStart = nullptr;
+    QPushButton *m_anStart = nullptr, *m_dgStart = nullptr;
     QWidget* m_dgEarlier = nullptr;   // the Earlier sample row (hidden when there is none)
     QLabel *m_anStepHead = nullptr, *m_anLeak = nullptr;   // "Step 34 of 91: …"; the method's leak test
     QListWidget* m_anStepList = nullptr;                   // the run's steps: done, current, next

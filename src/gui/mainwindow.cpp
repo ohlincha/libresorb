@@ -10,6 +10,7 @@
 #include "core/users.h"
 #include "core/portfinder.h"
 #include "gui/adminwindow.h"
+#include "gui/instrumentmenu.h"
 #include "gui/loginpage.h"
 #include "gui/methoddialog.h"
 #include "gui/plot.h"
@@ -52,6 +53,7 @@
 #include <QGridLayout>
 #include <QPushButton>
 #include <QRegularExpressionValidator>
+#include <QSerialPortInfo>
 #include <QSet>
 #include <QSettings>
 #include <QResizeEvent>
@@ -67,6 +69,8 @@
 #include <cmath>
 
 using namespace sorb;
+
+static const QString kInstruments = QStringLiteral("tristar-smartprep");   // their entry in the instrument menu
 
 static QComboBox* materialCombo() {
     auto* c = new ElideCombo;
@@ -251,7 +255,7 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     m_stack->setCurrentIndex(signIn ? 0 : 1);
     m_activity->setVisible(m_stack->currentIndex() == 1);
     m_signedIn = !signIn;
-    connectFromSettings();
+    detectInstruments();
     showView(0);
     resize(1229, 660);
     refresh();
@@ -296,10 +300,7 @@ void MainWindow::buildMenus() {
     sample->addAction("Analyse a sample", this, [this] { showView(1); });
     sample->addAction("Results", this, [this] { showView(2); });
     QMenu* inst = menuBar()->addMenu("&Instrument");
-    inst->addAction("Connect to the instruments", this, &MainWindow::connectAsked);
-    inst->addAction("Use the simulator", this, [this] {
-        if (confirmEndRuns("Use the simulator")) connectSimulator();
-    });
+    inst->addAction("Calibration file…", this, &MainWindow::chooseCalibration);
     QMenu* speed = inst->addMenu("Simulator speed");
     for (int s : {1, 10, 60, 600}) {
         QAction* a = speed->addAction(QStringLiteral("%1×").arg(s));
@@ -308,12 +309,6 @@ void MainWindow::buildMenus() {
             m_settings->setValue("sim/speed", s);
         });
     }
-    inst->addAction("Disconnect", this, [this] {
-        if (confirmEndRuns("Disconnect")) {
-            m_session->disconnectInstruments();
-            refresh();
-        }
-    });
     // a free degas station: gas flow and a held temperature (the station selected on the Degas page)
     m_logDock = new QDockWidget("Traffic log: every byte both ways", this);
     m_logDock->setObjectName("log");
@@ -399,15 +394,25 @@ QWidget* MainWindow::buildHeader() {
     h->setFixedHeight(56);
     auto* l = new QHBoxLayout(h);
     l->setContentsMargins(14, 0, 14, 0);
-    l->setSpacing(12);
+    l->setSpacing(8);
     l->addWidget(new LogoMark);
     l->addWidget(label("LibreSorb", "brand"));
-    auto pill = [&](const QString& name, Dot** dot, QLabel** state) {
-        auto* p = new ClickFrame;
+    m_instrument = new InstrumentMenu({{kInstruments, QStringLiteral("TriStar + SmartPrep")}});
+    m_instrument->chosen = [this](const QString& to, const QString&) { return onInstrumentChosen(to); };
+    l->addWidget(m_instrument);
+    m_connect = new QPushButton("Connect");
+    m_connect->setObjectName("connectBtn");
+    m_connect->setCursor(Qt::PointingHandCursor);
+    connect(m_connect, &QPushButton::clicked, this, [this] {
+        if (!m_session->analyser() && !m_session->degasser()) return connectAsked();
+        if (!confirmEndRuns("Disconnect")) return;
+        m_session->disconnectInstruments();
+        refresh();
+    });
+    l->addWidget(m_connect);
+    auto pill = [&](const QString& name, Dot** dot, QLabel** state) {   // the state only
+        auto* p = new QFrame;
         p->setObjectName("pill");
-        p->setCursor(Qt::PointingHandCursor);
-        p->setToolTip("Connect, disconnect or use the simulator");
-        connect(p, &ClickFrame::clicked, this, [this, p] { instrumentMenu(p); });
         p->setFixedHeight(38);
         auto* pl = new QHBoxLayout(p);
         pl->setContentsMargins(14, 0, 14, 0);
@@ -423,11 +428,11 @@ QWidget* MainWindow::buildHeader() {
         pl->addWidget(*state);
         l->addWidget(p);
     };
-    pill("TriStar 3000", &m_tsDot, &m_tsState);
+    pill("TriStar", &m_tsDot, &m_tsState);
     pill("SmartPrep", &m_spDot, &m_spState);
     m_sim = new QLabel("SIMULATOR");
     m_sim->setObjectName("simBanner");
-    m_sim->setToolTip("No instrument found: the built-in simulator runs the degas stations and the analysis ports.");
+    m_sim->setToolTip("The built-in simulator runs the degas stations and the analysis ports.");
     l->addWidget(m_sim);
     l->addStretch(1);
     m_userChip = new QPushButton;
@@ -453,7 +458,7 @@ QWidget* MainWindow::buildHeader() {
         auto* b = new QPushButton(t);
         b->setProperty("seg", true);
         b->setCheckable(true);
-        b->setMinimumWidth(80);
+        b->setMinimumWidth(72);
         b->setCursor(Qt::PointingHandCursor);
         m_viewGroup->addButton(b, i++);
         sl->addWidget(b);
@@ -577,6 +582,7 @@ QWidget* MainWindow::buildDegas() {
     {   // run controls under the sample name
         auto* row = new QHBoxLayout;
         auto* startDg = new QPushButton("Start degas");
+        m_dgStart = startDg;
         startDg->setObjectName("measure");
         connect(startDg, &QPushButton::clicked, this, &MainWindow::startDegas);
         row->addWidget(startDg, 2);
@@ -1552,11 +1558,22 @@ void MainWindow::refreshHeader() {
         l->setToolTip(full);
         l->setText(l->fontMetrics().elidedText(full, Qt::ElideRight, 190));
     }
+    const bool connected = a || d;
+    // the menu shows what is connected (also a demonstration); a simulator that has gone is files only again
+    const QString shown = connected ? (m_session->simulated() ? InstrumentMenu::simulatorKey() : kInstruments)
+                          : m_instrument->simulator() ? InstrumentMenu::filesKey() : m_instrument->key();
+    if (shown != m_instrument->key()) m_instrument->select(shown);
+    m_connect->setVisible(m_instrument->key() == kInstruments);   // files and the simulator have nothing to connect
+    m_connect->setText(connected ? "Disconnect" : "Connect");
+    for (Dot* dot : {m_tsDot, m_spDot}) dot->parentWidget()->setVisible(!m_instrument->filesOnly());
     m_sim->setVisible(m_session->simulated());
     m_userChip->setVisible(m_signedIn && !m_session->userName().isEmpty());
     m_userChip->setText(m_session->isAdmin() ? QStringLiteral("Admin") : m_session->userName());
     for (QAbstractButton* b : m_viewGroup->buttons()) b->setEnabled(m_stack->currentIndex() == 1);
     if (m_stationMenu) m_stationMenu->setEnabled(m_signedIn);
+    m_dgStart->setEnabled(d);
+    m_dgStart->setToolTip(d ? QString() : m_instrument->filesOnly() ? QStringLiteral("Choose the instruments or the simulator at the top left")
+                                                                    : QStringLiteral("The SmartPrep is not connected"));
     if (a) {
         const AnalyserState s = a->state();
         m_status1->setText(QStringLiteral("Manifold %1 mmHg · %2 °C").arg(num(s.manifold, 2), num(s.temperature, 1)));
@@ -3219,27 +3236,37 @@ void MainWindow::closeEvent(QCloseEvent* e) {
 
 // ---------------------------------------------------------------- connection and demo
 
-// the ports last found, else a search of the serial ports (search: always); the calibration file last used, else
-// found in the manufacturer's software's folder or the data folder
-void MainWindow::connectFromSettings(bool search) {
-    QString a = m_settings->value("instruments/tristar").toString(), d = m_settings->value("instruments/smartprep").toString();
-    QStringList checked;
-    if (search || (a.isEmpty() && d.isEmpty())) {
-        statusBar()->showMessage("Looking for the instruments on the serial ports…");
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        const FoundPorts f = findInstrumentPorts();
-        QApplication::restoreOverrideCursor();
-        statusBar()->clearMessage();
-        a = f.tristar, d = f.smartprep, checked = f.checked;
-        if (!a.isEmpty() || !d.isEmpty()) {
-            m_settings->setValue("instruments/tristar", a);
-            m_settings->setValue("instruments/smartprep", d);
-        }
+// The ports the instruments answered on last time are on this computer: they are selected in the instrument menu, not
+// connected (nothing is sent; a port cannot say what is behind it without a question).
+void MainWindow::detectInstruments() {
+    QStringList present;
+    for (const QSerialPortInfo& i : QSerialPortInfo::availablePorts()) present << i.portName();
+    bool found = false;
+    for (const char* k : {"instruments/tristar", "instruments/smartprep"}) {
+        const QString p = m_settings->value(k).toString();
+        found = found || (!p.isEmpty() && present.contains(p));
+    }
+    m_instrument->setDetected(found ? kInstruments : QString());
+}
+
+// Connect: a search of the serial ports; the calibration file last used, else found in the manufacturer's software's
+// folder or the data folder
+void MainWindow::connectInstruments() {
+    statusBar()->showMessage("Looking for the instruments on the serial ports…");
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const FoundPorts f = findInstrumentPorts();
+    QApplication::restoreOverrideCursor();
+    statusBar()->clearMessage();
+    const QString a = f.tristar, d = f.smartprep;
+    const QStringList checked = f.checked;
+    if (!a.isEmpty() || !d.isEmpty()) {
+        m_settings->setValue("instruments/tristar", a);
+        m_settings->setValue("instruments/smartprep", d);
     }
     if (a.isEmpty() && d.isEmpty()) {
         m_connectError = checked.isEmpty() ? QStringLiteral("No serial ports on this computer.")
                                            : QStringLiteral("No TriStar 3000 or SmartPrep answered (%1).").arg(checked.join(", "));
-        if (!m_session->analyser() && !m_session->degasser()) connectSimulator();
+        refresh();
         return;
     }
     m_session->setControl(m_settings->value("instruments/control", true).toBool());
@@ -3268,15 +3295,31 @@ int MainWindow::runsInProgress() const {
 bool MainWindow::confirmEndRuns(const QString& what) {
     const int n = runsInProgress();
     if (!n) return true;
-    return QMessageBox::question(this, what, QStringLiteral("%1 run%2 in progress. %3 ends %4 here: %5 marked as stopped. Go on?")
-                                                 .arg(n).arg(n > 1 ? "s are" : " is", what, n > 1 ? "them" : "it", n > 1 ? "they are" : "it is"))
-           == QMessageBox::Yes;
+    const QString text = m_session->simulated()
+        ? QStringLiteral("%1 simulated run(s) in progress. %2? They will be marked as stopped.").arg(n).arg(what)
+        : QStringLiteral("%1 run(s) in progress. %2? They continue on the instruments; LibreSorb fetches the points measured "
+                         "meanwhile when it connects again.").arg(n).arg(what);
+    return QMessageBox::question(this, what, text) == QMessageBox::Yes;
+}
+
+// The instrument menu: files only and the instruments just end the connection there is (Connect connects), the simulator
+// starts at once. Runs take hours, so the menu stays usable during one and asks first.
+bool MainWindow::onInstrumentChosen(const QString& to) {
+    if (!confirmEndRuns(to == InstrumentMenu::simulatorKey() ? QStringLiteral("Change to the simulator")
+                        : to == InstrumentMenu::filesKey()   ? QStringLiteral("Change to files only")
+                                                             : QStringLiteral("Leave the simulator")))
+        return false;
+    m_session->disconnectInstruments();
+    m_connectError.clear();
+    if (to == InstrumentMenu::simulatorKey()) connectSimulator();
+    refresh();
+    return true;
 }
 
 void MainWindow::connectAsked() {
-    if (!confirmEndRuns("Connect")) return;
+    m_instrument->select(kInstruments);   // the user's choice from here on, also if it was preselected
     m_session->disconnectInstruments();   // frees the ports for the search
-    connectFromSettings(true);
+    connectInstruments();
     if (!m_connectError.isEmpty()) QMessageBox::warning(this, "Connect", m_connectError);
 }
 
@@ -3291,24 +3334,6 @@ void MainWindow::chooseCalibration() {
     }
     m_settings->setValue("instruments/calibration", f);
     refresh();
-}
-
-void MainWindow::instrumentMenu(QWidget* at) {
-    QMenu m(this);
-    m.addAction("Connect to the instruments", this, &MainWindow::connectAsked);
-    m.addAction(m_session->simulated() ? "Restart the simulator" : "Use the simulator", this, [this] {
-        if (confirmEndRuns("Use the simulator")) connectSimulator();
-    });
-    QAction* d = m.addAction("Disconnect", this, [this] {
-        if (confirmEndRuns("Disconnect")) {
-            m_session->disconnectInstruments();
-            refresh();
-        }
-    });
-    d->setEnabled(m_session->analyser() || m_session->degasser());
-    m.addSeparator();
-    m.addAction("Calibration file…", this, &MainWindow::chooseCalibration);
-    m.exec(at->mapToGlobal(QPoint(0, at->height() + 4)));
 }
 
 void MainWindow::connectSimulator() {

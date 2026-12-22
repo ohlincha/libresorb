@@ -40,8 +40,8 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   while the manufacturer's software ran it: LibreSorb builds the same analysis conditions byte for byte from the
   sample files, and for the sample checked its results (single point, BET, Langmuir, t-plot, BJH) match the
   manufacturer's report to every printed digit (the t-plot micropore area is left out when the micropore volume is negative). P0 measured in the P0 tube is now read from the instrument, as the manufacturer's software does.
-- **Control of the real instruments (0.8.2).** Connected (LibreSorb finds the instruments on the serial ports by
-  itself, 0.9.8), the program reads the analyser's and the degasser's status and, with *Control* ticked, starts, skips,
+- **Control of the real instruments (0.8.2).** Connected (*Connect* at the top left; LibreSorb finds the
+  instruments on the serial ports by itself), the program reads the analyser's and the degasser's status and, with *Control* ticked, starts, skips,
   pauses and stops runs with the commands the manufacturer's software was recorded sending (resume on the TriStar
   is inferred, not yet recorded). Untick *Control* to only watch: the commands then go to the traffic log, not to
   the instrument.
@@ -153,7 +153,8 @@ analyser on connecting.
 
 **Serial ports.** LibreSorb finds the TriStar and the SmartPrep by itself: on each free RS-232 port it sends the
 first message its driver sends anyway (the TriStar's link reset, the SmartPrep's serial-number request) and keeps the
-port that answers as that instrument. Instrument ▸ Connect to the instruments searches again.
+port that answers as that instrument. It does so only when asked: choose *TriStar + SmartPrep* in the menu at the top
+left (selected at the start when their last ports are there) and press *Connect*. *Files only* and the *Simulator* open no port.
 
 ## Command line
 
