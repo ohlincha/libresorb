@@ -17,10 +17,11 @@
 // The analysis runs inside the instrument: the PC only polls, fetches the points and log entries as their counts in
 // the status grow, and signs off (11) when the instrument reports the run finished. A broken link or a closed program
 // does not stop it: LibreSorb reconnects, takes the run up again (adopt) and fetches the points it missed.
-// Another program may have ended that run and started its own meanwhile. The status counts the seconds since the last
-// start: the run is the samples' own if that start is theirs. If not (another run, or the PC's clock was changed) the
-// last point held is read again: the same point, the same run. With no point to compare it stays uncertain: the points
-// are kept and marked, and the sign-off waits for the operator (confirmRun).
+// Another program may have ended that run and started its own meanwhile. After every new link the last point held is
+// read again: the same point, the same run; another, another run. With no point held the start decides: the status
+// counts the seconds since the last start, and the run is the samples' own if that start is theirs. If not (another
+// run, or the PC's clock was changed) it is uncertain: the points are kept and marked, and the sign-off waits for the
+// operator (confirmRun).
 #include "core/instruments.h"
 #include "core/portkeeper.h"
 
@@ -190,6 +191,7 @@ private:
         bool adopted = false;        // taken up again after a reconnection (not started in this connection)
         enum { Own, Compare, Pending, Uncertain } whose = Own;   // Compare: the last point held is being read again;
                                                                  // Pending: another port's comparison comes first
+        enum Evidence { None, Same, Different } evidence = None;   // the point read again
         QString doubt;               // Uncertain: why, as shown
         bool wasUncertain = false;   // the points held were uncertain already: they prove nothing
         double lastP = NAN, lastDosed = NAN;   // the last point held
@@ -220,7 +222,7 @@ private:
     bool startedThen(qint64 at, qint64 now) const;   // the instrument's last start was at that time
     void verifyRuns(qint64 now);
     void replaced(int i);           // port i's run, and those started with it, ended: the instrument runs another
-    void doubtPending(qint64 now);  // once no comparison is left
+    void decide(qint64 now);        // once no comparison is left
     void claim(int i, qint64 now);   // port i's run is the instrument's: so are those started with it, and no others
     void doubt(int i, qint64 now);
     bool m_ownRun = false;           // the instrument's run is one LibreSorb started or took up (11 is ours to send)

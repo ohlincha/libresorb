@@ -585,21 +585,12 @@ bool SerialAnalyser::startedThen(qint64 at, qint64 now) const {
 // The first status of a run after a new link: LibreSorb's own run, or one started elsewhere meanwhile?
 void SerialAnalyser::verifyRuns(qint64 now) {
     if (m_ownRun && !startedThen(m_ownStart, now)) m_ownRun = false;
-    for (int i = 0; i < kPorts; ++i)
-        if (m_run[i].active && !m_run[i].wasUncertain && startedThen(m_run[i].startedAt, now)) return claim(i, now);
-    for (int i = 0; i < kPorts; ++i) {
-        Run& r = m_run[i];
+    for (Run& r : m_run) {
         if (!r.active) continue;
-        r.whose = r.fetched > 0 ? Run::Compare : Run::Pending;
+        r.evidence = Run::None;
+        r.whose = r.fetched > 0 && std::isfinite(r.lastP) && std::isfinite(r.lastDosed) ? Run::Compare : Run::Pending;
     }
-    doubtPending(now);
-}
-
-void SerialAnalyser::doubtPending(qint64 now) {
-    for (const Run& r : m_run)
-        if (r.active && r.whose == Run::Compare) return;
-    for (int i = 0; i < kPorts; ++i)
-        if (m_run[i].active && m_run[i].whose == Run::Pending) doubt(i, now);
+    decide(now);
 }
 
 static bool together(qint64 a, qint64 b) { return a > 0 && b > 0 && std::abs(a - b) <= kSameStart; }
@@ -610,6 +601,35 @@ void SerialAnalyser::replaced(int i) {
         if (k == i || (m_run[k].active && together(m_run[k].startedAt, started)))
             finishRun(k + 1, false, QStringLiteral("The TriStar runs another analysis now: the run on port %1 ended "
                                                    "earlier (%2 points received)").arg(k + 1).arg(m_run[k].fetched));
+}
+
+// Once every point held has been read again: a run of which a point is the same is ours, one of which a point differs is
+// not; both in one run, or a point that differs in a run started when ours was, cannot be: the operator is asked. With no
+// point to compare, the start decides
+void SerialAnalyser::decide(qint64 now) {
+    for (const Run& r : m_run)
+        if (r.active && r.whose == Run::Compare) return;
+    const auto withIt = [this](int i, Run::Evidence e) {   // a port started with port i has that evidence
+        for (int k = 0; k < kPorts; ++k)
+            if (m_run[k].active && m_run[k].whose == Run::Pending && m_run[k].evidence == e &&
+                (k == i || together(m_run[k].startedAt, m_run[i].startedAt)))
+                return true;
+        return false;
+    };
+    for (int i = 0; i < kPorts; ++i) {
+        const Run& r = m_run[i];
+        if (r.active && r.whose == Run::Pending && r.evidence == Run::Same && !r.wasUncertain && !withIt(i, Run::Different)) return claim(i, now);
+    }
+    for (int i = 0; i < kPorts; ++i) {
+        const Run& r = m_run[i];
+        if (r.active && r.whose == Run::Pending && r.evidence == Run::Different && !withIt(i, Run::Same) && !startedThen(r.startedAt, now)) replaced(i);
+    }
+    for (int i = 0; i < kPorts; ++i) {
+        const Run& r = m_run[i];
+        if (r.active && r.whose == Run::Pending && !r.wasUncertain && !withIt(i, Run::Different) && startedThen(r.startedAt, now)) return claim(i, now);
+    }
+    for (int i = 0; i < kPorts; ++i)
+        if (m_run[i].active && m_run[i].whose == Run::Pending) doubt(i, now);
 }
 
 void SerialAnalyser::claim(int i, qint64 now) {
@@ -639,7 +659,9 @@ void SerialAnalyser::doubt(int i, qint64 now) {
     r.wasUncertain = true;   // until the operator has said whose: the points received from now on prove nothing
     m_ownRun = false;
     const auto when = [](qint64 t) { return t > 0 ? QDateTime::fromMSecsSinceEpoch(t).toString("d MMM HH:mm") : QStringLiteral("an unknown time"); };
-    r.doubt = QStringLiteral("The TriStar's analysis was started %1, not %2 as %3 was: it may be another sample's")
+    r.doubt = startedThen(r.startedAt, now)
+                  ? QStringLiteral("The points %1 has are not all the ones in the TriStar: its analysis may be another sample's").arg(r.sampleName)
+                  : QStringLiteral("The TriStar's analysis was started %1, not %2 as %3 was: it may be another sample's")
                   .arg(when(now - qint64(m_last.seconds) * 1000), when(r.startedAt), r.sampleName);
     m_st.ports[i].uncertain = r.doubt;
     emit uncertain(i + 1, r.doubt);
@@ -1208,15 +1230,10 @@ void SerialAnalyser::onPoint(const PointReply& rp) {
     Run& r = m_run[i];
     if (r.active && r.whose == Run::Compare && rp.index == r.fetched - 1) {
         // the sample file keeps the instrument's numbers in full: the same point is the same number
-        const auto same = [](double held, double read) { return std::isnan(held) || std::abs(held - read) <= 1e-6 * std::abs(held); };
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (!std::isfinite(r.lastP) || !same(r.lastP, rp.p) || !same(r.lastDosed, rp.dosed))
-            replaced(i);
-        else if (r.wasUncertain)
-            doubt(i, now);
-        else
-            claim(i, now);
-        doubtPending(now);
+        const auto same = [](double held, double read) { return std::abs(held - read) <= 1e-6 * std::abs(held); };
+        r.evidence = same(r.lastP, rp.p) && same(r.lastDosed, rp.dosed) ? Run::Same : Run::Different;
+        r.whose = Run::Pending;
+        decide(QDateTime::currentMSecsSinceEpoch());
         emit changed();
         return;
     }

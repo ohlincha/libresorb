@@ -757,6 +757,68 @@ private slots:
         QVERIFY(l.ses->analyser()->state().ports[0].elsewhere);
     }
 
+    // The start says ours, the point held says not (the PC's clock was moved just so), or one port's says ours and the
+    // other's not: the operator is asked, nothing is signed off
+    void contradictingEvidence_data() {
+        QTest::addColumn<bool>("twoPorts");
+        QTest::newRow("start and point") << false;
+        QTest::newRow("two ports") << true;
+    }
+    void contradictingEvidence() {
+        QFETCH(bool, twoPorts);
+        Dev d(this);
+        d.tri.run = 4;
+        d.tri.state[0] = 4;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        d.tri.pts[0] << FakeTriStar::Pt{75.4f, 3.0f, 41} << FakeTriStar::Pt{149.9f, 3.6f, 55};
+        if (twoPorts) {
+            d.tri.state[1] = 4;
+            d.measured(2, 2);
+        }
+        Left l;
+        left(l, twoPorts ? d.tri.started.addSecs(-900) : d.tri.started, 1, twoPorts ? QVector<int>{1, 2} : QVector<int>{1});
+        reopen(l);
+        QTRY_VERIFY_WITH_TIMEOUT(!l.now().uncertain.isEmpty(), 10000);
+        QTest::qWait(3000);
+        QVERIFY(!d.signedOff());
+        QCOMPARE(l.now().points.size(), 2);
+        QCOMPARE(l.now().status, Status::Analysing);
+        if (twoPorts) QVERIFY(!l.now(1).uncertain.isEmpty());
+    }
+
+    // Disconnected and connected again with an ended port's points not saved: they are not forgotten
+    void unsavedPointsOutliveADisconnection() {
+        Dev d(this);
+        d.tri.run = 1;
+        d.tri.state[0] = d.tri.state[1] = 3;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        d.measured(1, 1);
+        Left l;
+        left(l, d.tri.started, 0, {1, 2});
+        reopen(l);
+        QTRY_COMPARE_WITH_TIMEOUT(int(l.now(0).points.size()), 1, 10000);
+        const QString dir = QFileInfo(l.s[0].path).absolutePath();
+        QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+        d.measured(1, 2);
+        d.tri.state[0] = 0;
+        d.tri.phase[0] = 0x1C;
+        QTRY_VERIFY_WITH_TIMEOUT(!l.ses->analyser()->state().ports[0].busy(), 8000);
+        QString e;
+        l.ses->connectInstruments(m_dir.filePath("a"), "", &e);   // as Disconnect and Connect
+        QCOMPARE(l.now(0).points.size(), 2);
+        d.measured(2, 2);
+        d.tri.finishAll();
+        QTest::qWait(4000);
+        QVERIFY(!d.signedOff());
+        QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QTRY_VERIFY_WITH_TIMEOUT(d.signedOff(), 10000);
+        for (const Sample& s : l.s) {
+            Sample saved;
+            QVERIFY(Sample::load(s.path, &saved));
+            QCOMPARE(saved.points.size(), 2);
+        }
+    }
+
     // Records of two runs: the one that started when the instrument's did is followed, the older one is closed
     void recordsOfTwoRuns() {
         Dev d(this);

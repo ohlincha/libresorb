@@ -138,7 +138,17 @@ void Session::disconnectInstruments() {
             s.save();
         }
     }
-    m_live.clear();
+    // an ended run whose points could not be saved stays, for the next try; a running one is read again from the instrument
+    saveUnsaved();
+    for (auto it = m_live.begin(); it != m_live.end();) {
+        const bool runs = it->status == Status::Analysing || it->status == Status::Degassing;
+        if (!runs && m_unsaved.contains(it.key())) {
+            ++it;
+        } else {
+            m_unsaved.remove(it.key());
+            it = m_live.erase(it);
+        }
+    }
     m_portSample.clear();
     m_stationSample.clear();
     if (m_analyser) {
@@ -621,7 +631,7 @@ bool Session::confirmRun(int port, bool own, QString* error) {
     };
     for (const QString& id : others) {
         Sample s;
-        if (!liveSample(id, &s) || !s.hasData()) continue;
+        if (!liveSample(id, &s) || !(s.hasData() || !s.p0Readings.isEmpty() || (s.method.freeSpace == "measured" && std::isfinite(s.coldFs)))) continue;
         Sample k;
         k.name = QStringLiteral("Points not from %1, port %2, %3").arg(s.name).arg(s.port).arg(QDate::currentDate().toString("d MMM yyyy"));
         k.owner = s.owner;
@@ -651,18 +661,13 @@ bool Session::confirmRun(int port, bool own, QString* error) {
     for (const QString& id : others) {
         Sample s;
         if (!findSample(id, &s) || s.status == Status::Analysing) continue;
-        if (s.hasData()) s.note(QStringLiteral("The points received are not this sample's: kept as \"Points not from %1\"").arg(s.name));
+        if (std::any_of(kept.begin(), kept.end(), [&](const Sample& k) { return k.port == s.port; })) s.note(QStringLiteral("The points received are not this sample's: kept as \"Points not from %1\"").arg(s.name));
         s.points.clear();
         s.p0Readings.clear();
         s.warmFs = s.coldFs = NAN;
         s.uncertain.clear();
-        if (Sample* l = live(id)) {   // its end could not be saved: saved without the points as soon as it can be
-            *l = s;
-            saveUnsaved();
-            emit sampleChanged(id);
-        } else {
-            saveSample(s);
-        }
+        m_live[id] = s;   // not saved: said, kept, and saved as soon as it can be (saveUnsaved)
+        if (persist(id)) m_live.remove(id);
     }
     emit event({{"kind", "confirm_run"}, {"text", (own ? QStringLiteral("The TriStar's analysis is of ") : QStringLiteral("The TriStar's analysis is not of ")) + names.join(", ")}});
     return true;
