@@ -325,7 +325,7 @@ void MainWindow::buildMenus() {
         bar->setObjectName("logTitle");
         auto* bl = new QHBoxLayout(bar);
         bl->setContentsMargins(10, 4, 6, 4);
-        bl->addWidget(label("Traffic log: every byte both ways (also saved in logs/traffic/)", "muted"), 1);
+        bl->addWidget(label("Traffic log: every byte both ways (logs/traffic/ keeps the commands, the answers and each change)", "muted"), 1);
         auto* close = new QPushButton("Hide  ✕");
         close->setProperty("ghost", true);
         close->setToolTip("Hide the traffic log");
@@ -1079,8 +1079,9 @@ QWidget* MainWindow::buildAnalysis() {
     m_anWhose->hide();
     connect(m_anWhose, &QPushButton::clicked, this, [this] {
         const int port = m_port + 1;
-        const auto doubt = [this, port] { return m_session->analyser() ? m_session->analyser()->state().ports[port - 1].uncertain : QString(); };
-        const QString asked = doubt();
+        const auto doubt = [this, port] { return m_session->analyser() ? m_session->analyser()->state().ports[port - 1] : PortState(); };
+        const PortState before = doubt();
+        const QString asked = before.uncertain;
         QStringList names;
         for (int k : m_session->inDoubtWith(port)) names << m_session->analyser()->state().ports[k - 1].sampleName;
         if (names.isEmpty()) return;
@@ -1096,7 +1097,8 @@ QWidget* MainWindow::buildAnalysis() {
         q.exec();
         if (q.clickedButton() != own && q.clickedButton() != other) return;
         QString e;
-        if (doubt() != asked) e = "The TriStar's analysis has changed meanwhile; nothing was done.";   // the answer was about another
+        const PortState after = doubt();
+        if (after.uncertain.isEmpty() || after.sampleId != before.sampleId || std::abs(after.uncertainStart - before.uncertainStart) > 60000) e = "The TriStar's analysis has changed meanwhile; nothing was done.";   // the answer was about another
         if (!e.isEmpty() || !m_session->confirmRun(port, q.clickedButton() == own, &e)) QMessageBox::warning(this, "Whose points?", e);
         refresh();
     });

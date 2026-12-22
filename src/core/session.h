@@ -4,12 +4,14 @@
 // point, each degas minute is kept in memory and saved every few minutes and at the end).
 #include "core/instruments.h"
 #include "core/sample.h"
+#include "core/trafficlog.h"
 
 #include <QHash>
 #include <QSet>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
+#include <memory>
 
 class QFile;
 
@@ -107,10 +109,11 @@ private:
     void onTemperature(int station, double minutes, double temp);
     void onDegasFinished(int station, bool complete, const QString& text);
     void onTraffic(const QString& device, bool out, const QByteArray& bytes);
-    bool openTraffic();
     void onShadow(const QString& device, const QString& what, const QByteArray& message);
     Sample* live(const QString& id);
     bool persist(const QString& id);
+    static constexpr int kSaveAgain = 30000;   // ms
+    void saveAgain();
     bool saveUnsaved();                     // saves again the live samples whose last save failed; true: all saved
     QSet<QString> m_unsaved;                // live samples whose last save failed (the instrument keeps its copy)
     void closeStaleRuns();   // samples left running by a closed program: taken up again on the real instruments
@@ -123,7 +126,8 @@ private:
     QHash<QString, Sample> m_live;          // running samples by id
     QHash<int, QString> m_portSample, m_stationSample;
     QHash<QString, double> m_lastSave;     // trace minute of the last save, by id
-    QFile* m_traffic = nullptr;
+    std::unique_ptr<TrafficLog> m_traffic;
+    TrafficLog& log();
     bool m_control = true;
     QByteArray m_calibration;
 };

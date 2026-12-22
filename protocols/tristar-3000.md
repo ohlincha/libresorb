@@ -60,12 +60,13 @@ Nothing the instrument sends names the run or the sample; the port, the method's
 same. What tells runs apart, and what LibreSorb does at the first status of a run after each new link:
 
 1. Points held that were received before the run was ever in doubt: the last one is read again (`1E`). The same pressure
-   and gas dosed is the same run; others are another run (the record is closed as ended, nothing more is fetched).
+   and gas dosed is the same run; others are another run (the record is closed with the points it has, nothing more is
+   fetched, no `11`).
 2. No such point: the start by the instrument's count (offset 108) against the start in the sample's record. The same
    within 60 s (plus 0.05 % of the time gone): the sample's own run, running or finished.
-3. Another start: another run, or the PC's clock was changed in between. It cannot be decided, nor when point and start (or
-   two ports) contradict each other. The points are fetched and saved, marked as uncertain, and `11` is not sent until the
-   operator answers *Whose points?*.
+3. Another start: another run, or the PC's clock was changed in between. It cannot be decided. The points are fetched and
+   saved, marked as uncertain, and `11` is not sent until the operator answers *Whose points?*. The same when one port's
+   point says ours and another's, started with it, does not.
 
 All ports of a run start together, so what is found for one port holds for the records started with it.
 
@@ -77,9 +78,9 @@ are fetched when the link is back.
 | Offset | What |
 |---|---|
 | 100 | run state: 0 idle, 1 running, 3 terminating, 4 finished (waits for the PC's `11`, then 0) |
-| 108 | u32 seconds since the last start (`10`). It goes on through suspend, skip, cancel, a restart of the PC's program and a pulled cable, and after the end and the sign-off, until the next start sets it to 0. In the recordings of 10 and 11 December 2026 (10 starts) it agrees with the PC's clock at the start to within 2 s (5 s right after a link reset); over 22 h the two clocks drifted 17 s apart. Not seen: the instrument switched off and on during a run |
+| 108 | u32 seconds since the last start (`10`). It goes on through suspend, skip, cancel, a restart of the PC's program and a pulled cable, and after the end and the sign-off, until the next start sets it to 0. In the recordings of 10, 11 and 21 December 2026 (11 starts) it agrees with the PC's clock at the start to within 2 s (5 s right after a link reset); over 22 h the two clocks drifted 17 s apart. Not seen: the instrument switched off and on during a run |
 | 124 | u16 log count |
-| 126 + 40·k | port k (0–2), 40 bytes: state (3 running, 4 finished, 0 idle, cancelled, or ended while other ports go on), phase (low nibble `E` isotherm, `C` terminating; bit `10` once P0 is measured: `12`, `1E`, `1C`), step (21–31 evacuation, 18 end of evacuation, 27 leak test). A port that ends while others go on: state 0 with phase `1C` when it finished, phase 0 when it was cancelled |
+| 126 + 40·k | port k (0–2), 40 bytes: state (3 running, 4 finished, 0 idle, cancelled, or ended while other ports go on), phase (low nibble `E` isotherm, `C` terminating; bit `10` once P0 is measured: `12`, `1E`, `1C`), step (21–31 evacuation, 18 end of evacuation, 27 leak test). A port that ends while others go on: state 0 with phase `1C` when it finished, phase 0 when it was cancelled. At the end of the run (byte 100 = 3, then 4) every port of the run is in state 4, with phase `0C` or `1C` when the instrument ended it itself and phase 0 when it was cancelled (eight cancelled runs of 10 December 2026, three normal ends; a cancel on the isotherm not recorded) |
 | 264 + 4·k | u16 points measured on port k; +2 the adsorption points |
 
 All three ports' fields were seen in a real three-port run (11 Dec 2026): ports 3 and 2 finished before port 1.
@@ -93,10 +94,15 @@ All three ports' fields were seen in a real three-port run (11 Dec 2026): ports 
 | `15 <k>` | `69 <k>` f32 warm free space, u16, f32 cold free space, u16 |
 | `1C <k> 00 00` | `70 <k> 00 00` f32 P0 (mmHg) measured in the P0 tube, u16 (40; not understood): asked once per port when the port's status phase gains bit `10` (P0 measured: phase `12`, then `1E` on the isotherm), before its first point (real LN2 run, 11 Dec 2026: 769.82 mmHg, the value the manufacturer's report shows) |
 
+A run can end with fewer points than its table has: the instrument passes over a target when the pressure is already beyond
+it. In a real three-port run (21 December 2026, 77 targets) the ports measured 75, 77 and 76 points; the desorption dose
+overshot targets close together near saturation. All ended at the last target. LibreSorb calls a run complete when the
+instrument ended it itself and its last point belongs to the last target.
+
 The two bytes after a point's minutes are not understood: 0 in the one-port run of 10 December 2026, but 47, 32, 608 and
 64 in turn, the same on all ports, in the three-port run of 11 December. The minutes are the low 16 bits alone: in all 236
-points recorded (8; 77, 76 and 75 on ports 1, 2 and 3) they equal the times in the manufacturer's sample files, and the
-status's seconds since the start to the minute. LibreSorb up to 0.9.16 read all 32 bits; it corrects such times when it
+points recorded (8; 77, 76 and 75 on ports 1, 2 and 3) they equal the times in the manufacturer's sample files, and in
+these and the 228 of LibreSorb's own run of 21 December the status's seconds since the start to the minute. LibreSorb up to 0.9.16 read all 32 bits; it corrects such times when it
 opens a sample (the file itself is not rewritten).
 
 The quantity adsorbed (cm³/g STP) is computed on the PC, as the manufacturer's software does (checked against its

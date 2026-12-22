@@ -554,6 +554,8 @@ void SerialAnalyser::adopt(int port, const Sample& sample) {
         r.lastMinutes = sample.points.last().t;
         r.lastP = sample.points.last().p;
         r.lastDosed = sample.points.last().dosed;
+        r.lastX = sample.points.last().x;
+        r.lastDesorption = sample.points.last().desorption;
     }
     r.warm = sample.warmFs;
     r.cold = sample.coldFs;
@@ -577,65 +579,68 @@ void SerialAnalyser::adopt(int port, const Sample& sample) {
     emit changed();
 }
 
-bool SerialAnalyser::startedThen(qint64 at, qint64 now) const {
+bool SerialAnalyser::startedThen(qint64 at) const {   // by the clock when the status came: its count stands still since
     const qint64 age = qint64(m_last.seconds) * 1000;
-    return at > 0 && std::abs(now - age - at) <= kSameStart + age / 2000;   // the clocks drift by some seconds a day
+    return at > 0 && std::abs(m_statusAt - age - at) <= kSameStart + age / 2000;   // the clocks drift by some seconds a day
 }
 
 // The first status of a run after a new link: LibreSorb's own run, or one started elsewhere meanwhile?
-void SerialAnalyser::verifyRuns(qint64 now) {
-    if (m_ownRun && !startedThen(m_ownStart, now)) m_ownRun = false;
+void SerialAnalyser::verifyRuns() {
+    if (m_ownRun && !startedThen(m_ownStart)) m_ownRun = false;
     for (Run& r : m_run) {
         if (!r.active) continue;
         r.evidence = Run::None;
-        r.whose = r.fetched > 0 && std::isfinite(r.lastP) && std::isfinite(r.lastDosed) ? Run::Compare : Run::Pending;
+        r.whose = r.fetched > 0 && std::isfinite(r.lastP) ? Run::Compare : Run::Pending;
     }
-    decide(now);
+    decide();
 }
 
 static bool together(qint64 a, qint64 b) { return a > 0 && b > 0 && std::abs(a - b) <= kSameStart; }
 
+QString SerialAnalyser::replacedText(int i) const {
+    return QStringLiteral("The TriStar runs another analysis now: the run on port %1 ended earlier (%2 points received)")
+        .arg(i + 1).arg(m_run[i].fetched);
+}
+
 void SerialAnalyser::replaced(int i) {
     const qint64 started = m_run[i].startedAt;
+    m_ownRun = false;
     for (int k = 0; k < kPorts; ++k)
         if (k == i || (m_run[k].active && together(m_run[k].startedAt, started)))
-            finishRun(k + 1, false, QStringLiteral("The TriStar runs another analysis now: the run on port %1 ended "
-                                                   "earlier (%2 points received)").arg(k + 1).arg(m_run[k].fetched));
+            finishRun(k + 1, false, replacedText(k));
 }
 
-// Once every point held has been read again: a run of which a point is the same is ours, one of which a point differs is
-// not; both in one run, or a point that differs in a run started when ours was, cannot be: the operator is asked. With no
-// point to compare, the start decides
-void SerialAnalyser::decide(qint64 now) {
+// Once every point held has been read again. A point that differs: the instrument runs another analysis, and that record
+// is closed with the points it has (never mixed with others). The same point: the run is ours, unless a point of a port
+// started with it differs, which cannot be: then the operator is asked. With no point to compare, the start decides
+void SerialAnalyser::decide() {
     for (const Run& r : m_run)
         if (r.active && r.whose == Run::Compare) return;
-    const auto withIt = [this](int i, Run::Evidence e) {   // a port started with port i has that evidence
+    bool contradicted[kPorts] = {};
+    for (int i = 0; i < kPorts; ++i) {
+        const Run r = m_run[i];
+        if (!r.active || r.whose != Run::Pending || r.evidence != Run::Different) continue;
+        bool same = false;
         for (int k = 0; k < kPorts; ++k)
-            if (m_run[k].active && m_run[k].whose == Run::Pending && m_run[k].evidence == e &&
-                (k == i || together(m_run[k].startedAt, m_run[i].startedAt)))
-                return true;
-        return false;
-    };
-    for (int i = 0; i < kPorts; ++i) {
-        const Run& r = m_run[i];
-        if (r.active && r.whose == Run::Pending && r.evidence == Run::Same && !r.wasUncertain && !withIt(i, Run::Different)) return claim(i, now);
+            if (k != i && m_run[k].active && m_run[k].evidence == Run::Same && together(m_run[k].startedAt, r.startedAt)) same = true;
+        for (int k = 0; k < kPorts; ++k)
+            if (same && k != i && m_run[k].active && together(m_run[k].startedAt, r.startedAt)) contradicted[k] = true;
+        if (same) finishRun(i + 1, false, replacedText(i));
+        else replaced(i);
     }
-    for (int i = 0; i < kPorts; ++i) {
-        const Run& r = m_run[i];
-        if (r.active && r.whose == Run::Pending && r.evidence == Run::Different && !withIt(i, Run::Same) && !startedThen(r.startedAt, now)) replaced(i);
-    }
-    for (int i = 0; i < kPorts; ++i) {
-        const Run& r = m_run[i];
-        if (r.active && r.whose == Run::Pending && !r.wasUncertain && !withIt(i, Run::Different) && startedThen(r.startedAt, now)) return claim(i, now);
-    }
+    const auto open = [&](int i) { return m_run[i].active && m_run[i].whose == Run::Pending && !m_run[i].wasUncertain && !contradicted[i]; };
     for (int i = 0; i < kPorts; ++i)
-        if (m_run[i].active && m_run[i].whose == Run::Pending) doubt(i, now);
+        if (open(i) && m_run[i].evidence == Run::Same) return claim(i);
+    for (int i = 0; i < kPorts; ++i)
+        if (open(i) && startedThen(m_run[i].startedAt)) return claim(i);
+    for (int i = 0; i < kPorts; ++i)
+        if (m_run[i].active && m_run[i].whose == Run::Pending) doubt(i);
 }
 
-void SerialAnalyser::claim(int i, qint64 now) {
+void SerialAnalyser::claim(int i) {
     const qint64 started = m_run[i].startedAt;
     m_ownRun = true;
-    m_ownStart = now - qint64(m_last.seconds) * 1000;
+    m_ownStart = m_statusAt - qint64(m_last.seconds) * 1000;
     for (int k = 0; k < kPorts; ++k) {
         Run& r = m_run[k];
         if (!r.active) continue;
@@ -653,17 +658,18 @@ void SerialAnalyser::claim(int i, qint64 now) {
     }
 }
 
-void SerialAnalyser::doubt(int i, qint64 now) {
+void SerialAnalyser::doubt(int i) {
     Run& r = m_run[i];
     r.whose = Run::Uncertain;
     r.wasUncertain = true;   // until the operator has said whose: the points received from now on prove nothing
     m_ownRun = false;
     const auto when = [](qint64 t) { return t > 0 ? QDateTime::fromMSecsSinceEpoch(t).toString("d MMM HH:mm") : QStringLiteral("an unknown time"); };
-    r.doubt = startedThen(r.startedAt, now)
-                  ? QStringLiteral("The points %1 has are not all the ones in the TriStar: its analysis may be another sample's").arg(r.sampleName)
+    r.doubt = startedThen(r.startedAt)
+                  ? QStringLiteral("The points of a sample started with %1 are not the ones in the TriStar: its analysis may be another sample's").arg(r.sampleName)
                   : QStringLiteral("The TriStar's analysis was started %1, not %2 as %3 was: it may be another sample's")
-                  .arg(when(now - qint64(m_last.seconds) * 1000), when(r.startedAt), r.sampleName);
+                  .arg(when(m_statusAt - qint64(m_last.seconds) * 1000), when(r.startedAt), r.sampleName);
     m_st.ports[i].uncertain = r.doubt;
+    m_st.ports[i].uncertainStart = m_statusAt - qint64(m_last.seconds) * 1000;
     emit uncertain(i + 1, r.doubt);
 }
 
@@ -674,7 +680,7 @@ bool SerialAnalyser::confirmRun(int port, bool own, QString* error) {
         return false;
     }
     if (own) {
-        claim(port - 1, QDateTime::currentMSecsSinceEpoch());
+        claim(port - 1);
     } else {
         const qint64 started = m_run[port - 1].startedAt;
         for (int i = 0; i < kPorts; ++i)
@@ -761,6 +767,39 @@ void SerialAnalyser::finishRun(int port, bool complete, const QString& text) {
     p.uncertain.clear();
     p.canSkip = p.paused = false;
     emit finished(port, complete, text);
+}
+
+// The last point measured belongs to the last target of the method. The instrument passes over a target the pressure is
+// already beyond (real run 2026-12-21: 75, 77 and 76 points of 77), so the number of points does not tell
+bool SerialAnalyser::atLastTarget(const Run& r) {
+    const QVector<TablePoint>& t = r.method.table;
+    if (t.isEmpty() || !r.fetched || r.fetched >= t.size()) return !t.isEmpty() && r.fetched >= t.size();
+    const TablePoint& last = t.last();
+    if (last.desorption != r.lastDesorption || !std::isfinite(r.lastX)) return false;
+    if (t.size() < 2 || t[t.size() - 2].desorption != last.desorption) return true;
+    const double half = (last.x + t[t.size() - 2].x) / 2;   // nearer to the last than to the one before, or beyond it
+    return last.desorption ? r.lastX <= half : r.lastX >= half;
+}
+
+// The run on a port has ended, with all its points here: complete when the instrument ended it itself (phase C,
+// terminating; a cancelled port: phase 0) at the last target
+void SerialAnalyser::endRun(int i, const Status& s) {
+    const Run& r = m_run[i];
+    const int planned = int(r.method.table.size()), missed = planned - r.fetched;
+    const bool itself = (s.ports[i].phase & 0x0F) == 0x0C;
+    const bool complete = !r.cancelled && atLastTarget(r) && (itself || missed <= 0 || s.run == 0);
+    QString t;
+    if (complete) {
+        t = QStringLiteral("Analysis complete on port %1 (%2 points)").arg(i + 1).arg(r.fetched);
+        if (missed > 0)
+            t += QStringLiteral(". The instrument passed %1 of the %2 targets without measuring: the pressure was already beyond %3")
+                     .arg(missed).arg(planned).arg(missed == 1 ? "it" : "them");
+    } else if (r.cancelled || !itself) {
+        t = QStringLiteral("Analysis stopped on port %1 (%2 of %3 points)").arg(i + 1).arg(r.fetched).arg(planned);
+    } else {
+        t = QStringLiteral("Analysis ended on port %1 before the last target (%2 of %3 points)").arg(i + 1).arg(r.fetched).arg(planned);
+    }
+    finishRun(i + 1, complete, t);
 }
 
 void SerialAnalyser::sendRaw(quint16 w, const QByteArray& payload) {
@@ -988,7 +1027,8 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
     if (type == 0x70) {   // measured P0
         if (msg.size() >= 2 && answers(m_query, type, quint8(msg[1]))) m_query.clear();
         const P0Reply r = parseP0(msg);
-        if (r.ok && !m_verify && m_run[r.port - 1].active) {
+        const auto known = [this](int i) { return m_run[i].whose != Run::Compare && m_run[i].whose != Run::Pending; };
+        if (r.ok && !m_verify && m_run[r.port - 1].active && known(r.port - 1)) {
             Run& run = m_run[r.port - 1];
             if (r.p0 > 100 && r.p0 < 2000 && std::isfinite(r.p0)) {
                 run.p0At = QDateTime::currentMSecsSinceEpoch();
@@ -1010,7 +1050,7 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
         if (answers(m_query, type, quint8(msg[1]))) m_query.clear();
         const int i = quint8(msg[1]);
         const double warm = f32(msg, 2), cold = f32(msg, 8);
-        if (m_verify) return;
+        if (m_verify || (i >= 0 && i < kPorts && (m_run[i].whose == Run::Compare || m_run[i].whose == Run::Pending))) return;
         if (i >= 0 && i < kPorts && m_run[i].active && !(warm > 0 && cold > 0 && std::isfinite(warm) && std::isfinite(cold))) {
             if (!m_run[i].fsRetryAt) emit step(i + 1, "The free space read back is not usable yet: asked again");
             m_run[i].fsRetryAt = QDateTime::currentMSecsSinceEpoch() + 5000;
@@ -1029,6 +1069,7 @@ void SerialAnalyser::onStatus(const Status& s) {
     const bool first = !m_statusSeen;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     m_statusSeen = true;
+    m_statusAt = now;
     m_last = s;
     m_st.connected = true;
     m_st.valves = s.valves;
@@ -1047,7 +1088,7 @@ void SerialAnalyser::onStatus(const Status& s) {
         }
     if (m_verify && s.run != 0) {
         m_verify = false;
-        verifyRuns(now);
+        verifyRuns();
     }
     for (int i = 0; i < kPorts; ++i) {
         PortState& p = m_st.ports[i];
@@ -1083,7 +1124,7 @@ void SerialAnalyser::onStatus(const Status& s) {
         } else if (ps.state == 4) {
             t = "Finishing: the instrument evacuates and backfills";
         } else if (r.seen) {
-            t = "Stopped on the instrument";
+            t = (ps.phase & 0x0F) == 0x0C ? "Finished: waiting for the other ports" : "Stopped on the instrument";
         } else {
             t = "Waiting for the instrument";
         }
@@ -1107,10 +1148,7 @@ void SerialAnalyser::onStatus(const Status& s) {
         // all ports of a run are in state 3 from its start: 0 later (or after a reconnection) is a port that ended
         // while others go on: finished (phase 0x1C, terminating: real run 2026-12-11) or cancelled (phase 0)
         if (s.run == 1 && s.ports[i].state == 0 && (r.seen || r.adopted)) {
-            if ((s.ports[i].phase & 0x0F) == 0x0C)
-                finishRun(i + 1, true, QStringLiteral("Analysis complete on port %1 (%2 points)").arg(i + 1).arg(r.fetched));
-            else
-                finishRun(i + 1, false, QStringLiteral("Analysis stopped on port %1 (%2 points)").arg(i + 1).arg(r.fetched));
+            endRun(i, s);
         }
     }
     if (s.run == 4 && allFetched && !doubtful) {   // in doubt: the instrument keeps its points until the operator has said whose
@@ -1125,12 +1163,7 @@ void SerialAnalyser::onStatus(const Status& s) {
                 m_signOffAt = now;
             }
             for (int i = 0; i < kPorts; ++i) {
-                Run& r = m_run[i];
-                if (!r.active) continue;
-                const bool complete = !r.cancelled && r.fetched >= r.method.table.size();
-                finishRun(i + 1, complete,
-                          complete ? QStringLiteral("Analysis complete (%1 points)").arg(r.fetched)
-                                   : QStringLiteral("Analysis ended on port %1 (%2 of %3 points)").arg(i + 1).arg(r.fetched).arg(r.method.table.size()));
+                if (m_run[i].active) endRun(i, s);
             }
         }
     } else if (s.run == 0) {
@@ -1141,7 +1174,9 @@ void SerialAnalyser::onStatus(const Status& s) {
             if (!r.active) continue;
             // a status asked for before the start was sent (or the instrument still reading the script) shows idle
             const bool late = !r.adopted && now - r.startedAt > kStartGrace;
-            if (r.seen || (r.adopted && !first))
+            if ((r.seen || (r.adopted && !first)) && !r.cancelled && r.whose == Run::Own && !m_verify && atLastTarget(r))
+                endRun(i, s);
+            else if (r.seen || (r.adopted && !first))
                 finishRun(i + 1, false, QStringLiteral("The TriStar is idle: the run on port %1 ended (%2 points received)").arg(i + 1).arg(r.fetched));
             else if (late)
                 finishRun(i + 1, false, QStringLiteral("The TriStar did not start the run on port %1").arg(i + 1));
@@ -1231,9 +1266,10 @@ void SerialAnalyser::onPoint(const PointReply& rp) {
     if (r.active && r.whose == Run::Compare && rp.index == r.fetched - 1) {
         // the sample file keeps the instrument's numbers in full: the same point is the same number
         const auto same = [](double held, double read) { return std::abs(held - read) <= 1e-6 * std::abs(held); };
-        r.evidence = same(r.lastP, rp.p) && same(r.lastDosed, rp.dosed) ? Run::Same : Run::Different;
+        // (a sample saved without the gas dosed: another pressure still tells another run, the same one proves nothing)
+        r.evidence = !same(r.lastP, rp.p) ? Run::Different : !std::isfinite(r.lastDosed) ? Run::None : same(r.lastDosed, rp.dosed) ? Run::Same : Run::Different;
         r.whose = Run::Pending;
-        decide(QDateTime::currentMSecsSinceEpoch());
+        decide();
         emit changed();
         return;
     }
@@ -1263,6 +1299,8 @@ void SerialAnalyser::onPoint(const PointReply& rp) {
     pt.desorption = rp.index >= std::max(m.adsorptionPoints(), m_last.ports[i].adsorption);
     pt.n = smp::quantityAdsorbed(rp.p, rp.dosed, r.warm, r.cold, m.gas.bathK, m.gas.nonideality, r.mass);
     pt.dosed = rp.dosed;
+    r.lastX = pt.x;
+    r.lastDesorption = pt.desorption;
     emit pointMeasured(rp.port, pt);
     emit changed();
 }

@@ -195,6 +195,8 @@ private:
         QString doubt;               // Uncertain: why, as shown
         bool wasUncertain = false;   // the points held were uncertain already: they prove nothing
         double lastP = NAN, lastDosed = NAN;   // the last point held
+        double lastX = NAN;          // its P/P0
+        bool lastDesorption = false;
         qint64 startedAt = 0;        // the start was sent (ms); an idle status within kStartGrace is not the end
         qint64 fsRetryAt = 0;        // a free space read back unusable: asked again from then
         QString sampleId, sampleName;
@@ -211,6 +213,8 @@ private:
         bool p0BadNoted = false;     // an unusable answer is noted once
         double lastMinutes = 0;      // the instrument's time of the latest point (min)
     };
+    static bool atLastTarget(const Run& r);
+    void endRun(int i, const Status& s);
     Run m_run[kPorts];
     Status m_last;
     bool m_statusSeen = false;       // a status read since the link was (re)established
@@ -219,12 +223,14 @@ private:
     qint64 m_queryAt = 0;
     bool m_verify = false;           // a new link or a run taken up again: is the instrument's run ours?
     qint64 m_ownStart = 0;           // when the run of m_ownRun started (ms)
-    bool startedThen(qint64 at, qint64 now) const;   // the instrument's last start was at that time
-    void verifyRuns(qint64 now);
+    qint64 m_statusAt = 0;           // when m_last came (ms)
+    bool startedThen(qint64 at) const;   // the instrument's last start was at that time
+    void verifyRuns();
     void replaced(int i);           // port i's run, and those started with it, ended: the instrument runs another
-    void decide(qint64 now);        // once no comparison is left
-    void claim(int i, qint64 now);   // port i's run is the instrument's: so are those started with it, and no others
-    void doubt(int i, qint64 now);
+    QString replacedText(int i) const;
+    void decide();                  // once no comparison is left
+    void claim(int i);               // port i's run is the instrument's: so are those started with it, and no others
+    void doubt(int i);
     bool m_ownRun = false;           // the instrument's run is one LibreSorb started or took up (11 is ours to send)
     qint64 m_signOffAt = 0;          // 11 sent (ms); sent again if the instrument still shows the end later
     std::function<bool()> m_signOffGate;

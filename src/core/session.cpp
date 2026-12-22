@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QTimer>
 
 namespace sorb {
 
@@ -23,6 +24,7 @@ Session::~Session() {
 void Session::setDataRoot(const QString& dir) {
     if (dir.isEmpty()) return;
     m_root = dir;
+    m_traffic.reset();
     QDir().mkpath(m_root);
 }
 
@@ -159,11 +161,7 @@ void Session::disconnectInstruments() {
         m_degasser->close();
         delete m_degasser;
     }
-    if (m_traffic) {
-        m_traffic->close();
-        delete m_traffic;
-        m_traffic = nullptr;
-    }
+    m_traffic.reset();
     emit instrumentsChanged();
 }
 
@@ -326,10 +324,15 @@ bool Session::persist(const QString& id) {
         m_unsaved.remove(id);
     } else if (!m_unsaved.contains(id)) {   // said once; saved again with the next change or before the sign-off
         m_unsaved.insert(id);
-        emit message(e + " (the instrument keeps the points until they are saved)", true);
+        emit message(e + " (tried again every half minute; the instrument keeps the points until they are saved)", true);
+        QTimer::singleShot(kSaveAgain, this, &Session::saveAgain);
     }
     emit sampleChanged(id);
     return ok;
+}
+
+void Session::saveAgain() {
+    if (!saveUnsaved()) QTimer::singleShot(kSaveAgain, this, &Session::saveAgain);
 }
 
 bool Session::saveUnsaved() {
@@ -337,6 +340,7 @@ bool Session::saveUnsaved() {
         Sample* s = live(id);
         if (s && !s->save()) continue;
         m_unsaved.remove(id);
+        if (s) emit sampleChanged(id);
         if (s && s->status != Status::Analysing && s->status != Status::Degassing) m_live.remove(id);   // it had ended
     }
     return m_unsaved.isEmpty();
@@ -631,7 +635,7 @@ bool Session::confirmRun(int port, bool own, QString* error) {
     };
     for (const QString& id : others) {
         Sample s;
-        if (!liveSample(id, &s) || !(s.hasData() || !s.p0Readings.isEmpty() || (s.method.freeSpace == "measured" && std::isfinite(s.coldFs)))) continue;
+        if (!liveSample(id, &s) || !s.hasData()) continue;   // without points: its P₀ and free space go to the log, below
         Sample k;
         k.name = QStringLiteral("Points not from %1, port %2, %3").arg(s.name).arg(s.port).arg(QDate::currentDate().toString("d MMM yyyy"));
         k.owner = s.owner;
@@ -662,6 +666,9 @@ bool Session::confirmRun(int port, bool own, QString* error) {
         Sample s;
         if (!findSample(id, &s) || s.status == Status::Analysing) continue;
         if (std::any_of(kept.begin(), kept.end(), [&](const Sample& k) { return k.port == s.port; })) s.note(QStringLiteral("The points received are not this sample's: kept as \"Points not from %1\"").arg(s.name));
+        for (const QPointF& q : s.p0Readings) s.note(QStringLiteral("Not this sample's: P₀ %1 mmHg after %2 min").arg(q.y(), 0, 'f', 2).arg(q.x(), 0, 'f', 0));
+        if (s.method.freeSpace == "measured" && std::isfinite(s.coldFs))
+            s.note(QStringLiteral("Not this sample's: free space warm %1 cm³, cold %2 cm³").arg(s.warmFs, 0, 'f', 4).arg(s.coldFs, 0, 'f', 4));
         s.points.clear();
         s.p0Readings.clear();
         s.warmFs = s.coldFs = NAN;
@@ -699,31 +706,21 @@ void Session::onAnalysisFinished(int port, bool complete, const QString& text) {
 
 void Session::problem(const QString& note) { emit event({{"kind", "problem"}, {"note", note}}); }
 
-bool Session::openTraffic() {
-    if (m_traffic) return m_traffic->isOpen();
-    QDir().mkpath(m_root + "/logs/traffic");
-    m_traffic = new QFile(m_root + "/logs/traffic/" + QDate::currentDate().toString("yyyy-MM-dd") + ".jsonl");
-    return m_traffic->open(QIODevice::Append);
-}
-
 void Session::onTraffic(const QString& device, bool out, const QByteArray& bytes) {
     emit traffic(device, out ? QStringLiteral("out") : QStringLiteral("in"), bytes);
-    if (!openTraffic()) return;
-    const QJsonObject o{{"t", QDateTime::currentMSecsSinceEpoch() / 1000.0}, {"device", device}, {"dir", out ? "out" : "in"},
-                        {"hex", QString::fromLatin1(bytes.toHex())}};
-    m_traffic->write(QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n");
-    m_traffic->flush();
+    log().add(device, out, bytes, QDateTime::currentMSecsSinceEpoch());
 }
 
 // A command built but not sent (monitoring only): in the traffic log as dir "shadow", for comparison with recordings
 // of the instrument's own software (LibreSorbCLI shadow compare).
 void Session::onShadow(const QString& device, const QString& what, const QByteArray& message) {
     emit traffic(device, QStringLiteral("shadow"), message);
-    if (!openTraffic()) return;
-    const QJsonObject o{{"t", QDateTime::currentMSecsSinceEpoch() / 1000.0}, {"device", device}, {"dir", "shadow"},
-                        {"what", what}, {"hex", QString::fromLatin1(message.toHex())}};
-    m_traffic->write(QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n");
-    m_traffic->flush();
+    log().shadow(device, what, message, QDateTime::currentMSecsSinceEpoch());
+}
+
+TrafficLog& Session::log() {
+    if (!m_traffic) m_traffic.reset(new TrafficLog(m_root + "/logs/traffic"));
+    return *m_traffic;
 }
 
 }  // namespace sorb

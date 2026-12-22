@@ -757,8 +757,9 @@ private slots:
         QVERIFY(l.ses->analyser()->state().ports[0].elsewhere);
     }
 
-    // The start says ours, the point held says not (the PC's clock was moved just so), or one port's says ours and the
-    // other's not: the operator is asked, nothing is signed off
+    // The start says ours, the point held says not (the PC's clock was moved just so): another run, closed with its own
+    // point only. One port's point says ours and the other's not: that one is closed, the operator is asked about the
+    // first. Nothing is signed off
     void contradictingEvidence_data() {
         QTest::addColumn<bool>("twoPorts");
         QTest::newRow("start and point") << false;
@@ -778,12 +779,37 @@ private slots:
         Left l;
         left(l, twoPorts ? d.tri.started.addSecs(-900) : d.tri.started, 1, twoPorts ? QVector<int>{1, 2} : QVector<int>{1});
         reopen(l);
-        QTRY_VERIFY_WITH_TIMEOUT(!l.now().uncertain.isEmpty(), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(l.now().status, Status::Stopped, 10000);
         QTest::qWait(3000);
         QVERIFY(!d.signedOff());
-        QCOMPARE(l.now().points.size(), 2);
-        QCOMPARE(l.now().status, Status::Analysing);
-        if (twoPorts) QVERIFY(!l.now(1).uncertain.isEmpty());
+        QCOMPARE(l.now().points.size(), 1);
+        QCOMPARE(l.now().points[0].p, double(75.123f));   // its own
+        QVERIFY(l.now().uncertain.isEmpty());
+        if (twoPorts) {
+            QVERIFY(!l.now(1).uncertain.isEmpty());
+            QCOMPARE(l.now(1).points.size(), 2);
+        }
+    }
+
+    // No, before the first point: the P0 read is in the log, not in the sample, which can be measured
+    void notOursBeforeTheFirstPoint() {
+        Dev d(this);
+        d.tri.run = 1;
+        d.tri.state[0] = 3;
+        d.tri.p0[0] = 769.5f;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        Left l;
+        left(l, d.tri.started.addSecs(-900));
+        l.s[0].method.p0Mode = "intervals";
+        QVERIFY(l.s[0].save());
+        reopen(l);
+        QTRY_COMPARE_WITH_TIMEOUT(int(l.now().p0Readings.size()), 1, 10000);
+        QString e;
+        QVERIFY2(l.ses->confirmRun(1, false, &e), qPrintable(e));
+        QCOMPARE(l.ses->samples(true).size(), 1);
+        QVERIFY(l.now().p0Readings.isEmpty() && l.now().uncertain.isEmpty());
+        const QVector<LogEntry> logged = l.now().log;
+        QVERIFY(std::any_of(logged.begin(), logged.end(), [](const LogEntry& x) { return x.text.contains("P₀ 769.50 mmHg"); }));
     }
 
     // Disconnected and connected again with an ended port's points not saved: they are not forgotten
@@ -817,6 +843,56 @@ private slots:
             QVERIFY(Sample::load(s.path, &saved));
             QCOMPARE(saved.points.size(), 2);
         }
+    }
+
+    // Ports that ended with fewer points than targets, as in the real run of 2026-12-21: the instrument passed over targets
+    // the pressure was already beyond. Complete whether the port ends first or with the run; a cancelled port, or one that
+    // ended before its last target, is not
+    void fewerPointsThanTargets_data() {
+        QTest::addColumn<bool>("last");       // the port ends with the whole run, not while another goes on
+        QTest::addColumn<QVector<double>>("x");
+        QTest::addColumn<int>("phase");
+        QTest::addColumn<bool>("complete");
+        const QVector<double> all{0.1, 0.5, 0.95, 0.9, 0.5, 0.1}, passed{0.1, 0.5, 0.94, 0.89, 0.105}, early{0.1, 0.5, 0.95, 0.9, 0.5};
+        for (bool last : {false, true}) {
+            const char* w = last ? "with the run" : "before another port";
+            QTest::addRow("all, %s", w) << last << all << 0x1C << true;
+            QTest::addRow("one passed over, %s", w) << last << passed << 0x1C << true;
+            QTest::addRow("one passed over, no P0 tube, %s", w) << last << passed << 0x0C << true;
+            QTest::addRow("ended early, %s", w) << last << early << 0x1C << false;
+            QTest::addRow("on adsorption only, %s", w) << last << QVector<double>{0.1} << 0x1C << false;
+            QTest::addRow("cancelled, %s", w) << last << passed << 0 << false;
+        }
+    }
+    void fewerPointsThanTargets() {
+        QFETCH(bool, last);
+        QFETCH(QVector<double>, x);
+        QFETCH(int, phase);
+        QFETCH(bool, complete);
+        Dev d(this);
+        d.tri.run = 1;
+        d.tri.state[0] = d.tri.state[1] = 3;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        Left l;
+        left(l, d.tri.started, 0, {1, 2});
+        for (Sample& s : l.s) {
+            s.method.table.clear();
+            for (double t : {0.1, 0.5, 0.95}) s.method.table << TablePoint{t, false, {}, 0};
+            for (double t : {0.9, 0.5, 0.1}) s.method.table << TablePoint{t, true, {}, 0};
+            QVERIFY(s.save());
+        }
+        reopen(l);
+        for (int k = 0; k < x.size(); ++k) d.tri.pts[0] << FakeTriStar::Pt{float(x[k] * 750), 3.0f + k, quint32(40 + k)};
+        d.tri.adsorption[0] = std::min(3, int(x.size()));
+        QTRY_COMPARE_WITH_TIMEOUT(l.now().points.size(), x.size(), 15000);
+        QCOMPARE(l.now().status, Status::Analysing);
+        d.tri.phase[0] = phase;
+        if (last) d.tri.finishAll();
+        else d.tri.state[0] = 0;
+        QTRY_COMPARE_WITH_TIMEOUT(l.now().status, complete ? Status::Complete : Status::Stopped, 8000);
+        const QString said = l.now().log.last().text;
+        QCOMPARE(said.contains("passed 1 of the 6 targets without measuring"), complete && x.size() == 5);
+        if (last) QTRY_VERIFY_WITH_TIMEOUT(d.signedOff(), 5000);
     }
 
     // Records of two runs: the one that started when the instrument's did is followed, the older one is closed

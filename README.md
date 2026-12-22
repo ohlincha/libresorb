@@ -58,8 +58,9 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   byte for byte against a recording of the manufacturer's software (see `protocols/`).
 - **Serial connections recover by themselves (0.7.1):** a port that is missing or busy at start, a pulled cable or
   USB adapter (found again under a new name by its serial number), an instrument that restarts or stops answering,
-  and corrupted frames: the program reopens the port and resets the link, retrying without end. Every byte is logged
-  to `logs/traffic/`. Tested against simulated instruments on a virtual cable.
+  and corrupted frames: the program reopens the port and resets the link, retrying without end. Commands, answers and every change
+  of status are logged to `logs/traffic/` (unchanged status polls are left out but for a sample every 10 s during a run and
+  every minute otherwise: about 2 MB a day; 300 MB at most, the oldest files go first). Tested against simulated instruments on a virtual cable.
 - **Import:** the analyser's sample files (.SMP): the isotherm, mass, free space, P0, adsorptive and degas.
 - **Standard methods (0.4):** the built-in methods are the lab's own: the N2 isotherm table used inthe standard table (41 adsorption, 36 desorption points), BET only (11 points), micropores from P/P0 0.0032, and
   the five most used degas programmes. A method used for the first time is kept in the user's own methods.

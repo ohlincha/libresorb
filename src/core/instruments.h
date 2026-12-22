@@ -32,6 +32,7 @@ struct PortState {
     bool canFinish = false;     // Finish now may end the isotherm here (points measured, driver supports it)
     bool paused = false;
     QString uncertain;          // the points may not be this sample's: why (see Analyser::confirmRun); empty: they are
+    qint64 uncertainStart = 0;  // when that analysis started (ms): the same within a minute is the same analysis
     bool elsewhere = false;     // an analysis on this port that LibreSorb does not follow (started by other software)
     bool busy() const { return phase != Phase::Idle && phase != Phase::Done && phase != Phase::Stopped; }
 };

@@ -160,13 +160,16 @@ public:
                 return;
             }
             run = 0;
-            for (int i = 0; i < 3; ++i) state[i] = 0, pts[i].clear();
+            for (int i = 0; i < 3; ++i) state[i] = 0, phase[i] = -1, pts[i].clear();
         }
     }
     void finishAll() {
         run = 4;
         for (int i = 0; i < 3; ++i)
-            if (state[i] == 3) state[i] = 4;
+            if (state[i] == 3) {   // ended by itself: phase C, terminating
+                state[i] = 4;
+                if (phase[i] < 0) phase[i] = 0x0C;
+            }
     }
     void send(int channel, const QByteArray& msg) {
         const auto parts = tristar::messageParts(msg);
