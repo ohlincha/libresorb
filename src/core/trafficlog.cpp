@@ -8,6 +8,8 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
+#include <algorithm>
 #include <QtEndian>
 
 namespace sorb {
@@ -109,6 +111,7 @@ bool TrafficLog::wantedSmartPrep(Device& d, bool out, const QByteArray& text, qi
     d.statusAsked = false;
     QByteArray answer = text.startsWith(';') ? text.mid(1) : text;
     answer.chop(1);
+    if (!answer.startsWith('0') || !answer.endsWith(':') || answer.count(':') != kStations) return true;   // damaged
     const QVector<smartprep::Record> records = smartprep::parseStatus(answer.mid(1));   // after the address
     if (records.size() != kStations) return true;
     QByteArray key;
@@ -154,13 +157,18 @@ bool TrafficLog::open(qint64 now) {
 // Only files of this log's own names, the oldest first; the one being written stays
 void TrafficLog::prune() {
     QFileInfoList files = QDir(m_dir).entryInfoList({"????-??-??.jsonl", "????-??-??-???.jsonl"}, QDir::Files);
+    static const QRegularExpression own(QStringLiteral("^(\\d{4}-\\d\\d-\\d\\d)(-\\d{3})?$"));
+    files.erase(std::remove_if(files.begin(), files.end(), [](const QFileInfo& f) {
+        const auto m = own.match(f.completeBaseName());
+        return !m.hasMatch() || !QDate::fromString(m.captured(1), "yyyy-MM-dd").isValid();
+    }), files.end());
     const auto rank = [](const QFileInfo& f) { return f.completeBaseName().size() == 10 ? f.completeBaseName() + "-001" : f.completeBaseName(); };
     std::sort(files.begin(), files.end(), [&](const QFileInfo& a, const QFileInfo& b) { return rank(a) < rank(b); });
     qint64 total = 0;
-    for (const QFileInfo& f : files) total += f.size();
     const QString current = QFileInfo(m_file->fileName()).fileName();
+    for (const QFileInfo& f : files) total += f.fileName() == current ? 0 : f.size();
     for (const QFileInfo& f : files) {
-        if (total <= m_totalLimit) return;
+        if (total <= m_totalLimit - m_fileLimit) return;   // room for the one that is written now
         if (f.fileName() == current) continue;
         if (QFile::remove(f.filePath())) total -= f.size();
     }

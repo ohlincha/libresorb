@@ -96,7 +96,7 @@ public:
             st.logCount = int(log.size());
             for (int i = 0; i < 3; ++i) {
                 st.ports[i].state = state[i];
-                st.ports[i].phase = phase[i] >= 0 ? phase[i]
+                st.ports[i].phase = phase[i] >= 0 ? phase[i] : state[i] == 4 ? 0x0C   // ended by itself
                                                   : (state[i] == 3 && !pts[i].isEmpty() ? 0x0E : 0) | (state[i] == 3 && p0[i] > 0 ? 0x10 : 0);
                 st.ports[i].points = int(pts[i].size());
                 st.ports[i].adsorption = adsorption[i];

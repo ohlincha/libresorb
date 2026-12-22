@@ -140,16 +140,11 @@ void Session::disconnectInstruments() {
             s.save();
         }
     }
-    // an ended run whose points could not be saved stays, for the next try; a running one is read again from the instrument
+    // what could not be saved stays, for the next try; a run is taken up again with it (closeStaleRuns)
     saveUnsaved();
     for (auto it = m_live.begin(); it != m_live.end();) {
-        const bool runs = it->status == Status::Analysing || it->status == Status::Degassing;
-        if (!runs && m_unsaved.contains(it.key())) {
-            ++it;
-        } else {
-            m_unsaved.remove(it.key());
-            it = m_live.erase(it);
-        }
+        if (m_unsaved.contains(it.key())) ++it;
+        else it = m_live.erase(it);
     }
     m_portSample.clear();
     m_stationSample.clear();
@@ -180,7 +175,10 @@ void Session::closeStaleRuns() {
     // instruments the run goes on without the PC: it is taken up again (the driver ends it if the instrument is idle).
     const bool realA = m_analyser && !m_analyser->simulated(), realD = m_degasser && !m_degasser->simulated();
     for (Sample s : listSamples(m_root, {})) {
-        if (m_live.contains(s.id)) continue;
+        if (m_live.contains(s.id)) {   // from before a disconnection, not saved: newer than the file
+            s = m_live[s.id];
+            if (s.status != Status::Analysing && s.status != Status::Degassing) continue;
+        }
         if (s.status == Status::Analysing && realA && s.instrument != "simulator" && s.port >= 1 && s.port <= kPorts &&
             !m_portSample.contains(s.port)) {
             s.note("Taken up again after LibreSorb reconnected");
@@ -341,7 +339,8 @@ bool Session::saveUnsaved() {
         if (s && !s->save()) continue;
         m_unsaved.remove(id);
         if (s) emit sampleChanged(id);
-        if (s && s->status != Status::Analysing && s->status != Status::Degassing) m_live.remove(id);   // it had ended
+        const bool runs = s && (s->status == Status::Analysing || s->status == Status::Degassing);
+        if (!runs || !(m_analyser || m_degasser)) m_live.remove(id);   // it had ended, or is not followed now
     }
     return m_unsaved.isEmpty();
 }
@@ -666,9 +665,9 @@ bool Session::confirmRun(int port, bool own, QString* error) {
         Sample s;
         if (!findSample(id, &s) || s.status == Status::Analysing) continue;
         if (std::any_of(kept.begin(), kept.end(), [&](const Sample& k) { return k.port == s.port; })) s.note(QStringLiteral("The points received are not this sample's: kept as \"Points not from %1\"").arg(s.name));
-        for (const QPointF& q : s.p0Readings) s.note(QStringLiteral("Not this sample's: P₀ %1 mmHg after %2 min").arg(q.y(), 0, 'f', 2).arg(q.x(), 0, 'f', 0));
+        for (const QPointF& q : s.p0Readings) s.note(QStringLiteral("Not this sample's: P₀ %1 mmHg after %2 min").arg(QString::number(q.y(), 'g', 9)).arg(QString::number(q.x(), 'g', 9)));
         if (s.method.freeSpace == "measured" && std::isfinite(s.coldFs))
-            s.note(QStringLiteral("Not this sample's: free space warm %1 cm³, cold %2 cm³").arg(s.warmFs, 0, 'f', 4).arg(s.coldFs, 0, 'f', 4));
+            s.note(QStringLiteral("Not this sample's: free space warm %1 cm³, cold %2 cm³").arg(QString::number(s.warmFs, 'g', 9)).arg(QString::number(s.coldFs, 'g', 9)));
         s.points.clear();
         s.p0Readings.clear();
         s.warmFs = s.coldFs = NAN;

@@ -96,16 +96,19 @@ private slots:
         };
         for (int k = 0; k < 60; ++k) round(k % 2 ? "26 20CIMK0 3" : "27 20CIMK0 3", t0 + k * 900);
         QCOMPARE(lines(dir.path()).size(), 1);
+        log.add("smartprep", true, ";0STT;", t0 + 53000);   // the same with a damaged address
+        log.add("smartprep", false, "926 20CIMK0 3:25 20CIM0:24 20CIM0:23 20CIM0:26 20CIM0:25 20CIM0:;", t0 + 53050);
+        QCOMPARE(lines(dir.path()).size(), 2);
         log.add("smartprep", true, ";0DEG0120 10 5 ;", t0 + 54000);
         log.add("smartprep", false, "0;", t0 + 54050);
         round("26 120OD0RMS0 0", t0 + 55000);
-        QCOMPARE(lines(dir.path()).size(), 4);
+        QCOMPARE(lines(dir.path()).size(), 5);
         log.add("smartprep", true, ";0QRY;", t0 + 56000);
         log.add("smartprep", false, "0Boot=1.00:App=1.04;", t0 + 56050);
         log.add("smartprep", false, "half an ans", t0 + 57000);
         log.close();
         const auto v = lines(dir.path());
-        QCOMPARE(v.size(), 7);
+        QCOMPARE(v.size(), 8);
         QCOMPARE(QByteArray::fromHex(v.last()["hex"].toString().toLatin1()), QByteArray("half an ans"));
     }
 
@@ -114,6 +117,9 @@ private slots:
         QFile other(dir.filePath("notes.jsonl"));
         QVERIFY(other.open(QIODevice::WriteOnly) && other.write(QByteArray(5000, 'x')) == 5000);
         other.close();
+        QFile like(dir.filePath("test-ab-cd.jsonl"));
+        QVERIFY(like.open(QIODevice::WriteOnly) && like.write("x") == 1);
+        like.close();
         TrafficLog log(dir.path());
         log.setLimits(2000, 9000);
         for (int day = 0; day < 6; ++day)
@@ -121,9 +127,10 @@ private slots:
         const QStringList files = QDir(dir.path()).entryList({"2026*.jsonl"}, QDir::Files, QDir::Name);
         qint64 total = 0;
         for (const QString& f : files) total += QFileInfo(dir.filePath(f)).size();
-        QVERIFY2(total <= 9000 + 2200, qPrintable(QString::number(total)));
+        QVERIFY2(total <= 9000 + 200, qPrintable(QString::number(total)));
         QVERIFY(!files.contains("2026-12-21.jsonl"));
         QVERIFY(files.contains("2026-12-26.jsonl") && files.contains("2026-12-26-002.jsonl"));
+        QVERIFY(QFile::exists(like.fileName()));
         QVERIFY(QFile::exists(other.fileName()));   // not this log's
     }
 

@@ -773,7 +773,7 @@ void SerialAnalyser::finishRun(int port, bool complete, const QString& text) {
 // already beyond (real run 2026-12-21: 75, 77 and 76 points of 77), so the number of points does not tell
 bool SerialAnalyser::atLastTarget(const Run& r) {
     const QVector<TablePoint>& t = r.method.table;
-    if (t.isEmpty() || !r.fetched || r.fetched >= t.size()) return !t.isEmpty() && r.fetched >= t.size();
+    if (t.isEmpty() || !r.fetched) return false;
     const TablePoint& last = t.last();
     if (last.desorption != r.lastDesorption || !std::isfinite(r.lastX)) return false;
     if (t.size() < 2 || t[t.size() - 2].desorption != last.desorption) return true;
@@ -787,7 +787,7 @@ void SerialAnalyser::endRun(int i, const Status& s) {
     const Run& r = m_run[i];
     const int planned = int(r.method.table.size()), missed = planned - r.fetched;
     const bool itself = (s.ports[i].phase & 0x0F) == 0x0C;
-    const bool complete = !r.cancelled && atLastTarget(r) && (itself || missed <= 0 || s.run == 0);
+    const bool complete = !r.cancelled && atLastTarget(r) && (itself || s.run == 0);   // (idle already: signed off elsewhere, with all of it measured)
     QString t;
     if (complete) {
         t = QStringLiteral("Analysis complete on port %1 (%2 points)").arg(i + 1).arg(r.fetched);
@@ -1295,8 +1295,10 @@ void SerialAnalyser::onPoint(const PointReply& rp) {
     pt.p0 = p0;
     pt.x = rp.p / p0;
     pt.t = rp.minutes;
-    // the instrument's count of adsorption points when it has more than planned (extra doses), else the method's
-    pt.desorption = rp.index >= std::max(m.adsorptionPoints(), m_last.ports[i].adsorption);
+    // the instrument's own count of adsorption points (more than planned with extra doses, fewer when it passed over a
+    // target), else the method's
+    const int adsorption = m_last.ports[i].adsorption;
+    pt.desorption = rp.index >= (adsorption > 0 ? adsorption : m.adsorptionPoints());
     pt.n = smp::quantityAdsorbed(rp.p, rp.dosed, r.warm, r.cold, m.gas.bathK, m.gas.nonideality, r.mass);
     pt.dosed = rp.dosed;
     r.lastX = pt.x;

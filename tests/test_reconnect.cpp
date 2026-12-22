@@ -809,7 +809,7 @@ private slots:
         QCOMPARE(l.ses->samples(true).size(), 1);
         QVERIFY(l.now().p0Readings.isEmpty() && l.now().uncertain.isEmpty());
         const QVector<LogEntry> logged = l.now().log;
-        QVERIFY(std::any_of(logged.begin(), logged.end(), [](const LogEntry& x) { return x.text.contains("P₀ 769.50 mmHg"); }));
+        QVERIFY(std::any_of(logged.begin(), logged.end(), [](const LogEntry& x) { return x.text.contains("P₀ 769.5 mmHg"); }));
     }
 
     // Disconnected and connected again with an ended port's points not saved: they are not forgotten
@@ -862,6 +862,9 @@ private slots:
             QTest::addRow("ended early, %s", w) << last << early << 0x1C << false;
             QTest::addRow("on adsorption only, %s", w) << last << QVector<double>{0.1} << 0x1C << false;
             QTest::addRow("cancelled, %s", w) << last << passed << 0 << false;
+            QTest::addRow("cancelled after the last point, %s", w) << last << all << 0 << false;
+            QTest::addRow("an extra dose, ended early, %s", w) << last << QVector<double>{0.1, 0.3, 0.5, 0.95, 0.9, 0.5} << 0x1C << false;
+            QTest::addRow("an adsorption target passed over, %s", w) << last << QVector<double>{0.1, 0.95, 0.9, 0.5, 0.1} << 0x1C << true;
         }
     }
     void fewerPointsThanTargets() {
@@ -883,7 +886,7 @@ private slots:
         }
         reopen(l);
         for (int k = 0; k < x.size(); ++k) d.tri.pts[0] << FakeTriStar::Pt{float(x[k] * 750), 3.0f + k, quint32(40 + k)};
-        d.tri.adsorption[0] = std::min(3, int(x.size()));
+        d.tri.adsorption[0] = int(std::max_element(x.begin(), x.end()) - x.begin()) + 1;
         QTRY_COMPARE_WITH_TIMEOUT(l.now().points.size(), x.size(), 15000);
         QCOMPARE(l.now().status, Status::Analysing);
         d.tri.phase[0] = phase;
