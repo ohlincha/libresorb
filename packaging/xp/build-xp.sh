@@ -28,6 +28,8 @@ for t in gui cli; do
     pro=$here/libresorb-xp.pro; [ $t = cli ] && pro=$here/libresorb-cli-xp.pro
     (cd "$B/$t" && "$QT/bin/qmake" "LIBRESORB_VERSION=$v" "$pro" && make -j"${JOBS:-$(nproc)}")
 done
+# every XP build draws smooth fonts: FreeType, whatever the PC's own font smoothing is set to (main.cpp)
+grep -aq 'fontengine=freetype' "$B/gui/LibreSorb.exe" || { echo 'no smooth fonts: main.cpp does not choose FreeType' >&2; exit 1; }
 mkdir -p "$B/dist/LibreSorb-$v-WindowsXP"
 cp "$B/gui/LibreSorb.exe" "$B/cli/LibreSorbCLI.exe" "$B/dist/LibreSorb-$v-WindowsXP/"
 i686-w64-mingw32-strip "$B/dist/LibreSorb-$v-WindowsXP/"*.exe
