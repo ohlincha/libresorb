@@ -829,6 +829,13 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(!l.ses->analyser()->state().ports[0].uncertain.isEmpty(), 5000);
             QTRY_VERIFY(said(l, "Choose Whose points?"));
         }
+        // the link lost and back: the uncertain point is the same one, which proves nothing
+        d.tri.answer = false;
+        QTRY_VERIFY_WITH_TIMEOUT(!l.ses->analyser()->state().connected, 12000);
+        d.tri.answer = true;
+        QTRY_VERIFY_WITH_TIMEOUT(l.ses->analyser()->state().connected, 15000);
+        QTest::qWait(2500);
+        QVERIFY(!l.ses->analyser()->state().ports[0].uncertain.isEmpty());
         d.measured(1, 2);
         d.tri.finishAll();
         d.tri.state[0] = 4;
@@ -843,20 +850,20 @@ private slots:
         next.massBefore = 0.1, next.method = twoPoints();
         QVERIFY(!l.ses->startAnalysis(next, 2, &e));   // the instrument still holds the other's points
         if (then == "own") {
-            QVERIFY2(l.ses->confirmRun(true, &e), qPrintable(e));
+            QVERIFY2(l.ses->confirmRun(1, true, &e), qPrintable(e));
             QTRY_COMPARE_WITH_TIMEOUT(d.tri.run, 0, 8000);
             QVERIFY(d.signedOff());
             QCOMPARE(l.now().status, Status::Complete);
             QVERIFY(l.now().uncertain.isEmpty());
             QCOMPARE(l.now().points.size(), 2);
         } else if (then == "other") {
-            QVERIFY2(l.ses->confirmRun(false, &e), qPrintable(e));
+            QVERIFY2(l.ses->confirmRun(1, false, &e), qPrintable(e));
             QTest::qWait(2500);
             QVERIFY(!d.signedOff());
             QCOMPARE(l.now().status, Status::Stopped);
             QCOMPARE(l.now().points.size(), 0);   // can be measured again
             QVERIFY(l.now().uncertain.isEmpty());
-            QVERIFY(!l.ses->confirmRun(false, &e));
+            QVERIFY(!l.ses->confirmRun(1, false, &e));
         } else {   // signed off by the program that started it
             d.tri.run = 0, d.tri.state[0] = 0, d.tri.pts[0].clear();
             QTRY_COMPARE_WITH_TIMEOUT(l.now().status, Status::Stopped, 8000);
@@ -902,6 +909,50 @@ private slots:
         QCOMPARE(l.now(0).points.size(), 0);
         QCOMPARE(l.now(1).status, Status::Analysing);
         QVERIFY(l.now(1).uncertain.isEmpty());
+    }
+
+    // As above, but the older record holds more points than its port has now: only that one is closed for it
+    void staleRecordBesideOurs() {
+        Dev d(this);
+        d.tri.run = 1;
+        d.tri.state[1] = 3;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        d.measured(2, 2);
+        Left l;
+        left(l, d.tri.started.addSecs(-7200), 2, {1});
+        left(l, d.tri.started, 0, {2});
+        reopen(l);
+        QTRY_COMPARE_WITH_TIMEOUT(int(l.now(1).points.size()), 2, 10000);
+        QCOMPARE(l.now(0).status, Status::Stopped);
+        QCOMPARE(l.now(0).points.size(), 2);
+        d.tri.finishAll();
+        QTRY_VERIFY_WITH_TIMEOUT(d.signedOff(), 8000);
+        QCOMPARE(l.now(1).status, Status::Complete);
+    }
+
+    // Two records of different runs, neither started when the instrument's was: the answer is for the port asked
+    void twoRecordsInDoubt() {
+        Dev d(this);
+        d.tri.run = 4;
+        d.tri.state[0] = d.tri.state[2] = 4;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        d.measured(1, 2);
+        d.measured(3, 2);
+        Left l;
+        left(l, d.tri.started.addSecs(-7200), 0, {1});
+        left(l, d.tri.started.addSecs(-600), 0, {3});
+        reopen(l);
+        QTRY_COMPARE_WITH_TIMEOUT(int(l.now(0).points.size() + l.now(1).points.size()), 4, 15000);
+        QTest::qWait(1500);
+        QVERIFY(!d.signedOff());
+        QCOMPARE(l.ses->inDoubtWith(1), QVector<int>{1});
+        QString e;
+        QVERIFY2(l.ses->confirmRun(3, true, &e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(d.signedOff(), 8000);
+        QTRY_COMPARE_WITH_TIMEOUT(l.now(1).status, Status::Complete, 5000);
+        QCOMPARE(l.now(1).points.size(), 2);
+        QCOMPARE(l.now(0).status, Status::Stopped);
+        QCOMPARE(l.now(0).points.size(), 0);
     }
 
     // The link lost for a while, LibreSorb open: the run is checked again when it is back
@@ -1088,6 +1139,37 @@ private slots:
         }
         delete dev;
         pull(c);
+    }
+
+    // A port that ends while the other goes on, its last point not saved: the sign-off waits for it all the same
+    void signOffWaitsForAnEarlierPortsSave() {
+        Dev d(this);
+        d.tri.run = 1;
+        d.tri.state[0] = d.tri.state[1] = 3;
+        d.tri.started = QDateTime::currentDateTime().addSecs(-3600);
+        d.measured(1, 1);
+        Left l;
+        left(l, d.tri.started, 0, {1, 2});
+        reopen(l);
+        QTRY_COMPARE_WITH_TIMEOUT(int(l.now(0).points.size()), 1, 10000);
+        const QString dir = QFileInfo(l.s[0].path).absolutePath();
+        QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+        d.measured(1, 2);
+        d.tri.state[0] = 0;
+        d.tri.phase[0] = 0x1C;   // finished
+        QTRY_VERIFY_WITH_TIMEOUT(!l.ses->analyser()->state().ports[0].busy(), 8000);
+        d.measured(2, 2);
+        d.tri.finishAll();
+        QTest::qWait(3000);
+        QVERIFY(!d.signedOff());
+        QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QTRY_VERIFY_WITH_TIMEOUT(d.signedOff(), 8000);
+        for (const Sample& s : l.s) {
+            Sample saved;
+            QVERIFY(Sample::load(s.path, &saved));
+            QCOMPARE(saved.points.size(), 2);
+            QCOMPARE(saved.status, Status::Complete);
+        }
     }
 
     // A start that never reaches the degasser does not leave the station "in use"; a garbled version answer does not

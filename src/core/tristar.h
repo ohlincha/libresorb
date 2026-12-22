@@ -146,7 +146,7 @@ public:
     bool pause(int port, QString* error) override;
     bool resume(int port, QString* error) override;
     void adopt(int port, const Sample& sample) override;
-    bool confirmRun(bool own, QString* error) override;
+    bool confirmRun(int port, bool own, QString* error) override;
     void close() override;
     bool open(QString* error);
 

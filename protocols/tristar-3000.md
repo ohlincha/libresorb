@@ -61,9 +61,9 @@ same. What tells runs apart, and what LibreSorb does at the first status of a ru
 
 1. The start by the instrument's count (offset 108) against the start in the sample's record. The same within 60 s
    (plus 0.05 % of the time gone): the sample's own run, running or finished, with or without points.
-2. Otherwise another run, or the PC's clock was changed in between. Points held: the last one is read again (`1E`);
+2. Otherwise another run, or the PC's clock was changed in between. Points held, received before it was in doubt: the last one is read again (`1E`);
    the same pressure and gas dosed is the same run, others another run (closed as ended, nothing fetched).
-3. No point held: it cannot be decided. The points are fetched and saved, marked as uncertain, and `11` is not sent until
+3. No such point held: it cannot be decided. The points are fetched and saved, marked as uncertain, and `11` is not sent until
    the operator answers *Whose points?*.
 
 A reconnection repeats 1, 2 and 4. A lost link never ends a run: the analysis goes on in the instrument and its points

@@ -325,8 +325,9 @@ bool Session::persist(const QString& id) {
 bool Session::saveUnsaved() {
     for (const QString& id : QSet<QString>(m_unsaved)) {
         Sample* s = live(id);
-        if (!s) m_unsaved.remove(id);
-        else if (s->save()) m_unsaved.remove(id);
+        if (s && !s->save()) continue;
+        m_unsaved.remove(id);
+        if (s && s->status != Status::Analysing && s->status != Status::Degassing) m_live.remove(id);   // it had ended
     }
     return m_unsaved.isEmpty();
 }
@@ -585,22 +586,37 @@ void Session::onUncertain(int port, const QString& why) {
     if (!why.isEmpty()) emit message(QStringLiteral("Port %1: %2. Choose Whose points?").arg(port).arg(why), true);
 }
 
-bool Session::confirmRun(bool own, QString* error) {
-    if (!m_analyser) {
-        if (error) *error = "No instrument connected.";
+QVector<int> Session::inDoubtWith(int port) const {
+    QVector<int> ports;
+    if (!m_analyser) return ports;
+    const AnalyserState st = m_analyser->state();
+    Sample s, o;
+    if (port < 1 || port > kPorts || st.ports[port - 1].uncertain.isEmpty() || !liveSample(m_portSample.value(port), &s)) return ports;
+    for (int k = 1; k <= kPorts; ++k)
+        if (!st.ports[k - 1].uncertain.isEmpty() && liveSample(m_portSample.value(k), &o) &&
+            (k == port || std::abs(s.start.secsTo(o.start)) <= 60))
+            ports << k;
+    return ports;
+}
+
+bool Session::confirmRun(int port, bool own, QString* error) {
+    const QVector<int> group = inDoubtWith(port);
+    if (group.isEmpty()) {
+        if (error) *error = "There is no analysis in doubt on this port.";
         return false;
     }
-    QVector<int> ports;
-    const AnalyserState st = m_analyser->state();
-    for (int i = 0; i < kPorts; ++i)
-        if (!st.ports[i].uncertain.isEmpty()) ports << i + 1;
-    if (!m_analyser->confirmRun(own, error)) return false;
     QStringList names;
-    for (int port : ports) {
+    QVector<QString> others;   // samples whose points are now known not to be theirs
+    const AnalyserState st = m_analyser->state();
+    for (int k = 1; k <= kPorts; ++k) {
+        if (st.ports[k - 1].uncertain.isEmpty()) continue;
+        if (group.contains(k)) names << st.ports[k - 1].sampleName;
+        if (group.contains(k) != own) others << m_portSample.value(k);
+    }
+    if (!m_analyser->confirmRun(port, own, error)) return false;
+    for (const QString& id : others) {
         Sample s;
-        if (!findSample(m_portSample.value(port), &s)) continue;
-        names << s.name;
-        if (own) continue;
+        if (!findSample(id, &s) || s.status == Status::Analysing) continue;
         s.points.clear();
         s.p0Readings.clear();
         s.warmFs = s.coldFs = NAN;
@@ -627,10 +643,10 @@ void Session::onAnalysisFinished(int port, bool complete, const QString& text) {
     s->end = QDateTime::currentDateTime();
     s->status = complete ? Status::Complete : Status::Stopped;
     s->note(text);
-    persist(id);
+    const bool saved = persist(id);
     emit event({{"kind", "analysis_end"}, {"sample", s->name}, {"id", id}, {"port", port},
                 {"result", complete ? "complete" : "stopped"}, {"points", int(s->points.size())}});
-    m_live.remove(id);
+    if (saved) m_live.remove(id);   // not saved: kept, and saved before the sign-off (saveUnsaved)
 }
 
 // ---------------------------------------------------------------- misc

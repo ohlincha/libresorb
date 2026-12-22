@@ -1078,16 +1078,15 @@ QWidget* MainWindow::buildAnalysis() {
     m_anWhose->setObjectName("whosePoints");
     m_anWhose->hide();
     connect(m_anWhose, &QPushButton::clicked, this, [this] {
-        const Analyser* a = m_session->analyser();
-        if (!a) return;
-        const AnalyserState st = a->state();
+        const int port = m_port + 1;
+        const auto doubt = [this, port] { return m_session->analyser() ? m_session->analyser()->state().ports[port - 1].uncertain : QString(); };
+        const QString asked = doubt();
         QStringList names;
-        for (const PortState& p : st.ports)
-            if (!p.uncertain.isEmpty()) names << p.sampleName;
+        for (int k : m_session->inDoubtWith(port)) names << m_session->analyser()->state().ports[k - 1].sampleName;
         if (names.isEmpty()) return;
         const QString which = names.join(" and ");
         QMessageBox q(QMessageBox::Question, "Whose points?",
-                      st.ports[m_port].uncertain + QStringLiteral(".\n\nFrom %1: the points are kept and the TriStar is freed at the end.\n"
+                      asked + QStringLiteral(".\n\nFrom %1: the points are kept and the TriStar is freed at the end.\n"
                                                                   "Not from %1: the points are removed here and stay in the TriStar for the "
                                                                   "program that started the analysis.").arg(which), QMessageBox::NoButton, this);
         q.setTextFormat(Qt::PlainText);
@@ -1097,7 +1096,8 @@ QWidget* MainWindow::buildAnalysis() {
         q.exec();
         if (q.clickedButton() != own && q.clickedButton() != other) return;
         QString e;
-        if (!m_session->confirmRun(q.clickedButton() == own, &e)) QMessageBox::warning(this, "Whose points?", e);
+        if (doubt() != asked) e = "The TriStar's analysis has changed meanwhile; nothing was done.";   // the answer was about another
+        if (!e.isEmpty() || !m_session->confirmRun(port, q.clickedButton() == own, &e)) QMessageBox::warning(this, "Whose points?", e);
         refresh();
     });
     runButtons->addWidget(m_anWhose, 2, 0, 1, 2);

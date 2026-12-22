@@ -78,7 +78,9 @@ public:
     bool resumeAnalysis(int port, QString* error);
     // the analyser's run, taken up again, may be somebody else's (PortState::uncertain). own: the points are the
     // samples'; otherwise the points received are removed from them again (the instrument still has them)
-    bool confirmRun(bool own, QString* error);
+    // Answered for the port's sample and those started with it (inDoubtWith)
+    bool confirmRun(int port, bool own, QString* error);
+    QVector<int> inDoubtWith(int port) const;
     // the sample on a port or station (running or finished there), or empty
     QString sampleOnPort(int port) const { return m_portSample.value(port); }
     QString sampleOnStation(int station) const { return m_stationSample.value(station); }

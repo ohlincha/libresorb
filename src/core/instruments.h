@@ -67,8 +67,10 @@ public:
     // again; the points it already has are not fetched again
     virtual void adopt(int port, const Sample& sample) { Q_UNUSED(port); Q_UNUSED(sample); }
     // the operator's answer for a run taken up again that may be somebody else's (PortState::uncertain): it is the
-    // samples' own (true), or not (false: LibreSorb leaves it to the program that started it)
-    virtual bool confirmRun(bool own, QString* error) {
+    // samples' own (true), or not (false: LibreSorb leaves it to the program that started it). For the port's sample
+    // and those started with it
+    virtual bool confirmRun(int port, bool own, QString* error) {
+        Q_UNUSED(port);
         Q_UNUSED(own);
         if (error) *error = "There is no analysis in doubt.";
         return false;
