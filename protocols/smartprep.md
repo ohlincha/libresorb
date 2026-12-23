@@ -29,8 +29,23 @@ The PC sends `;0` + command + `;`. The degasser answers `0` + answer + `;`. Stat
 
 Stations are 0–5 on the wire (1–6 on screen). The heater field of the status record: `I` idle, `D<stage>R` ramping in
 stage (0-based), `D<stage>S<minutes>` soaking with the minutes left, `C` cooling. The flag after `M`: `0` none,
-`S0 0` after `DEG` (the manufacturer's software then sends `CLR`), `K0 3` after `SKP` or `CAN`, `F1` at the end of a
-programme (then `CLR`). A programme that ran to its end shows `F1` in one poll.
+`S0 0` after `DEG` (the manufacturer's software then sends `CLR`), `K0 3` after `SKP` or `CAN`, `F<number>` at the end
+of the heating (`F128` after a full programme, `F1` seen after a short one; then `CLR`).
+
+## How a degas ends
+
+Recorded on three stations on 2026-12-11 (150 °C, 20 °C/min, 120 min):
+
+- The soak time counts from 5 °C below the stage's temperature.
+- When the last soak is over the degasser turns the heating off by itself: set-point 20, heater field `C`, and the flag
+  `F<number>` for one poll.
+- While cooling, 150 °C falls to 122, 103, 88, 76 and 67 °C after 10, 20, 30, 40 and 50 min. At 61 °C, 56–58 min after
+  the end of the heating, the field becomes `I`: the station is free.
+- The gas valve stays open (`O`) through the cooling and after it, until `VAL<st>C`. The manufacturer's software lets the
+  operator turn the gas off and on while the station cools.
+- `K0 3` from an earlier `SKP` or `CAN` is not cleared by a new `DEG` and hides `S` and `F` through the whole degas. The
+  manufacturer's software sends no `CLR` for it, and neither does LibreSorb. The end of the heating is therefore read
+  from the heater field (`D` to `C`), not from the flag.
 
 The manufacturer's software sends `GSN`, then `QRY` (and `EXE` if `App=` is empty), then polls `STT` about once a
 second.
@@ -41,3 +56,8 @@ Without *Control* (Administration ▸ Settings): `GSN`, `QRY`, `EXE` and `STT` o
 `src/core/smartprep.cpp`); the other commands are written to the traffic log as `"dir": "shadow"`. With *Control*:
 also `DEG`, `CLR`, `SKP`, `CAN`, `TMP` and `VAL`, as the manufacturer's software sends them. A lost link never stops a
 degas: it goes on in the degasser and LibreSorb follows it again when the link is back.
+
+A degas counts as complete when the heater goes off after the last soak without a `CAN` from LibreSorb and without a `K`
+flag that was not there while it heated. After a time without the link, the time passed must cover the heating that was
+left. From then on *Stop* sends nothing. `VAL` is sent while a station cools or is free, never while it heats; `DEG` only
+to a free station (`I`).

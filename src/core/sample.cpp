@@ -34,6 +34,14 @@ double DegasMethod::totalMinutes(double startTemp) const {
     return t;
 }
 
+// recorded on three stations: 150 °C -> 122, 103, 88, 76, 67 °C after 10, 20, 30, 40, 50 min, 61 °C after 56–58 min
+double stationCoolingMinutes(double temp) {
+    if (!std::isfinite(temp) || temp <= kStationFreeTemp) return 0;
+    return 46 * std::log((temp - 25) / (kStationFreeTemp - 25));
+}
+
+double DegasMethod::coolingMinutes() const { return stages.isEmpty() ? 0 : stationCoolingMinutes(stages.last().temp); }
+
 bool DegasMethod::check(QString* error) const {
     if (stages.isEmpty() || stages.size() > 5) {
         if (error) *error = "A degas method has 1 to 5 stages.";
@@ -370,7 +378,7 @@ QJsonObject Sample::toJson() const {
             {"mass", QJsonObject{{"tube_g", jnum(tubeMass)}, {"before_degas_g", jnum(massBefore)},
                                  {"degassed_g", jnum(massDegassed)}}},
             {"degas", QJsonObject{{"method", degas.toJson()}, {"station", station}, {"planned_port", plannedPort},
-                                  {"start", iso(degasStart)}, {"end", iso(degasEnd)}, {"skipped", degasSkipped}, {"instrument", degasInstrument},
+                                  {"start", iso(degasStart)}, {"end", iso(degasEnd)}, {"skipped", degasSkipped}, {"old_flag", degasOldFlag}, {"instrument", degasInstrument},
                                   {"trace_min_C", trace}}},
             {"analysis", QJsonObject{{"method", method.toJson()}, {"port", port}, {"start", iso(start)}, {"end", iso(end)},
                                      {"instrument", instrument}, {"free_space_warm_cm3", jnum(warmFs)},
@@ -422,6 +430,7 @@ Sample Sample::fromJson(const QJsonObject& o) {
     s.degasInstrument = d["instrument"].toString();
     s.degasEnd = fromIso(d["end"]);
     s.degasSkipped = d["skipped"].toBool();
+    s.degasOldFlag = d["old_flag"].toBool();
     for (const QJsonValue& v : d["trace_min_C"].toArray()) {
         const QJsonArray r = v.toArray();
         s.degasTrace << QPointF(r.at(0).toDouble(), r.at(1).toDouble());

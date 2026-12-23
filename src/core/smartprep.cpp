@@ -29,6 +29,19 @@ bool readInt(const QByteArray& t, int* i, int* v) {
     *v = t.mid(s, *i - s).toInt();
     return true;
 }
+
+// minutes of heating from here on: the rest of stage k, then the later ones. margin: a soak starts this many °C
+// before its temperature (5 on the SmartPrep)
+double heatingLeft(const QVector<DegasStage>& stages, int k, bool soaking, double soakLeft, double temp, double margin) {
+    double t = 0;
+    for (int i = k; i < stages.size(); ++i) {
+        const DegasStage& st = stages[i];
+        if (i == k && soaking) t += soakLeft;
+        else t += std::max(0.0, std::abs(st.temp - temp) - margin) / std::max(0.1, st.rate) + st.soak;
+        temp = st.temp;
+    }
+    return t;
+}
 }  // namespace
 
 Record parseRecord(const QByteArray& t) {
@@ -164,10 +177,16 @@ bool SerialDegasser::start(int station, const Sample& sample, QString* error) {
     p.sampleName = sample.name;
     p.start = QDateTime::currentMSecsSinceEpoch();
     StationState& s = m_st.stations[station - 1];
+    const double from = std::isfinite(s.temp) ? s.temp : 25;
+    p.stages = sample.degas.stages;
+    p.plannedMin = heatingLeft(p.stages, 0, false, 0, from, 5);
+    p.oldK = s.flag == 'K';
+    p.oldF = s.flag == 'F';
+    s.ended = StationPhase::Free;
     s.sampleId = sample.id;
     s.sampleName = sample.name;
     s.stages = int(sample.degas.stages.size());
-    s.minutesLeft = sample.degas.totalMinutes(std::isfinite(s.temp) ? s.temp : 25);
+    s.minutesLeft = s.minutesTotal = sample.degas.totalMinutes(from) + sample.degas.coolingMinutes();
     emit message(QStringLiteral("SmartPrep: degas started on station %1").arg(station), false);
     emit changed();
     return true;
@@ -204,6 +223,10 @@ bool SerialDegasser::skip(int station, QString* error) {
         return refuse(error);
     }
     if (!stationReady(station, error)) return false;
+    if (m_st.stations[station - 1].phase == StationPhase::Cool) {
+        if (error) *error = QStringLiteral("The heating on station %1 has ended.").arg(station);
+        return false;
+    }
     if (!m_queue.contains(c)) m_queue << c;
     return true;
 }
@@ -217,8 +240,11 @@ bool SerialDegasser::stop(int station, QString* error) {
         return refuse(error);
     }
     if (!stationReady(station, error)) return false;
-    m_prog[station - 1].cancel = true;
+    Prog& p = m_prog[station - 1];
+    if (!p.active && m_st.stations[station - 1].phase == StationPhase::Cool) return true;   // the heater is off already
+    p.cancel = true;
     m_queue.removeAll(cmd::stationCommand("SKP", station));
+    if (!p.command.isEmpty()) m_queue.removeAll(p.command);   // a start not sent yet never follows its cancel
     queueCancels();
     emit message(QStringLiteral("SmartPrep: stopping the degas on station %1").arg(station), false);
     emit changed();
@@ -228,11 +254,17 @@ bool SerialDegasser::stop(int station, QString* error) {
 bool SerialDegasser::clear(int station, QString* error) {
     if (station < 1 || station > kStations) return refuse(error);
     StationState& s = m_st.stations[station - 1];
-    if (s.busy()) {
+    if (m_prog[station - 1].active || s.heating()) {
         if (error) *error = "The station is still in use.";
         return false;
     }
-    s.phase = StationPhase::Free;
+    if (s.gas) {
+        if (error) *error = "Turn the gas off first.";
+        return false;
+    }
+    if (s.phase != StationPhase::Cool) s.phase = StationPhase::Free;   // still cooling: free when the SmartPrep says so
+    s.ended = StationPhase::Free;
+    s.minutesTotal = NAN;
     s.sampleId.clear();
     s.sampleName.clear();
     m_prog[station - 1].ended = StationPhase::Free;
@@ -250,11 +282,12 @@ bool SerialDegasser::setGas(int station, bool open, QString* error) {
         if (error) *error = !m_st.connected ? QStringLiteral("The SmartPrep is not connected.") : QStringLiteral("There is no such station.");
         return false;
     }
-    if (m_prog[station - 1].active || m_st.stations[station - 1].busy()) {   // the degas sets its own gas flow
+    if (m_prog[station - 1].active || m_st.stations[station - 1].heating()) {   // the degas sets its own gas flow
         if (error) *error = QStringLiteral("Station %1 is degassing.").arg(station);
         return false;
     }
-    m_queue << c;
+    m_queue.removeAll(c.left(4) + (open ? 'C' : 'O'));   // the last choice counts
+    if (!m_queue.contains(c)) m_queue << c;
     emit message(QStringLiteral("SmartPrep: gas flow %1 on station %2").arg(open ? "on" : "off").arg(station), false);
     return true;
 }
@@ -274,7 +307,7 @@ bool SerialDegasser::setTemperature(int station, int celsius, QString* error) {
         return false;
     }
     if (m_prog[station - 1].active || m_st.stations[station - 1].busy()) {
-        if (error) *error = QStringLiteral("Station %1 is degassing.").arg(station);
+        if (error) *error = QStringLiteral("Station %1 is not free.").arg(station);
         return false;
     }
     m_queue << c;
@@ -291,8 +324,13 @@ void SerialDegasser::adopt(int station, const Sample& sample) {
     p.sampleId = sample.id;
     p.sampleName = sample.name;
     p.start = sample.degasStart.isValid() ? sample.degasStart.toMSecsSinceEpoch() : QDateTime::currentMSecsSinceEpoch();
-    p.plannedMin = sample.degas.totalMinutes(25);
+    p.stages = sample.degas.stages;
+    const double from = sample.degasTrace.isEmpty() ? 25 : sample.degasTrace.first().y();
+    p.plannedMin = heatingLeft(p.stages, 0, false, 0, from, 5);
+    p.oldK = sample.degasOldFlag;
     StationState& s = m_st.stations[station - 1];
+    s.ended = StationPhase::Free;
+    s.minutesTotal = sample.degas.totalMinutes(from) + sample.degas.coolingMinutes();
     s.sampleId = sample.id;
     s.sampleName = sample.name;
     s.stages = int(sample.degas.stages.size());
@@ -319,6 +357,17 @@ void SerialDegasser::send(const QByteArray& c) {
     m_port->write(f);
     emit traffic(true, f);
     m_timeout.start();
+}
+
+// The heater is off: did the programme run to its end, or was it cancelled elsewhere (on the degasser itself, or while
+// LibreSorb was away)? The F flag says so when it is seen; it shows for one poll only, and not at all while a K flag of
+// an earlier cancel stands there. Otherwise the time tells: a programme ends by itself only after its last soak.
+bool SerialDegasser::heatingComplete(const Prog& g, const Record& r, qint64 now) {
+    if (r.mode == 'F') return true;
+    if (r.mode == 'K' && !g.oldK) return false;   // a new cancel
+    if (g.lastSkipped) return true;
+    const qint64 from = g.heatedAt ? g.heatedAt : g.start;
+    return (now - from) / 60000.0 + 2 >= (g.heatedAt ? g.leftMin : g.plannedMin);
 }
 
 void SerialDegasser::poll() {
@@ -351,9 +400,17 @@ void SerialDegasser::onRead() {
                 if (g.active) {
                     g.active = false;
                     g.ended = StationPhase::Stopped;
+                    m_st.stations[i].ended = g.ended;
                     if (!m_st.stations[i].busy()) m_st.stations[i].phase = StationPhase::Stopped;
                     emit finished(i + 1, false, "Degas stopped");
                 }
+            }
+        } else if (cmd.startsWith("SKP") && cmd.size() == 4) {   // acknowledged: the SmartPrep shows K from now on
+            const int i = cmd[3] - '0';
+            if (i >= 0 && i < kStations && m_prog[i].active) {
+                Prog& g = m_prog[i];
+                g.oldK = true;
+                g.lastSkipped = g.heatedAt && g.stage + 1 >= g.stages.size();
             }
         } else if (cmd == "GSN") m_st.serial = QString::fromLatin1(body);
         else if (cmd == "QRY") {
@@ -383,33 +440,43 @@ void SerialDegasser::onRead() {
                 const StationPhase ph = r.heater == 'D' ? (r.soaking ? StationPhase::Soak : StationPhase::Ramp)
                                       : r.heater == 'C' ? StationPhase::Cool : StationPhase::Free;
                 Prog& g = m_prog[i];
-                // the start and end flags: cleared as the manufacturer's software does
+                const StationPhase was = s.phase;
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                s.flag = r.mode;
+                if (r.heater == 'C') s.minutesLeft = stationCoolingMinutes(r.temp);
+                else if (r.heater == 'D' && g.active)
+                    s.minutesLeft = heatingLeft(g.stages, r.stage, r.soaking, r.soakLeft + 1, r.temp, 0) +
+                                    (g.stages.isEmpty() ? 0 : stationCoolingMinutes(g.stages.last().temp));
+                else if (r.heater == 'D' || !g.active) s.minutesLeft = NAN;
+                // the start and end flags: cleared as the manufacturer's software does (it never clears K)
                 if (m_control && (r.mode == 'S' || r.mode == 'F')) {
                     const QByteArray clr = cmd::stationCommand("CLR", i + 1);
                     if (!m_queue.contains(clr)) m_queue << clr;
                 }
-                if (g.active && r.mode == 'F' && !g.cancel) {   // ran to its end
-                    g.active = false;
-                    g.ended = StationPhase::Done;
-                    s.phase = ph == StationPhase::Free ? StationPhase::Done : ph;   // cooling still shown as such
-                    emit finished(i + 1, true, "Degas complete");
-                    continue;
+                if (g.active && r.heater == 'D') {
+                    g.heatedAt = now;
+                    g.stage = r.stage;
+                    g.leftMin = heatingLeft(g.stages, r.stage, r.soaking, r.soakLeft, r.temp, 5);
+                    g.oldK = r.mode == 'K';   // it heats: whatever set this K did not end the programme
                 }
-                if (g.active && g.adopted && !g.seenHeating && r.heater == 'I') {   // ended while LibreSorb was away
-                    // no end flag to go by (it shows for one poll): the programme's length, unless the flag says
-                    // it was cancelled (K)
-                    const double ran = (QDateTime::currentMSecsSinceEpoch() - g.start) / 60000.0;
-                    const bool complete = std::isfinite(g.plannedMin) && ran >= g.plannedMin && r.mode != 'K';
+                // The heater went off without our cancel. A programme seen heating, taken up again, or (the link was
+                // away) sent and already over
+                if (g.active && !g.cancel && r.heater != 'D' &&
+                    (g.seenHeating || g.adopted || (g.sentAt && (r.heater == 'C' || (r.mode == 'F' && !g.oldF))))) {
+                    const bool complete = heatingComplete(g, r, now), away = g.adopted && !g.seenHeating;
                     g.active = false;
-                    g.ended = complete ? StationPhase::Done : StationPhase::Stopped;
-                    s.phase = g.ended;
-                    emit finished(i + 1, complete, complete ? "Degas complete (it ended while LibreSorb was disconnected)"
-                                                            : "Degas ended while LibreSorb was disconnected");
+                    g.ended = s.ended = complete ? StationPhase::Done : StationPhase::Stopped;
+                    s.phase = ph == StationPhase::Free ? g.ended : ph;   // cooling still shown as such
+                    m_queue.removeAll(cmd::stationCommand("SKP", i + 1));
+                    const QString when = away ? QStringLiteral(" while LibreSorb was disconnected") : QString();
+                    emit finished(i + 1, complete,
+                                  !complete ? QStringLiteral("Degas ended early") + when
+                                  : ph == StationPhase::Cool ? QStringLiteral("Heating finished") + when + ", cooling"
+                                                             : QStringLiteral("Degassed") + when);
                     continue;
                 }
                 // a start that never reached the degasser (dropped with the link, or lost on the line): the station
                 // stays idle; it is not left "in use" for ever
-                const qint64 now = QDateTime::currentMSecsSinceEpoch();
                 if (g.active && !g.adopted && !g.seenHeating && !g.cancel && r.heater == 'I' && r.mode != 'S' &&
                     !m_queue.contains(g.command) && m_pending != g.command && (!g.sentAt || now - g.sentAt > 30000)) {
                     g.active = false;
@@ -421,6 +488,7 @@ void SerialDegasser::onRead() {
                 if (!g.active) {
                     // a finished or stopped programme stays on show (once the block is cool) until cleared
                     s.phase = ph == StationPhase::Free && g.ended != StationPhase::Free ? g.ended : ph;
+                    if (was == StationPhase::Cool && s.phase == StationPhase::Done) emit cooled(i + 1);
                     continue;
                 }
                 s.phase = ph;
@@ -429,12 +497,6 @@ void SerialDegasser::onRead() {
                 if (minute != g.lastMinute) {
                     g.lastMinute = minute;
                     emit temperature(i + 1, minute, r.temp);
-                }
-                if (ph == StationPhase::Free && g.seenHeating && !g.cancel) {   // ran to its end (cooled)
-                    g.active = false;
-                    g.ended = StationPhase::Done;
-                    s.phase = StationPhase::Done;
-                    emit finished(i + 1, true, "Degas complete");
                 }
             }
         }

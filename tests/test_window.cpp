@@ -86,6 +86,63 @@ private slots:
         QVERIFY(connectButton(*w)->isVisible());
         QVERIFY(!w->session()->analyser() && !w->session()->degasser());
     }
+    // A station after its heating: gas off, then Clear, without Stop. LIBRESORB_PICTURES=folder keeps pictures
+    void aSampleComesOffWhileTheStationCools() {
+        std::unique_ptr<MainWindow> w(window());
+        Theme::apply(qobject_cast<QApplication*>(QCoreApplication::instance()), "light");
+        w->resize(1536, 864);
+        menu(*w)->choose(InstrumentMenu::simulatorKey());
+        Session* s = w->session();
+        s->setSimSpeed(0);
+        w->showView(0);
+        w->selectStation(0);
+        auto shown = [&](const char* name) -> QPushButton* {
+            for (QPushButton* b : w->findChildren<QPushButton*>(name))
+                if (b->isVisible()) return b;
+            return nullptr;
+        };
+        auto picture = [&](const QString& name) {
+            QTest::qWait(700);
+            const QString dir = qEnvironmentVariable("LIBRESORB_PICTURES");
+            if (!dir.isEmpty()) w->grab().save(dir + "/" + name + ".png");
+        };
+        Sample a = s->newSample("silica gel");
+        a.massBefore = 0.1512;
+        a.degas.stages = {{150, 20, 30}};
+        QString e;
+        QVERIFY2(s->startDegas(a, 1, &e), qPrintable(e));
+        s->advanceSimulation(20 * 60);
+        picture("0-soak");
+        QVERIFY(shown("gasButton") && !shown("gasButton")->isEnabled());
+        QVERIFY(shown("stop"));
+        s->advanceSimulation(35 * 60);
+        picture("1-cooling-gas-on");
+        QVERIFY(!shown("stop"));
+        QVERIFY(shown("gasButton")->isEnabled());
+        QVERIFY(!shown("clearStation")->isEnabled());
+        shown("gasButton")->click();
+        picture("2-cooling-gas-off");
+        QVERIFY(shown("clearStation")->isEnabled());
+        s->advanceSimulation(60 * 60);
+        picture("3-degassed");
+        QCOMPARE(s->degasser()->state().stations[0].phase, StationPhase::Done);
+        Sample b = s->newSample("alumina");
+        b.massBefore = 0.2033;
+        b.degas.stages = {{150, 20, 30}};
+        QVERIFY2(s->startDegas(b, 2, &e), qPrintable(e));
+        w->selectStation(1);
+        s->advanceSimulation(20 * 60);
+        QVERIFY(s->stopDegas(2, &e));
+        picture("4-stopped-hot");
+        shown("gasButton")->click();
+        QTest::qWait(700);
+        shown("clearStation")->click();
+        picture("5-cleared-while-cooling");
+        QCOMPARE(s->degasser()->state().stations[1].phase, StationPhase::Cool);
+        QVERIFY(s->sampleOnStation(2).isEmpty());
+        for (QPushButton* m : w->findChildren<QPushButton*>("measure"))
+            if (m->isVisible()) QVERIFY(!m->isEnabled());
+    }
     void theLastChoiceIsSelectedAgain() {
         const QString f = ini(), data = m_dir.filePath("data");
         std::unique_ptr<MainWindow> w(window(f, data));

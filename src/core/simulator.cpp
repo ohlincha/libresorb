@@ -509,28 +509,30 @@ void SimDegasser::stepStation(int i, double dtMin) {
                     ++s.stage;
                     s.phase = StationPhase::Ramp;
                 } else {
-                    s.phase = StationPhase::Cool;
-                    s.setpoint = 20;
+                    endHeating(i, true);
+                    return;
                 }
             }
         }
     } else {
         const double target = std::isnan(g.hold) ? ambient : g.hold;   // a free station held at a temperature
-        s.temp += (target - s.temp) * std::min(1.0, dtMin / 8.0);
-        if (s.phase == StationPhase::Cool && s.temp < 50) {
-            s.phase = StationPhase::Done;
-            s.gas = false;
-            emit finished(i + 1, true, "Degas complete");
+        s.temp += (target - s.temp) * std::min(1.0, dtMin / (target < s.temp ? 46.0 : 8.0));   // as recorded: 150 -> 61 °C in 57 min
+        if (s.phase == StationPhase::Cool && s.temp <= kStationFreeTemp) {
+            s.phase = s.ended;   // Free if the sample was taken off meanwhile
+            s.minutesLeft = NAN;
+            if (s.phase == StationPhase::Done) emit cooled(i + 1);
         }
     }
-    if (s.busy()) {
+    if (s.flag == 'S' || s.flag == 'F') s.flag = '0';   // shown for one poll, then cleared (K stays)
+    if (s.phase == StationPhase::Cool) s.minutesLeft = stationCoolingMinutes(s.temp);
+    if (s.heating()) {
         g.minute += dtMin;
         g.sinceTrace += dtMin;
         if (g.sinceTrace >= 1.0 || dtMin >= 1.0) {
             g.sinceTrace = 0;
             emit temperature(i + 1, g.minute, s.temp);
         }
-        // time left: rest of this stage, later stages, cooling (about 20 min)
+        // time left: rest of this stage, later stages, cooling
         double left = 0, temp = s.temp;
         if (s.phase == StationPhase::Ramp || s.phase == StationPhase::Soak) {
             for (int k = s.stage - 1; k < s.stages; ++k) {
@@ -543,8 +545,23 @@ void SimDegasser::stepStation(int i, double dtMin) {
                 temp = st.temp;
             }
         }
-        s.minutesLeft = left + (s.phase == StationPhase::Cool ? std::max(0.0, 8.0 * std::log((s.temp - ambient) / 25.0)) : 20.0);
+        s.minutesLeft = left + stationCoolingMinutes(temp);
     }
+}
+
+// the heater goes off; the gas stays on and the station cools, as on the SmartPrep
+void SimDegasser::endHeating(int i, bool complete) {
+    StationState& s = m_st.stations[i];
+    s.setpoint = 20;
+    s.stage = 0;
+    s.soakLeft = NAN;
+    if (!complete) s.flag = 'K';
+    else if (s.flag != 'K') s.flag = 'F';   // an old K hides the end flag
+    s.ended = complete ? StationPhase::Done : StationPhase::Stopped;
+    const bool hot = s.temp > kStationFreeTemp;
+    s.phase = hot ? StationPhase::Cool : s.ended;
+    s.minutesLeft = hot ? stationCoolingMinutes(s.temp) : NAN;
+    emit finished(i + 1, complete, !complete ? "Degas stopped" : hot ? "Heating finished, cooling" : "Degassed");
 }
 
 bool SimDegasser::setGas(int station, bool open, QString* error) {
@@ -552,7 +569,7 @@ bool SimDegasser::setGas(int station, bool open, QString* error) {
         if (error) *error = "There is no station " + QString::number(station) + ".";
         return false;
     }
-    if (m_st.stations[station - 1].busy()) {
+    if (m_st.stations[station - 1].heating()) {
         if (error) *error = QStringLiteral("Station %1 is degassing.").arg(station);
         return false;
     }
@@ -571,7 +588,7 @@ bool SimDegasser::setTemperature(int station, int celsius, QString* error) {
         return false;
     }
     if (m_st.stations[station - 1].busy()) {
-        if (error) *error = QStringLiteral("Station %1 is degassing.").arg(station);
+        if (error) *error = QStringLiteral("Station %1 is not free.").arg(station);
         return false;
     }
     m_prog[station - 1].hold = celsius <= 20 ? NAN : double(celsius);
@@ -601,25 +618,26 @@ bool SimDegasser::start(int station, const Sample& sample, QString* error) {
     s.sampleName = sample.name;
     s.gas = true;
     s.setpoint = g.stages[0].temp;
+    s.ended = StationPhase::Free;
+    s.minutesLeft = s.minutesTotal = sample.degas.totalMinutes(s.temp) + sample.degas.coolingMinutes();
+    if (s.flag != 'K') s.flag = 'S';
     emit temperature(station, 0, s.temp);
     emit changed();
     return true;
 }
 
 bool SimDegasser::skip(int station, QString* error) {
-    if (station < 1 || station > kStations || !m_st.stations[station - 1].busy()) {
+    if (station < 1 || station > kStations || !m_st.stations[station - 1].heating()) {
         if (error) *error = "Nothing to skip.";
         return false;
     }
     StationState& s = m_st.stations[station - 1];
-    if (s.phase == StationPhase::Ramp || s.phase == StationPhase::Soak) {
-        if (s.stage < s.stages) {
-            ++s.stage;
-            s.phase = StationPhase::Ramp;
-        } else {
-            s.phase = StationPhase::Cool;
-            s.setpoint = 20;
-        }
+    s.flag = 'K';
+    if (s.stage < s.stages) {
+        ++s.stage;
+        s.phase = StationPhase::Ramp;
+    } else {
+        endHeating(station - 1, true);
     }
     emit changed();
     return true;
@@ -630,25 +648,27 @@ bool SimDegasser::stop(int station, QString* error) {
         if (error) *error = "Nothing to stop.";
         return false;
     }
-    StationState& s = m_st.stations[station - 1];
-    s.phase = StationPhase::Stopped;
-    s.setpoint = 20;
-    s.gas = false;
-    emit finished(station, false, "Degas stopped");
+    if (m_st.stations[station - 1].phase == StationPhase::Cool) return true;   // the heater is off already
+    endHeating(station - 1, false);
     emit changed();
     return true;
 }
 
 bool SimDegasser::clear(int station, QString* error) {
-    if (station < 1 || station > kStations || m_st.stations[station - 1].busy()) {
-        if (error) *error = "The station is in use.";
+    if (station < 1 || station > kStations || m_st.stations[station - 1].heating()) {
+        if (error) *error = "The station is still in use.";
         return false;
     }
     StationState& s = m_st.stations[station - 1];
-    const double t = s.temp;
-    s = StationState();
-    s.temp = t;
-    s.setpoint = 20;
+    if (s.gas) {
+        if (error) *error = "Turn the gas off first.";
+        return false;
+    }
+    if (s.phase != StationPhase::Cool) s.phase = StationPhase::Free;   // still cooling: free at its temperature
+    s.ended = StationPhase::Free;
+    s.sampleId.clear();
+    s.sampleName.clear();
+    s.minutesTotal = NAN;
     emit changed();
     return true;
 }

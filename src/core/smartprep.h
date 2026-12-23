@@ -6,7 +6,7 @@
 // degasser's own program after it was switched on, as the manufacturer's software does when QRY shows no "App=").
 // With control on (the Control setting) it also sends DEG (start a programme) followed by CLR, SKP (next
 // stage), CAN (cancel), CLR (clears a station's start or end flag, as that software does), TMP (a station's
-// temperature: heats) and VAL (a station's gas flow). checkCommand() refuses everything else. All verified on the
+// temperature: heats) and VAL (a station's gas flow; also while it cools). checkCommand() refuses everything else. All verified on the
 // degasser on 2026-12-10.
 #include "core/instruments.h"
 #include "core/portkeeper.h"
@@ -29,7 +29,9 @@ struct Record {
     int stage = 0;              // 0-based stage index (D<stage>R / D<stage>S<k>)
     bool soaking = false;
     int soakLeft = 0;           // minutes
-    char mode = '0';            // the flag after M: 0 none, S started, K skip/cancel seen, F finished (cleared by CLR)
+    // the flag after M: 0 none, S started, K skipped or cancelled, F finished (F<number>, for one poll). S and F are
+    // cleared by CLR. K stays, also through a later degas, and then hides S and F
+    char mode = '0';
     bool ok = false;
 };
 // "26 20CIM0" -> one record; an STT answer (after the address) holds six, each followed by ':'
@@ -71,11 +73,20 @@ private:
         qint64 start = 0;
         int lastMinute = -1;
         bool adopted = false;
-        double plannedMin = NAN;                     // the programme's length (taken up again: was it complete?)
+        QVector<DegasStage> stages;
+        double plannedMin = 0;                       // the shortest time its heating takes
+        // the last status seen while it heated: when, and the shortest time the heating still took from there
+        qint64 heatedAt = 0;
+        double leftMin = 0;
+        int stage = 0;                               // 0-based
+        bool oldK = false;                           // the K flag there is not a new cancel
+        bool lastSkipped = false;                    // our SKP ended the last stage
+        bool oldF = false;                           // an F flag stood there before this start
         QByteArray command;                          // the DEG of this start
         qint64 sentAt = 0;                           // DEG written to the line (0: not yet, or dropped with the link)
     };
     bool stationReady(int station, QString* error) const;   // a station, connected, a programme on it
+    static bool heatingComplete(const Prog& g, const Record& r, qint64 now);
     void queueCancels();                                     // (again) every cancel not acknowledged
     Prog m_prog[kStations];
     void send(const QByteArray& command);

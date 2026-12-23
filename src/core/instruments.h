@@ -105,8 +105,13 @@ struct StationState {
     double temp = NAN, setpoint = NAN;   // °C
     int stage = 0, stages = 0;           // current stage, 1-based
     double soakLeft = NAN;               // minutes
-    double minutesLeft = NAN;            // whole programme
+    double minutesLeft = NAN;            // until the station is free (heating and cooling)
+    double minutesTotal = NAN;           // heating and cooling of the whole programme, at its start
+    // how the heating ended (Done, Stopped), also while the station still cools; Free: no programme of ours, or cleared
+    StationPhase ended = StationPhase::Free;
+    char flag = '0';                     // the SmartPrep's flag: 0 none, S started, F finished, K skipped or cancelled
     bool gas = false;                    // gas flow valve open
+    bool heating() const { return phase == StationPhase::Ramp || phase == StationPhase::Soak; }
     bool busy() const { return phase == StationPhase::Ramp || phase == StationPhase::Soak || phase == StationPhase::Cool; }
 };
 
@@ -126,9 +131,10 @@ public:
     virtual bool start(int station, const Sample& sample, QString* error) = 0;   // station 1–6
     virtual bool skip(int station, QString* error) = 0;
     virtual bool stop(int station, QString* error) = 0;
-    virtual bool clear(int station, QString* error) = 0;   // a finished station becomes free
+    virtual bool clear(int station, QString* error) = 0;   // takes the sample off a station whose
+                                                           // heating has ended (gas off; also while it cools)
     virtual void adopt(int station, const Sample& sample) { Q_UNUSED(station); Q_UNUSED(sample); }   // see Analyser::adopt
-    // a free station: gas flow on/off; heat to a temperature (°C; 20 = heater down to room temperature, as after a degas)
+    // gas flow on/off, except while a degas heats; a free station: heat to a temperature (°C; 20 = heater down to room temperature, as after a degas)
     virtual bool setGas(int station, bool open, QString* error) = 0;
     virtual bool setTemperature(int station, int celsius, QString* error) = 0;
     virtual void close() {}
@@ -136,7 +142,8 @@ public:
 signals:
     void changed();
     void temperature(int station, double minutes, double temp);   // once a simulated or real minute
-    void finished(int station, bool complete, const QString& text);
+    void finished(int station, bool complete, const QString& text);   // the heating has ended (the station may still cool)
+    void cooled(int station);                                         // after a complete degas: cooled down, free
     void message(const QString& text, bool error);
 };
 

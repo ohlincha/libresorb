@@ -164,6 +164,10 @@ private:
     QProgressBar* m_stProg[6] = {};
     XYPlot* m_degasPlot = nullptr;
     QLabel *m_degasTitle = nullptr, *m_degasNow = nullptr;
+    QLabel* m_dgGas[2] = {};            // the gas line while a sample is on the station (heating; after it)
+    QPushButton* m_dgGasSet[2] = {};
+    QLabel* m_dgDoneLeft = nullptr;     // the time until a cooling station is free
+    QPushButton* m_dgDoneClear = nullptr;
     QStackedWidget* m_degasPage = nullptr;
     QComboBox *m_dgSample = nullptr, *m_dgMethod = nullptr, *m_dgPlanned = nullptr;
     QLineEdit* m_dgName = nullptr;

@@ -128,6 +128,7 @@ QString describe(const QJsonObject& e) {
     if (k == "connect") return "Connected: " + e["text"].toString();
     if (k == "degas_start") return QStringLiteral("Degas started: %1 on station %2, %3").arg(sample).arg(e["station"].toInt()).arg(e["method"].toString());
     if (k == "degas_end") return QStringLiteral("Degas %1: %2, station %3").arg(e["result"].toString(), sample).arg(e["station"].toInt());
+    if (k == "degas_cooled") return QStringLiteral("Degassed: %1, station %2 has cooled").arg(sample).arg(e["station"].toInt());
     if (k == "analysis_start") return QStringLiteral("Analysis started: %1 on port %2, %3").arg(sample).arg(e["port"].toInt()).arg(e["method"].toString());
     if (k == "analysis_end") return QStringLiteral("Analysis %1: %2, port %3, %4 points").arg(e["result"].toString(), sample).arg(e["port"].toInt()).arg(e["points"].toInt());
     if (k == "skip") return e["text"].toString();

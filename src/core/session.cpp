@@ -105,6 +105,7 @@ bool Session::connectInstruments(const QString& aPort, const QString& dPort, QSt
     if (m_degasser) {
         connect(m_degasser, &Degasser::temperature, this, &Session::onTemperature);
         connect(m_degasser, &Degasser::finished, this, &Session::onDegasFinished);
+        connect(m_degasser, &Degasser::cooled, this, &Session::onStationCooled);
         connect(m_degasser, &Degasser::message, this, [this](const QString& t, bool err) {
             emit message(t, err);
             emit event({{"kind", "message"}, {"text", t}, {"error", err}});
@@ -362,7 +363,9 @@ bool Session::startDegas(Sample& s, int station, QString* error) {
     }
     if (!s.degas.check(error)) return false;
     if (!saveSample(s, error)) return false;
+    const DegasserState before = m_degasser->state();
     if (!m_degasser->start(station, s, error)) return false;
+    s.degasOldFlag = before.stations[station - 1].flag == 'K';
     s.station = station;
     s.status = Status::Degassing;
     s.degasStart = QDateTime::currentDateTime();
@@ -421,8 +424,14 @@ void Session::onDegasFinished(int station, bool complete, const QString& text) {
     s->note(text + QStringLiteral(" (station %1)").arg(station));
     persist(id);
     emit event({{"kind", "degas_end"}, {"sample", s->name}, {"id", id}, {"station", station},
-                {"result", complete ? "complete" : "stopped"}});
+                {"result", complete ? "complete" : "stopped"}, {"text", text}});
     m_live.remove(id);
+}
+
+void Session::onStationCooled(int station) {
+    Sample s;
+    if (!findSample(m_stationSample.value(station), &s)) return;   // taken off while it cooled
+    emit event({{"kind", "degas_cooled"}, {"sample", s.name}, {"id", s.id}, {"station", station}});
 }
 
 // ---------------------------------------------------------------- analysis

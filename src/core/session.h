@@ -108,6 +108,7 @@ private:
     void onAnalysisFinished(int port, bool complete, const QString& text);
     void onTemperature(int station, double minutes, double temp);
     void onDegasFinished(int station, bool complete, const QString& text);
+    void onStationCooled(int station);
     void onTraffic(const QString& device, bool out, const QByteArray& bytes);
     void onShadow(const QString& device, const QString& what, const QByteArray& message);
     Sample* live(const QString& id);

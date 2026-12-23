@@ -345,8 +345,12 @@ void MainWindow::buildMenus() {
     QMenu* station = inst->addMenu("Degas station");
     m_stationMenu = station;
     // while a sample file is shown, these first bring the stations back (the selected one acted on is in view)
-    station->addAction("Gas flow on", this, [this] { if (!leaveView()) stationGas(true); });
-    station->addAction("Gas flow off", this, [this] { if (!leaveView()) stationGas(false); });
+    QAction* gasOn = station->addAction("Gas flow on", this, [this] { if (!leaveView()) stationGas(true); });
+    QAction* gasOff = station->addAction("Gas flow off", this, [this] { if (!leaveView()) stationGas(false); });
+    connect(station, &QMenu::aboutToShow, this, [this, gasOn, gasOff] {   // with a sample on it: the button in its panel
+        const int page = m_degasPage->currentIndex();
+        for (QAction* a : {gasOn, gasOff}) a->setEnabled(page != 1 && page != 2);
+    });
     station->addAction("Heat to…", this, [this] {
         if (leaveView()) return;
         Degasser* d = m_session->degasser();
@@ -732,7 +736,24 @@ QWidget* MainWindow::buildDegas() {
     });
     dgRunRow->addWidget(stop);
     m_degasPage->addWidget(run);
-    // page 2: finished
+    // the gas line, in the same place while heating and after it
+    auto gasRow = [this](int k) {
+        auto* w = new QWidget;
+        auto* h = new QHBoxLayout(w);
+        h->setContentsMargins(0, 0, 0, 0);
+        m_dgGas[k] = new QLabel;
+        m_dgGasSet[k] = new QPushButton;
+        m_dgGas[k]->setObjectName("gasLine");
+        m_dgGasSet[k]->setObjectName("gasButton");
+        connect(m_dgGasSet[k], &QPushButton::clicked, this, [this] {
+            if (Degasser* d = m_session->degasser()) stationGas(!d->state().stations[m_station].gas);
+        });
+        h->addWidget(m_dgGas[k], 1);
+        h->addWidget(m_dgGasSet[k]);
+        return w;
+    };
+    runv->insertWidget(3, gasRow(0));
+    // page 2: the heating has ended (cooling, degassed, stopped)
     auto* done = new QWidget;
     auto* dv = new QVBoxLayout(done);
     dv->setContentsMargins(0, 0, 0, 0);
@@ -743,6 +764,11 @@ QWidget* MainWindow::buildDegas() {
     dv->addWidget(m_dgDoneSample);
     auto* dgDoneRow = new QHBoxLayout;
     dv->addLayout(dgDoneRow);
+    dv->addWidget(gasRow(1));
+    m_dgDoneLeft = new QLabel;
+    m_dgDoneLeft->setObjectName("remaining");
+    m_dgDoneLeft->setToolTip("Time left until the station can take the next degas");
+    dv->addWidget(m_dgDoneLeft);
     m_dgDoneInfo = label({}, "info");
     m_dgDoneInfo->setWordWrap(true);
     dv->addWidget(m_dgDoneInfo);
@@ -790,7 +816,8 @@ QWidget* MainWindow::buildDegas() {
     });
     dgDoneRow->addWidget(toAn, 2);
     auto* clear = new QPushButton("Clear");
-    clear->setToolTip("Frees the station for the next sample; the sample stays in Results.");
+    m_dgDoneClear = clear;
+    clear->setObjectName("clearStation");
     connect(clear, &QPushButton::clicked, this, [this] {
         QString e;
         if (!m_session->clearStation(m_station + 1, &e)) QMessageBox::warning(this, "Station", e);
@@ -1578,11 +1605,15 @@ void MainWindow::refreshHeader() {
     }
     if (d) {
         const DegasserState s = d->state();
-        int heat = 0;
-        for (const StationState& st : s.stations) heat += st.busy();
-        m_spDot->setColor(!s.connected ? QColor("#d9534f") : heat ? th.accent : th.green);
+        int heat = 0, cool = 0;
+        for (const StationState& st : s.stations) {
+            heat += st.heating();
+            cool += st.phase == StationPhase::Cool;
+        }
+        m_spDot->setColor(!s.connected ? QColor("#d9534f") : heat || cool ? th.accent : th.green);
         m_spState->setText(!s.connected ? (s.note.isEmpty() ? QStringLiteral("not answering") : s.note)
                            : heat ? QStringLiteral("%1 heating").arg(heat)
+                           : cool ? QStringLiteral("%1 cooling").arg(cool)
                            : d->canControl() ? QStringLiteral("idle") : s.note);
     } else {
         m_spDot->setColor(th.faint);
@@ -1612,8 +1643,10 @@ void MainWindow::refreshHeader() {
     m_userChip->setText(m_session->isAdmin() ? QStringLiteral("Admin") : m_session->userName());
     for (QAbstractButton* b : m_viewGroup->buttons()) b->setEnabled(m_stack->currentIndex() == 1);
     if (m_stationMenu) m_stationMenu->setEnabled(m_signedIn);
-    m_dgStart->setEnabled(d);
-    m_dgStart->setToolTip(d ? QString() : m_instrument->filesOnly() ? QStringLiteral("Choose the instruments or the simulator at the top left")
+    const StationState here = d ? d->state().stations[m_station] : StationState();
+    m_dgStart->setEnabled(d && !here.busy());
+    m_dgStart->setToolTip(here.busy() ? QStringLiteral("Station %1 is still cooling").arg(m_station + 1)
+                          : d ? QString() : m_instrument->filesOnly() ? QStringLiteral("Choose the instruments or the simulator at the top left")
                                                                     : QStringLiteral("The SmartPrep is not connected"));
     if (a) {
         const AnalyserState s = a->state();
@@ -1630,14 +1663,16 @@ void MainWindow::refreshDegas() {
     const DegasserState st = d ? d->state() : DegasserState();
     for (int i = 0; i < kStations; ++i) {
         const StationState& s = st.stations[i];
-        const QString id = m_session->sampleOnStation(i + 1);
         const bool showSample = !s.sampleName.isEmpty() && s.phase != StationPhase::Free;
         m_stTitle[i]->setText(showSample ? QStringLiteral("%1 · %2").arg(i + 1).arg(s.sampleName) : QString::number(i + 1));
         switch (s.phase) {
         case StationPhase::Free: setBadge(m_stBadge[i], "Free", ""); break;
         case StationPhase::Ramp: setBadge(m_stBadge[i], s.stages > 1 ? QStringLiteral("Ramp %1 of %2").arg(s.stage).arg(s.stages) : QStringLiteral("Ramp"), "now"); break;
         case StationPhase::Soak: setBadge(m_stBadge[i], QStringLiteral("Soak %1 of %2").arg(s.stage).arg(s.stages), "now"); break;
-        case StationPhase::Cool: setBadge(m_stBadge[i], "Cooling", "now"); break;
+        case StationPhase::Cool:
+            if (s.ended == StationPhase::Stopped) setBadge(m_stBadge[i], "Stopped", "stop");
+            else setBadge(m_stBadge[i], "Cooling", "now");
+            break;
         case StationPhase::Done: setBadge(m_stBadge[i], "Degassed", "ok"); break;
         case StationPhase::Stopped: setBadge(m_stBadge[i], "Stopped", "stop"); break;
         }
@@ -1645,15 +1680,11 @@ void MainWindow::refreshDegas() {
         if (s.phase == StationPhase::Ramp) text += QStringLiteral(" → %1 °C").arg(s.setpoint, 0, 'f', 0);
         if (s.busy() && std::isfinite(s.minutesLeft)) text += " · " + minutesText(s.minutesLeft) + " left";
         if (s.phase == StationPhase::Done) text += " · ready for analysis";
-        if (s.gas && s.phase == StationPhase::Free) text += " · gas flowing";
+        if (s.gas && !s.heating()) text += " · gas on";
         m_stText[i]->setText(text);
-        m_stProg[i]->setVisible(s.busy());
-        Sample smp;
-        if (s.busy() && m_session->liveSample(id, &smp)) {
-            const double total = smp.degas.totalMinutes(smp.degasTrace.isEmpty() ? 25 : smp.degasTrace.first().y()) + 20;
-            const double done = smp.degasTrace.isEmpty() ? 0 : smp.degasTrace.last().x();
-            m_stProg[i]->setValue(int(1000 * std::min(1.0, done / total)));
-        }
+        const bool prog = s.busy() && s.minutesTotal > 0 && std::isfinite(s.minutesLeft);
+        m_stProg[i]->setVisible(prog);
+        if (prog) m_stProg[i]->setValue(int(1000 * std::clamp(1 - s.minutesLeft / s.minutesTotal, 0.0, 1.0)));
         const bool sel = m_view.isEmpty() && i == m_station;   // none while a sample file is shown
         if (m_stCard[i]->property("selected").toBool() != sel) {
             m_stCard[i]->setProperty("selected", sel);
@@ -1690,7 +1721,7 @@ void MainWindow::refreshDegas() {
             planned.pts << QPointF(t, g.temp);
             temp = g.temp;
         }
-        planned.pts << QPointF(t + 20, 45);
+        if (temp > kStationFreeTemp) planned.pts << QPointF(t + stationCoolingMinutes(temp), kStationFreeTemp);
         XYPlot::Series measured;
         measured.color = th.accent;
         measured.markers = false;
@@ -1701,18 +1732,49 @@ void MainWindow::refreshDegas() {
     }
     m_degasPlot->setSeries(series);
     // the right panel
-    const int page = viewing ? 3 : s.busy() ? 1 : (s.phase == StationPhase::Done || s.phase == StationPhase::Stopped) && have ? 2 : 0;
+    const int page = viewing ? 3 : s.heating() ? 1 : s.phase != StationPhase::Free && have ? 2 : 0;   // (cooling after Clear: the form)
     const QString key = QStringLiteral("%1-%2-%3").arg(m_station).arg(page).arg(id);
     if (key != m_degasFormKey) {
         m_degasFormKey = key;
         m_degasPage->setCurrentIndex(page);
         refreshDegasForm();
     }
+    if (page == 1 || page == 2) {
+        const int k = page - 1;
+        const bool can = d && d->canControl() && st.connected && !s.heating();
+        m_dgGas[k]->setText(s.gas ? "Gas on" : "Gas off");
+        m_dgGasSet[k]->setText(s.gas ? "Turn gas off" : "Turn gas on");
+        m_dgGasSet[k]->setEnabled(can);
+        m_dgGasSet[k]->setToolTip(s.heating() ? QStringLiteral("The degas sets the gas while it heats") : QString());
+    }
+    if (page == 1 && !have) {   // a degas of other software
+        m_dgRunSample->setText(QStringLiteral("Station %1").arg(m_station + 1));
+        m_dgRunLeft->clear();
+        m_dgRunInfo->setText("Not started by LibreSorb");
+    }
+    if (page == 2) {
+        const bool cooling = s.phase == StationPhase::Cool;
+        const bool ok = smp.status != Status::New && s.ended != StationPhase::Stopped;
+        const QString skipped = smp.degasSkipped ? QStringLiteral(" (a stage was skipped)") : QString();
+        const QString times = QStringLiteral("%1–%2").arg(smp.degasStart.toString("HH:mm"), smp.degasEnd.toString("HH:mm"));
+        QString info = smp.degas.summary() + "\n";
+        if (cooling) info += (ok ? QStringLiteral("Heating finished, cooling: %1 °C") : QStringLiteral("Stopped, still hot: %1 °C")).arg(s.temp, 0, 'f', 0) +
+                             "\nHeated " + times + skipped;
+        else info += (ok ? QStringLiteral("Degassed ") : QStringLiteral("Stopped ")) + times + skipped;
+        m_dgDoneInfo->setText(info);
+        m_dgDoneLeft->setVisible(cooling && std::isfinite(s.minutesLeft));
+        m_dgDoneLeft->setText(minutesText(s.minutesLeft) + " left" +
+                              (m_session->simulated() ? QString()
+                                                      : "\nfree at " + QDateTime::currentDateTime().addSecs(qint64(s.minutesLeft * 60)).toString("HH:mm")));
+        m_dgDoneClear->setEnabled(!s.gas);
+        m_dgDoneClear->setToolTip(s.gas ? QStringLiteral("Turn the gas off first.")
+                                  : cooling ? QStringLiteral("Takes the sample off; the station can heat again when it has cooled. The sample stays in Results.")
+                                            : QStringLiteral("Frees the station for the next sample; the sample stays in Results."));
+    }
     if (page == 1 && have) {
         QString info = smp.degas.summary();
         if (s.phase == StationPhase::Soak) info += QStringLiteral("\nStage %1 of %2: soaking at %3 °C, %4 left").arg(s.stage).arg(s.stages).arg(s.setpoint, 0, 'f', 0).arg(minutesText(s.soakLeft));
         else if (s.phase == StationPhase::Ramp) info += QStringLiteral("\nStage %1 of %2: ramping to %3 °C").arg(s.stage).arg(s.stages).arg(s.setpoint, 0, 'f', 0);
-        else if (s.phase == StationPhase::Cool) info += "\nCooling down";
         info += QStringLiteral("\nStarted %1").arg(smp.degasStart.toString("HH:mm"));
         if (smp.plannedPort) info += QStringLiteral("\nThen analyse on port %1").arg(smp.plannedPort);
         if (std::isfinite(smp.massBefore)) info += QStringLiteral("\nMass %1 g").arg(smp.massBefore, 0, 'f', 4);
@@ -1769,10 +1831,6 @@ void MainWindow::refreshDegasForm() {
         m_degasPlot->setPlaceholder("1  Name the sample and enter its mass (g)\n2  Choose a degas method, or edit its stages\n3  Start degas\n\nWhen it is degassed, analyse it on a free port under Analysis.");
     } else if (page == 2) {
         m_dgDoneSample->setText(smp.name + "  " + smp.id);
-        m_dgDoneInfo->setText(QStringLiteral("%1\n%2 %3–%4%5")
-                                  .arg(smp.degas.summary(), smp.status == Status::Degassed ? "Degassed" : "Stopped",
-                                       smp.degasStart.toString("HH:mm"), smp.degasEnd.toString("HH:mm"),
-                                       smp.degasSkipped ? QStringLiteral(" (a stage was skipped)") : QString()));
         setMass(m_dgDoneMass, smp.massDegassed);
     }
 }
@@ -2763,7 +2821,7 @@ void MainWindow::startDegas() {
 void MainWindow::stationGas(bool open) {
     if (!m_signedIn) return;   // not from the sign-in page
     QString e;
-    if (Degasser* d = m_session->degasser(); d && !d->setGas(m_station + 1, open, &e)) QMessageBox::warning(this, "Degas station", e);
+    if (Degasser* d = m_session->degasser(); d && !d->setGas(m_station + 1, open, &e)) statusBar()->showMessage(e, 6000);
 }
 
 void MainWindow::startAnalysis() {
@@ -3169,7 +3227,8 @@ void MainWindow::onEvent(const QJsonObject& e) {
     if (k == "message") activity(e["text"].toString(), e["error"].toBool());
     else if (k == "connect") activity("Connecting: " + e["text"].toString());
     else if (k == "degas_start") activity(QStringLiteral("Degas started on station %1: %2 (%3)").arg(e["station"].toInt()).arg(sample, e["method"].toString()));
-    else if (k == "degas_end") activity(QStringLiteral("Degas %1 on station %2: %3").arg(e["result"].toString() == "complete" ? "finished" : "stopped").arg(e["station"].toInt()).arg(sample));
+    else if (k == "degas_end") activity(QStringLiteral("%1: %2, station %3").arg(e["text"].toString(), sample).arg(e["station"].toInt()));
+    else if (k == "degas_cooled") activity(QStringLiteral("Degassed: %1, station %2").arg(sample).arg(e["station"].toInt()));
     else if (k == "analysis_start") activity(QStringLiteral("Analysis started on port %1: %2 (%3)").arg(e["port"].toInt()).arg(sample, e["method"].toString()));
     else if (k == "analysis_end") activity(QStringLiteral("Analysis %1 on port %2: %3, %4 points").arg(e["result"].toString() == "complete" ? "finished" : "stopped").arg(e["port"].toInt()).arg(sample).arg(e["points"].toInt()));
     else if (k == "import") activity("Imported " + sample);
@@ -3265,7 +3324,7 @@ void MainWindow::closeEvent(QCloseEvent* e) {
     if (m_session->analyser())
         for (const PortState& p : m_session->analyser()->state().ports) runs += p.busy();
     if (m_session->degasser())
-        for (const StationState& s : m_session->degasser()->state().stations) runs += s.busy();
+        for (const StationState& s : m_session->degasser()->state().stations) runs += s.heating();
     // the data are saved after every point; the question is only whether the runs may go on without LibreSorb
     const QString text = m_session->simulated()
                              ? QStringLiteral("%1 simulated run(s) in progress. Quit? They will be marked as stopped.").arg(runs)
@@ -3353,7 +3412,7 @@ int MainWindow::runsInProgress() const {
     if (m_session->analyser())
         for (const PortState& p : m_session->analyser()->state().ports) n += p.busy();
     if (m_session->degasser())
-        for (const StationState& st : m_session->degasser()->state().stations) n += st.busy();
+        for (const StationState& st : m_session->degasser()->state().stations) n += st.heating();
     return n;
 }
 

@@ -86,6 +86,7 @@ public:
 
 private:
     struct Prog { QVector<DegasStage> stages; double minute = 0; double sinceTrace = 0; double hold = NAN; };
+    void endHeating(int i, bool complete);
     void tick();
     void stepStation(int i, double dtMin);
     DegasserState m_st;

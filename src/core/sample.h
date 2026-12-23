@@ -18,6 +18,9 @@ struct DegasStage {
     double soak = 120;   // soak time, min
 };
 
+constexpr double kStationFreeTemp = 61;        // °C: the SmartPrep calls a station free (recorded 2026-12-11)
+double stationCoolingMinutes(double temp);     // from this temperature until the station is free
+
 struct DegasMethod {
     QString name = "Degas 120 °C";
     QVector<DegasStage> stages{DegasStage{}};
@@ -28,6 +31,7 @@ struct DegasMethod {
     QString summary() const;   // "120 °C, 120 min" or "2 stages: 60 °C 150 min, 120 °C 45 min"
     QJsonObject toJson() const;
     static DegasMethod fromJson(const QJsonObject& o);
+    double coolingMinutes() const;   // after the last stage, until the station is free
     // the lab's most used degas programmes (survey)
     static QVector<DegasMethod> standards();
 };
@@ -146,6 +150,7 @@ struct Sample {
     QDateTime degasStart, degasEnd;
     QVector<QPointF> degasTrace;   // (minutes, °C)
     bool degasSkipped = false;
+    bool degasOldFlag = false;   // the SmartPrep showed the flag of an earlier cancel when this degas started
     QString degasInstrument;  // "SmartPrep" or "simulator"
     // analysis
     AnalysisMethod method;

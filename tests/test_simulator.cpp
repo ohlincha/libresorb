@@ -6,6 +6,7 @@
 #include "core/simulator.h"
 
 #include <QSignalSpy>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -117,7 +118,9 @@ private slots:
         double top = 0;
         for (const QPointF& p : d.degasTrace) top = std::max(top, p.y());
         QVERIFY(top > 119 && top < 121);
-        QVERIFY(s.clearStation(2, &e));
+        QVERIFY(!s.clearStation(2, &e));      // the gas stays on until it is turned off
+        QVERIFY2(s.degasser()->setGas(2, false, &e), qPrintable(e));
+        QVERIFY2(s.clearStation(2, &e), qPrintable(e));
 
         d.massDegassed = 0.1190;
         d.method = AnalysisMethod::fullIsotherm();
@@ -209,6 +212,72 @@ private slots:
         QVERIFY(!s.degasser()->setGas(1, false, &e));
         QVERIFY2(e.contains("degassing"), qPrintable(e));
         QVERIFY2(s.degasser()->setGas(2, true, &e), qPrintable(e));
+    }
+
+    // As recorded on the SmartPrep: the end flag for one poll, 150 -> 61 °C in about 57 min with the gas on; Stop then
+    // changes nothing; with the gas off the sample can come off, the next degas waits for a free station
+    void coolingAfterTheHeating() {
+        QTemporaryDir dir;
+        Session s(dir.path());
+        QString e;
+        QVERIFY(s.connectInstruments("sim", "sim", &e));
+        QStringList kinds;
+        connect(&s, &Session::event, this, [&](const QJsonObject& o) { kinds << o["kind"].toString(); });
+        Sample a = s.newSample("fibre");
+        a.massBefore = 0.1;
+        a.degas.stages = {{150, 20, 30}};
+        QVERIFY2(s.startDegas(a, 1, &e), qPrintable(e));
+        auto st = [&] { return s.degasser()->state().stations[0]; };
+        QVERIFY(st().minutesLeft > 85 && st().minutesLeft < 100);   // 6 + 30 + 57
+        for (int i = 0; i < 200 && st().heating(); ++i) s.advanceSimulation(30);
+        QCOMPARE(st().phase, StationPhase::Cool);
+        QCOMPARE(st().flag, 'F');
+        QVERIFY(st().gas);
+        Sample b;
+        QVERIFY(s.findSample(a.id, &b));
+        QCOMPARE(b.status, Status::Degassed);
+        QVERIFY(QJsonDocument(b.toJson()).toJson().contains("Heating finished, cooling"));
+        QVERIFY(s.stopDegas(1, &e));
+        QVERIFY(s.findSample(a.id, &b));
+        QCOMPARE(b.status, Status::Degassed);
+        s.advanceSimulation(30);
+        QCOMPARE(st().flag, '0');
+        double minutes = 0.5;
+        const double told = st().minutesLeft;
+        for (; minutes < 200 && st().phase == StationPhase::Cool; minutes += 0.5) s.advanceSimulation(30);
+        QVERIFY2(minutes > 50 && minutes < 64, qPrintable(QString::number(minutes)));
+        QVERIFY(std::abs(told - minutes) < 4);
+        QCOMPARE(st().phase, StationPhase::Done);
+        QVERIFY(st().gas);
+        QCOMPARE(kinds.count("degas_cooled"), 1);
+        QVERIFY(s.degasser()->setGas(1, false, &e));
+        QVERIFY(s.clearStation(1, &e));
+        // stopped while hot; its flag stays through the next degas
+        Sample c = s.newSample("fibre 2");
+        c.massBefore = 0.1;
+        c.degas.stages = {{150, 20, 30}};
+        QVERIFY2(s.startDegas(c, 1, &e), qPrintable(e));
+        s.advanceSimulation(20 * 60);
+        QVERIFY(s.stopDegas(1, &e));
+        QCOMPARE(st().phase, StationPhase::Cool);
+        QCOMPARE(st().ended, StationPhase::Stopped);
+        QVERIFY(st().temp > 140);
+        QVERIFY(s.findSample(c.id, &b));
+        QCOMPARE(b.status, Status::New);
+        QVERIFY(!s.clearStation(1, &e));
+        QVERIFY(s.degasser()->setGas(1, false, &e));
+        QVERIFY2(s.clearStation(1, &e), qPrintable(e));
+        QCOMPARE(st().phase, StationPhase::Cool);
+        QVERIFY(!s.startDegas(b, 1, &e));                // still hot
+        s.advanceSimulation(70 * 60);
+        QCOMPARE(st().phase, StationPhase::Free);
+        QVERIFY2(s.startDegas(b, 1, &e), qPrintable(e));
+        QCOMPARE(st().flag, 'K');
+        for (int i = 0; i < 200 && st().heating(); ++i) s.advanceSimulation(30);
+        QCOMPARE(st().flag, 'K');
+        QVERIFY(s.findSample(b.id, &b));
+        QCOMPARE(b.status, Status::Degassed);
+        QVERIFY(b.degasOldFlag);
     }
 
     void stopAndSkip() {

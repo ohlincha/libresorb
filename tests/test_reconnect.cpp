@@ -68,6 +68,15 @@ public:
                     station[c[4] - '0'] = "100   0CCMA";
                     r = "0";
                 }
+                if (c.startsWith("0VAL") && c.size() == 6) {   // the valve: the O or C after the set-point
+                    QByteArray& st = station[c[4] - '0'];
+                    for (int i = 0; i < st.size(); ++i)
+                        if (st[i] == 'O' || st[i] == 'C') {
+                            st[i] = c[5];
+                            break;
+                        }
+                    r = "0";
+                }
                 if (c == "0STT") {
                     r = "0";
                     for (const QByteArray& st : station) r += st + ":";
@@ -401,6 +410,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 5000);
         QCOMPARE(done.at(0).at(1).toBool(), true);
         QCOMPARE(d.state().stations[0].phase, StationPhase::Cool);   // complete, still cooling
+        QCOMPARE(done.at(0).at(2).toString(), QString("Heating finished, cooling"));
         QTRY_COMPARE_WITH_TIMEOUT(int(dev->commands.count("CLR0")), 2, 5000);
         QVERIFY(d.setGas(2, true, &e));
         QVERIFY(d.setTemperature(3, 35, &e));
@@ -436,7 +446,10 @@ private slots:
         QCOMPARE(dev->cans, 1);
         QCOMPARE(done.at(0).at(1).toBool(), false);
         QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[1].phase, StationPhase::Cool, 5000);
-        QVERIFY(!d.clear(2, &e));                       // still hot
+        QCOMPARE(d.state().stations[1].ended, StationPhase::Stopped);
+        QVERIFY(!d.stop(3, &e) && d.stop(2, &e));       // stopped already: nothing more is sent
+        QTest::qWait(1200);
+        QCOMPARE(dev->cans, 1);
         dev->station[1] = " 25   0CIMA";
         QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[1].phase, StationPhase::Stopped, 5000);
         QTest::qWait(1500);
@@ -1253,6 +1266,169 @@ private slots:
         QVERIFY2(d.start(1, s, &e), qPrintable(e));   // the station is free again
         QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[0].phase, StationPhase::Soak, 5000);
         QVERIFY(!d.setGas(1, false, &e));                // degassing: its gas is the programme's
+        d.close();
+        delete dev;
+        pull(c);
+    }
+
+    // As recorded: the K flag of an earlier cancel stays through a whole degas and hides the end flag. The heating is
+    // over when the heater goes off; Stop then changes nothing; the gas goes off and the sample comes off while the
+    // station cools; the next degas waits until the SmartPrep calls the station free
+    void smartPrepCoolingBehindAnOldFlag() {
+        QProcess* c = cable();
+        auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
+        dev->station[0] = " 26  20CIMK0 3";
+        QVERIFY(dev->open());
+        smartprep::SerialDegasser d(m_dir.filePath("a"));
+        d.setControl(true);
+        QString e;
+        QVERIFY2(d.open(&e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[0].flag, 'K', 5000);
+        QSignalSpy done(&d, &Degasser::finished), cooled(&d, &Degasser::cooled);
+        Sample s;
+        s.id = "s1", s.name = "silica";
+        s.degas.stages = {{150, 20, 120}};
+        QVERIFY2(d.start(1, s, &e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(std::any_of(dev->commands.begin(), dev->commands.end(), [](const QByteArray& x) { return x.startsWith("DEG0"); }), 5000);
+        dev->station[0] = " 60  62OD0RMK0 3";
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[0].phase, StationPhase::Ramp, 5000);
+        QVERIFY(!d.setGas(1, false, &e));
+        QVERIFY(!d.clear(1, &e));
+        dev->station[0] = "149 150OD0S0MK0 3";
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[0].phase, StationPhase::Soak, 5000);
+        QVERIFY(!d.setGas(1, false, &e));
+        dev->station[0] = "150  20OCMK0 3";
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 5000);
+        QCOMPARE(done.at(0).at(1).toBool(), true);
+        QCOMPARE(done.at(0).at(2).toString(), QString("Heating finished, cooling"));
+        StationState st = d.state().stations[0];
+        QCOMPARE(st.phase, StationPhase::Cool);
+        QCOMPARE(st.ended, StationPhase::Done);
+        QVERIFY2(st.minutesLeft > 52 && st.minutesLeft < 62, qPrintable(QString::number(st.minutesLeft)));   // recorded: 57
+        QVERIFY(d.stop(1, &e));                          // too late: nothing to stop
+        QVERIFY(!d.skip(1, &e));
+        QVERIFY(!d.clear(1, &e));                        // the gas is on
+        QVERIFY2(d.setGas(1, false, &e), qPrintable(e));
+        QTRY_VERIFY_WITH_TIMEOUT(!d.state().stations[0].gas, 5000);
+        QVERIFY(dev->commands.contains("VAL0C"));
+        QVERIFY(d.setGas(1, true, &e));
+        QTRY_VERIFY_WITH_TIMEOUT(d.state().stations[0].gas, 5000);
+        QVERIFY(d.setGas(1, false, &e));
+        QTRY_VERIFY_WITH_TIMEOUT(!d.state().stations[0].gas, 5000);
+        QCOMPARE(dev->cans, 0);
+        QCOMPARE(done.count(), 1);
+        QVERIFY(!dev->commands.contains("CLR0"));        // the old flag is left alone, as the manufacturer's software does
+        QVERIFY2(d.clear(1, &e), qPrintable(e));
+        QCOMPARE(d.state().stations[0].phase, StationPhase::Cool);
+        QVERIFY(d.state().stations[0].sampleName.isEmpty());
+        QVERIFY(!d.start(1, s, &e));                     // still cooling
+        dev->station[0] = " 61  20CIMK0 3";
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[0].phase, StationPhase::Free, 5000);
+        QCOMPARE(cooled.count(), 0);                     // no sample on it any more
+        QVERIFY2(d.start(1, s, &e), qPrintable(e));
+        QVERIFY(d.stop(1, &e));                          // at once: the start is not sent after its cancel
+        const int degs = int(std::count_if(dev->commands.begin(), dev->commands.end(), [](const QByteArray& x) { return x.startsWith("DEG"); }));
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 2, 5000);
+        QCOMPARE(done.at(1).at(1).toBool(), false);
+        QTest::qWait(1500);
+        QCOMPARE(int(std::count_if(dev->commands.begin(), dev->commands.end(), [](const QByteArray& x) { return x.startsWith("DEG"); })), degs);
+        d.close();
+        delete dev;
+        pull(c);
+    }
+
+    // The heater went off: complete or cancelled elsewhere?
+    void smartPrepHeaterOff_data() {
+        QTest::addColumn<QByteArray>("heating");
+        QTest::addColumn<QByteArray>("off");
+        QTest::addColumn<bool>("complete");
+        QTest::newRow("last soak over, no flag seen") << QByteArray("119 120OD1S0M0") << QByteArray("120  20OCM0") << true;
+        QTest::newRow("end flag") << QByteArray("119 120OD1S0M0") << QByteArray("120  20OCMF128") << true;
+        QTest::newRow("cool enough at once") << QByteArray("119 120OD1S0MK0 3") << QByteArray(" 60  20OIMK0 3") << true;
+        QTest::newRow("new cancel flag") << QByteArray("119 120OD1S0M0") << QByteArray("120  20OCMK0 3") << false;
+        QTest::newRow("old flag, soak not over") << QByteArray("119 120OD1S80MK0 3") << QByteArray("120  20OCMK0 3") << false;
+        QTest::newRow("old flag, first stage") << QByteArray("119 120OD0S0MK0 3") << QByteArray("120  20OCMK0 3") << false;
+    }
+    void smartPrepHeaterOff() {
+        QFETCH(QByteArray, heating);
+        QFETCH(QByteArray, off);
+        QFETCH(bool, complete);
+        QProcess* c = cable();
+        auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
+        dev->station[3] = heating;
+        QVERIFY(dev->open());
+        smartprep::SerialDegasser d(m_dir.filePath("a"));
+        d.setControl(true);
+        QSignalSpy done(&d, &Degasser::finished), cooled(&d, &Degasser::cooled);
+        Sample s;
+        s.id = "s1", s.name = "silica";
+        s.degas.stages = {{120, 10, 60}, {120, 10, 90}};
+        s.degasStart = QDateTime::currentDateTime().addSecs(-150 * 60);
+        QString e;
+        QVERIFY2(d.open(&e), qPrintable(e));
+        d.adopt(4, s);
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[3].phase, StationPhase::Soak, 5000);
+        dev->station[3] = off;
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 5000);
+        QCOMPARE(done.at(0).at(1).toBool(), complete);
+        QCOMPARE(d.state().stations[3].ended, complete ? StationPhase::Done : StationPhase::Stopped);
+        if (off.contains("OCM")) {
+            dev->station[3] = " 61  20OIM0";
+            QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[3].phase, complete ? StationPhase::Done : StationPhase::Stopped, 5000);
+            QCOMPARE(cooled.count(), complete ? 1 : 0);
+            QVERIFY(d.state().stations[3].gas);          // the gas stays on until it is turned off
+        }
+        d.close();
+        delete dev;
+        pull(c);
+    }
+
+    // The heating ended while the link was away, or while LibreSorb was closed (adopt); the station still cools
+    void smartPrepReconnectsWhileCooling() {
+        QProcess* c = cable();
+        auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
+        dev->station[0] = "149 150OD0S1MK0 3";
+        dev->station[1] = dev->station[2] = "100  20OCMK0 3";
+        dev->station[3] = "100  20OCM0";
+        dev->station[4] = "100  20OCM0";
+        QVERIFY(dev->open());
+        smartprep::SerialDegasser d(m_dir.filePath("a"));
+        d.setControl(true);
+        QMap<int, QPair<bool, QString>> ends;
+        connect(&d, &Degasser::finished, this, [&](int st, bool ok, const QString& t) { ends[st] = {ok, t}; });
+        Sample s;
+        s.id = "s1", s.name = "silica";
+        s.degas.stages = {{150, 20, 120}};
+        s.degasStart = QDateTime::currentDateTime().addSecs(-150 * 60);
+        QString e;
+        QVERIFY2(d.open(&e), qPrintable(e));
+        d.adopt(1, s);
+        d.adopt(3, s);                                   // K, not known from the start: a cancel
+        d.adopt(4, s);
+        Sample old = s;
+        old.degasOldFlag = true;
+        QVERIFY(Sample::fromJson(old.toJson()).degasOldFlag);
+        d.adopt(2, old);                                 // K stood there before
+        Sample early = s;
+        early.degasStart = QDateTime::currentDateTime().addSecs(-60 * 60);
+        d.adopt(5, early);                               // cannot be through yet
+        QTRY_COMPARE_WITH_TIMEOUT(int(ends.size()), 4, 5000);
+        QVERIFY(ends[2].first && ends[4].first);
+        QCOMPARE(ends[2].second, QString("Heating finished while LibreSorb was disconnected, cooling"));
+        QVERIFY(!ends[3].first && !ends[5].first);
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[0].phase, StationPhase::Soak, 5000);
+        dev->answer = false;                             // the link is away while the heating ends
+        QTRY_VERIFY_WITH_TIMEOUT(!d.state().connected, 20000);
+        QVERIFY(!d.setGas(2, false, &e));
+        dev->station[0] = "140  20OCMK0 3";
+        dev->answer = true;
+        QTRY_COMPARE_WITH_TIMEOUT(int(ends.size()), 5, 10000);
+        QVERIFY2(ends[1].first, qPrintable(ends[1].second));
+        QCOMPARE(d.state().stations[0].phase, StationPhase::Cool);
+        QVERIFY(d.stop(1, &e));
+        QTest::qWait(1500);
+        QCOMPARE(dev->cans, 0);
+        QVERIFY(ends[1].first);
         d.close();
         delete dev;
         pull(c);
