@@ -105,8 +105,6 @@ Three views, switched in the top bar. Nothing in the window needs scrolling at 1
 
 ![Results: the assessment of an isotherm, with advice](docs/screenshots/results-assessment.png)
 
-![Results: Dubinin–Radushkevich plot](docs/screenshots/results-dubinin.png)
-
 ![The analysis method on one sheet](docs/screenshots/method.png)
 
 Users sign in from a list (new users add themselves); each user has a folder with their samples and methods. The
