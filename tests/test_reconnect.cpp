@@ -9,6 +9,12 @@
 #include "core/session.h"
 #include "core/smp.h"
 
+#ifdef __linux__
+#include <sys/syscall.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 #include <QtEndian>
 #include <cstring>
 
@@ -20,6 +26,24 @@
 #include <QtTest>
 
 using namespace sorb;
+
+// The clock of this program can be moved, to test at any time of day: these replace the C library's functions, also for
+// Qt. Only the date and time move, not the timers.
+static qint64 g_clockShift = 0;                          // s
+#ifdef __GLIBC__
+extern "C" int clock_gettime(clockid_t id, struct timespec* t) __THROW {
+    const int r = int(syscall(SYS_clock_gettime, id, t));
+    if (r == 0 && (id == CLOCK_REALTIME || id == CLOCK_REALTIME_COARSE)) t->tv_sec += g_clockShift;
+    return r;
+}
+extern "C" int gettimeofday(struct timeval* __restrict t, void* __restrict) __THROW {
+    struct timespec s;
+    const int r = clock_gettime(CLOCK_REALTIME, &s);
+    t->tv_sec = s.tv_sec;
+    t->tv_usec = s.tv_nsec / 1000;
+    return r;
+}
+#endif
 
 class FakeSmartPrep : public QObject {
 public:
@@ -1384,11 +1408,72 @@ private slots:
         pull(c);
     }
 
+    // The same end of a degas at any time of day, also over midnight: only the minutes passed count
+    void smartPrepEndAtAnyTime_data() {
+        QTest::addColumn<QTime>("at");
+        QTest::newRow("morning") << QTime(8, 0);
+        QTest::newRow("early evening") << QTime(18, 30);
+        QTest::newRow("late evening") << QTime(22, 50);
+        QTest::newRow("the heating ends over midnight") << QTime(23, 59, 15);
+        QTest::newRow("begun before midnight") << QTime(0, 30);
+    }
+    void smartPrepEndAtAnyTime() {
+#ifndef __GLIBC__
+        QSKIP("the clock can be moved with glibc only");
+#endif
+        QFETCH(QTime, at);
+        const auto reset = qScopeGuard([] { g_clockShift = 0; });
+        const QDateTime begin(QDate(2026, 1, 15), at);
+        g_clockShift = QDateTime::currentDateTime().secsTo(begin);
+        QVERIFY(std::abs(QDateTime::currentDateTime().secsTo(begin)) <= 2);   // Qt sees the moved clock
+        QProcess* c = cable();
+        auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
+        dev->station[0] = "149 150OD0S1MK0 3";           // K of an earlier cancel: only the time tells
+        dev->station[1] = "149 150OD0S30MK0 3";
+        dev->station[2] = "149 150OD0S1MK0 3";
+        dev->station[3] = dev->station[4] = "100  20OCM0";
+        QVERIFY(dev->open());
+        smartprep::SerialDegasser d(m_dir.filePath("a"));
+        d.setControl(true);
+        QMap<int, QPair<bool, QString>> ends;
+        connect(&d, &Degasser::finished, this, [&](int st, bool ok, const QString& t) { ends[st] = {ok, t}; });
+        Sample s;
+        s.id = "s1", s.name = "silica 1";
+        s.degas.stages = {{150, 20, 120}};
+        s.degasStart = begin.addSecs(-150 * 60);
+        QString e;
+        QVERIFY2(d.open(&e), qPrintable(e));
+        for (int st = 1; st <= 4; ++st) d.adopt(st, s);
+        s.degasStart = begin.addSecs(-60 * 60);
+        d.adopt(5, s);
+        // the heating ended while LibreSorb was closed
+        QTRY_COMPARE_WITH_TIMEOUT(int(ends.size()), 2, 5000);
+        QVERIFY2(ends.value(4).first, qPrintable(ends.value(4).second));    // 150 min ago: through
+        QVERIFY(ends.contains(5) && !ends.value(5).first);                  // 60 min ago: cannot be
+        for (int i = 0; i < 3; ++i) QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[i].phase, StationPhase::Soak, 5000);
+        // 1 min left, over within seconds: cancelled elsewhere
+        dev->station[2] = "149  20OCMK0 3";
+        QTRY_VERIFY_WITH_TIMEOUT(ends.contains(3), 5000);
+        QVERIFY(!ends.value(3).first);
+        // no answer for 90 s, both heaters are off afterwards: 1 min was left on one, 30 min on the other
+        dev->answer = false;
+        QTest::qWait(500);                               // the answers under way are read
+        g_clockShift += 90;
+        dev->station[0] = dev->station[1] = "140  20OCMK0 3";
+        dev->answer = true;
+        QTRY_COMPARE_WITH_TIMEOUT(int(ends.size()), 5, 10000);
+        QVERIFY2(ends.value(1).first, qPrintable(ends.value(1).second));
+        QVERIFY(!ends.value(2).first);
+        d.close();
+        delete dev;
+        pull(c);
+    }
+
     // The heating ended while the link was away, or while LibreSorb was closed (adopt); the station still cools
     void smartPrepReconnectsWhileCooling() {
         QProcess* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
-        dev->station[0] = "149 150OD0S1MK0 3";
+        dev->station[0] = "149 150OD0S0MK0 3";           // the last minute: S1 would be 1 to 2 min left
         dev->station[1] = dev->station[2] = "100  20OCMK0 3";
         dev->station[3] = "100  20OCM0";
         dev->station[4] = "100  20OCM0";
