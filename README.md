@@ -15,11 +15,11 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   every result. `LibreSorb --demo` opens it with a demo user's samples degassing, analysing and finished.
 - **Calculations: checked.** BET, single-point BET, Langmuir, t-plot (Harkins–Jura, Halsey, Broekhoff–de Boer,
   STSA carbon black), total pore volume and BJH (adsorption or desorption). They give the same numbers as the analyser's
-  own reports on instrument reports, to the printed digits.
+  own reports to the printed digits.
 - **Micropore methods (0.2): checked where possible.** Dubinin–Radushkevich and Dubinin–Astakhov (with the
   Medek pore-size distribution) match the analyser's reports. The
-  MP method and the αs plot follow the analyser's manual and the literature; the archive has no report with a
-  result for them, so they are not checked against the analyser.
+  MP method and the αs plot follow the analyser's manual and the literature; no report with a
+  result for them was at hand, so they are not checked against the analyser.
 - **Assessment (0.3):** every sample gets a plain reading of its isotherm with advice: the IUPAC 2015 isotherm and
   hysteresis type and what they indicate; which results suit it and which mean little (e.g. BJH on a non-porous or
   macroporous sample); the ISO 9277 consistency criteria for the BET range, with the longest range that meets
@@ -62,8 +62,8 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   of status are logged to `logs/traffic/` (unchanged status polls are left out but for a sample every 10 s during a run and
   every minute otherwise: about 2 MB a day; 300 MB at most, the oldest files go first). Tested against simulated instruments on a virtual cable.
 - **Import:** the analyser's sample files (.SMP): the isotherm, mass, free space, P0, adsorptive and degas.
-- **Standard methods (0.4):** the built-in methods are the lab's own: the N2 isotherm table used inthe standard table (41 adsorption, 36 desorption points), BET only (11 points), micropores from P/P0 0.0032, and
-  the five most used degas programmes. A method used for the first time is kept in the user's own methods.
+- **Standard methods (0.4):** the built-in methods: an N2 isotherm table (41 adsorption, 36 desorption points), BET only (11 points), micropores from P/P0 0.0032, and
+  five degas programmes. A method used for the first time is kept in the user's own methods.
 - **Example samples (0.4):** File ▸ Load example samples adds synthetic isotherms, one per IUPAC type and a
   low-area fibre, to look around the results and the assessment without an instrument.
 - **NLDFT (0.5):** pore-size distributions from our own N2 (77 K) kernels: carbon slit pores and silica
@@ -74,8 +74,7 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
 - **Material (0.6):** optional, on the degas and analysis forms and in Results ▸ NLDFT: carbon, silica, oxide,
   zeolite, MOF, clay, iron/Mn oxide, other mineral, cellulose, polymer. It proposes a degas and an analysis method,
   chooses the NLDFT kernel family, and adds to the assessment what matters for the material (e.g. a degas too hot for
-  polymers, clays or iron oxides; CO2 for carbon ultramicropores; argon for zeolites). The list follows a survey of
-  many analyses.
+  polymers, clays or iron oxides; CO2 for carbon ultramicropores; argon for zeolites).
 - **Comparing samples (0.7):** Ctrl-click up to 8 samples in Results to overlay their isotherms, t-plots, αs
   plots, BJH and NLDFT distributions and f-ratios, with one line per sample in the table. **f-ratio:** the isotherm
   divided by a non-porous reference's. **Heat of adsorption:** the isosteric heat (Clausius–Clapeyron) from isotherms

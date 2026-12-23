@@ -41,7 +41,7 @@ with the vendor reports to the printed digits.
 
 Dubinin and Astakhov: checked against the 16 reports with a result (DR to about 3e-6, DA to about 2e-5 with the
 report's exponent). The analyser prints n = 1.0000 when "optimise" is set; we optimise as the manual describes,
-so the exponent and the DA values differ from those reports. MP and αs: no report in the archive has a result, so
+so the exponent and the DA values differ from those reports. MP and αs: no report at hand has a result, so
 they are unchecked; MP leaves out the manual's screening of outlying steps.
 
 ## Reading the isotherm (C++ only: src/core/assess.cpp; not in this Python reference yet)
@@ -64,7 +64,7 @@ they are unchecked; MP leaves out the manual's screening of outlying steps.
   Type II isotherm only steepens). I if f ≥ 0.7, plateau and no loop (Ia if N(0.05)/N(0.5) ≥ 0.9, else Ib); III or
   V (with loop and levelling) if convex; IV if a step (IVa with a loop closing within 0.1 above it, else IVb);
   "I + II" if f ≥ 0.4 without plateau; IVa if levelling with a loop; otherwise II. Checked by hand on SBA-15
-  (IVa, H1), MCM-41 (IVb) and fibres (II) in instrument reports. Loops: H3 (H4 if f ≥ 0.4)
+  (IVa, H1), MCM-41 (IVb) and fibres (II). Loops: H3 (H4 if f ≥ 0.4)
   without plateau; else H5 for two separate steep stretches on desorption; H1 if both branches are steep (20–80 %
   of the loop within 0.12 / 0.15 in P/P0) and parallel; H2a/H2b if desorption is much steeper than adsorption, H2a
   at the cavitation limit. "Tentative" with fewer than 10 adsorption points, none below 0.1, or no point above 0.95.

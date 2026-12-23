@@ -272,7 +272,7 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
             i += 20 + len;   // len counts the closing NUL; the next entry follows at once
         }
     }
-    // what a run in LibreSorb records, from the sample log (checked on the analyser's files, 2026-12-13): the port
+    // what a run in LibreSorb records, from the sample log (checked on the analyser's files): the port
     // ("Starting analysis of file … on port 2.", "Measured free space on port 2, …"; the report's "Port 2"), and the
     // degas start and end ("Start degas stage 1 of 2: …", "Start degas cooldown."). The degas station is not stored.
     static const QRegularExpression portRe(QStringLiteral("\\bon port (\\d)\\b"));

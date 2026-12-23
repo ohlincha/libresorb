@@ -32,7 +32,7 @@ struct DegasMethod {
     QJsonObject toJson() const;
     static DegasMethod fromJson(const QJsonObject& o);
     double coolingMinutes() const;   // after the last stage, until the station is free
-    // the lab's most used degas programmes (survey)
+    // common degas programmes
     static QVector<DegasMethod> standards();
 };
 

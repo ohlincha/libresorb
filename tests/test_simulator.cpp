@@ -77,7 +77,7 @@ private slots:
         QVERIFY(gap > 0);
         QCOMPARE(a.adsorbed(0.3, true), a.adsorbed(0.3, false));
         // BJH on the desorption branch stays near the BET area (no cavitation artefact)
-        for (const char* name : {"film", "sample-07", "reference-1", "sample-A", "sample-C", "test", "silica", "carbon"}) {
+        for (const char* name : {"film", "silica 1", "reference 1", "carbon 8", "silica 3", "test", "silica", "carbon"}) {
             const Material m = Material::fromName(name);
             Sample smp;
             smp.massBefore = 1;
@@ -103,7 +103,7 @@ private slots:
         s.setUser("Test User", "test-user", false);
         QString e;
         QVERIFY2(s.connectInstruments("sim", "sim", &e), qPrintable(e));
-        Sample smp = s.newSample("sample-A");
+        Sample smp = s.newSample("silica 1");
         smp.massBefore = 0.1210;
         smp.degas.stages = {{60, 10, 30}, {120, 10, 60}};
         QVERIFY2(s.startDegas(smp, 2, &e), qPrintable(e));
@@ -138,7 +138,7 @@ private slots:
         const Report r = computeReport(done);
         QVERIFY(r.bet.ok);
         // BET on the measured points agrees with BET on the material's noise-free isotherm within 2 %
-        const Material m = Material::fromName("sample-A");
+        const Material m = Material::fromName("silica 1");
         QVector<double> bx, bn;
         for (const TablePoint& t : d.method.table)
             if (!t.desorption && t.x >= 0.05 && t.x <= 0.30) bx << t.x, bn << m.adsorbed(t.x, false);
@@ -205,7 +205,7 @@ private slots:
         Session s(dir.path());
         QString e;
         QVERIFY(s.connectInstruments("sim", "sim", &e));
-        Sample d = s.newSample("fibre");
+        Sample d = s.newSample("sample");
         d.massBefore = 0.1;
         QVERIFY2(s.startDegas(d, 1, &e), qPrintable(e));
         s.advanceSimulation(60);
@@ -223,7 +223,7 @@ private slots:
         QVERIFY(s.connectInstruments("sim", "sim", &e));
         QStringList kinds;
         connect(&s, &Session::event, this, [&](const QJsonObject& o) { kinds << o["kind"].toString(); });
-        Sample a = s.newSample("fibre");
+        Sample a = s.newSample("sample");
         a.massBefore = 0.1;
         a.degas.stages = {{150, 20, 30}};
         QVERIFY2(s.startDegas(a, 1, &e), qPrintable(e));
@@ -253,7 +253,7 @@ private slots:
         QVERIFY(s.degasser()->setGas(1, false, &e));
         QVERIFY(s.clearStation(1, &e));
         // the last stage skipped: complete, and noted
-        Sample k = s.newSample("fibre 3");
+        Sample k = s.newSample("sample 3");
         k.massBefore = 0.1;
         k.degas.stages = {{150, 20, 30}};
         QVERIFY2(s.startDegas(k, 3, &e), qPrintable(e));
@@ -264,7 +264,7 @@ private slots:
         QCOMPARE(b.status, Status::Degassed);
         QVERIFY(b.degasSkipped);
         // stopped while hot; its flag stays through the next degas
-        Sample c = s.newSample("fibre 2");
+        Sample c = s.newSample("sample 2");
         c.massBefore = 0.1;
         c.degas.stages = {{150, 20, 30}};
         QVERIFY2(s.startDegas(c, 1, &e), qPrintable(e));

@@ -3516,9 +3516,9 @@ void MainWindow::startDemo() {
             s->saveSample(x);
         };
         finished("SBA-15", 0.0412, 10);   // a reference material: IUPAC Type IVa with an H1 loop
-        finished("reference-1", 0.2104, 9);
-        finished("sample-B (old)", 0.1388, 6);
-        finished("sample-C", 0.1210, 1);
+        finished("reference 1", 0.2104, 9);
+        finished("silica 2 (old)", 0.1388, 6);
+        finished("silica 3", 0.1210, 1);
         auto* sa = qobject_cast<SimAnalyser*>(s->analyser());
         auto* sd = qobject_cast<SimDegasser*>(s->degasser());
         Sample h = s->newSample("SBA-15 batch 2");   // running: its capillary step and loop come next
@@ -3533,16 +3533,16 @@ void MainWindow::startDemo() {
         QString e;
         if (s->startAnalysis(h, 1, &e) && sa)
             for (int i = 0; i < 4000 && !m_demoFromStart && sa->state().ports[0].point < 15; ++i) sa->advance(30);   // below the step
-        Sample a = s->newSample("sample-A");
+        Sample a = s->newSample("silica 1");
         a.massBefore = 0.1187;
         a.degas.stages = {{120, 10, 120}};
         if (s->startDegas(a, 1, &e) && sd) sd->advance(50 * 60);
-        Sample b = s->newSample("sample-D");
+        Sample b = s->newSample("silica 4");
         b.massBefore = 0.1342;
         b.degas.stages = {{120, 10, 120}};
         b.plannedPort = 2;
         if (s->startDegas(b, 2, &e) && sd) sd->advance(4 * 60);
-        Sample c = s->newSample("sample-08");
+        Sample c = s->newSample("carbon 8");
         c.massBefore = 0.1460;
         c.degas.stages = {{90, 5, 60}, {150, 5, 240}};
         s->saveSample(c);

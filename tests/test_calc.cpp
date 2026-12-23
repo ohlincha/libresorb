@@ -12,8 +12,8 @@ class TestCalc : public QObject {
 private slots:
     void csvQuotesName() {   // a sample name with a comma stays one field
         Sample s;
-        s.name = "fibre, batch 2";
-        QVERIFY(reportCsv(s, computeReport(s)).contains("sample,\"fibre, batch 2\",\n"));
+        s.name = "silica, batch 2";
+        QVERIFY(reportCsv(s, computeReport(s)).contains("sample,\"silica, batch 2\",\n"));
     }
     void betExact() {
         const double vm = 50, c = 100;

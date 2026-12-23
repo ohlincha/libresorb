@@ -222,7 +222,7 @@ void AnalysisMethod::addSurfaceAreaPoints(QVector<TablePoint>* t) {
 }
 
 void AnalysisMethod::addPoreSizePoints(QVector<TablePoint>* t) {
-    // the lab's standard table (standard): adsorption to 0.995, desorption to 0.05
+    // the standard table: adsorption to 0.995, desorption to 0.05
     for (double x : {0.3198, 0.3583, 0.3969, 0.4354, 0.474, 0.5125, 0.551, 0.5896, 0.6281, 0.6667, 0.7052, 0.7245, 0.7438,
                      0.763, 0.7823, 0.8016, 0.8208, 0.8401, 0.8594, 0.8786, 0.8979, 0.9172, 0.9365, 0.9413, 0.9461, 0.9509,
                      0.9557, 0.9754})

@@ -1,8 +1,6 @@
 #pragma once
 // The kind of material a sample is. Optional: it proposes a degas and an analysis method for a new sample, steers the
-// automatic NLDFT kernel, and adds what matters for the material to the assessment. The list follows what the lab
-// measures (a survey): resins and polymers, carbons, oxides and silicas, clays,
-// iron oxides and other minerals, cellulose and lignin, zeolites, MOFs.
+// automatic NLDFT kernel, and adds what matters for the material to the assessment.
 #include <QString>
 #include <QVector>
 
