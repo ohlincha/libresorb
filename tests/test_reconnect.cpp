@@ -52,6 +52,7 @@ public:
     QVector<QByteArray> commands;    // everything but STT
     int dropCan = 0, cans = 0;
     int dropDeg = 0;                 // DEG lost on the line: no answer, nothing starts
+    bool silentAfterSkip = false;    // the link is lost right after SKP is acknowledged
     bool garbledQry = false;         // QRY answered with neither Boot= nor App=
     QByteArray station[6] = {" 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA", " 25   0CIMA"};
     QSerialPort port;
@@ -91,6 +92,10 @@ public:
                     ++cans;
                     station[c[4] - '0'] = "100   0CCMA";
                     r = "0";
+                }
+                if (c.startsWith("0SKP") && c.size() == 5) {   // answered; the test sets the station
+                    r = "0";
+                    if (silentAfterSkip) answer = false;
                 }
                 if (c.startsWith("0VAL") && c.size() == 6) {   // the valve: the O or C after the set-point
                     QByteArray& st = station[c[4] - '0'];
@@ -1408,6 +1413,80 @@ private slots:
         pull(c);
     }
 
+    // A stage is skipped and the end of the heating is not seen: the time passed must cover the stages after the skipped
+    // one, not the skipped rest. The link is lost after the acknowledgement, or LibreSorb is closed and started again
+    void smartPrepEndAfterASkip_data() {
+        QTest::addColumn<bool>("restart");
+        QTest::addColumn<QVector<DegasStage>>("stages");
+        QTest::addColumn<int>("skips");
+        QTest::addColumn<int>("minutes");
+        QTest::addColumn<bool>("complete");
+        // from 120 °C at least 2.4 min to the soak at 150 °C, then 5 min
+        const QVector<DegasStage> two{{120, 10, 90}, {150, 10, 5}}, three{{120, 10, 90}, {140, 10, 60}, {150, 10, 5}};
+        for (const bool restart : {false, true}) {
+            const char* how = restart ? "restart" : "link lost";
+            QTest::addRow("%s, through", how) << restart << two << 1 << 10 << true;
+            QTest::addRow("%s, cancelled elsewhere", how) << restart << two << 1 << 3 << false;
+            QTest::addRow("%s, two skipped", how) << restart << three << 2 << 10 << true;
+            QTest::addRow("%s, one of three skipped", how) << restart << three << 1 << 10 << false;
+            QTest::addRow("%s, last stage skipped", how) << restart << QVector<DegasStage>{{120, 10, 90}} << 1 << 1 << true;
+        }
+    }
+    void smartPrepEndAfterASkip() {
+#ifndef __GLIBC__
+        QSKIP("the clock can be moved with glibc only");
+#endif
+        QFETCH(bool, restart);
+        QFETCH(QVector<DegasStage>, stages);
+        QFETCH(int, skips);
+        QFETCH(int, minutes);
+        QFETCH(bool, complete);
+        const auto reset = qScopeGuard([] { g_clockShift = 0; });
+        QProcess* c = cable();
+        auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
+        QTemporaryDir root;
+        QScopedPointer<Session> ses(new Session(root.path()));
+        const auto closeAll = qScopeGuard([&] {          // also when a check fails: the next row needs the port
+            ses.reset();
+            delete dev;
+            pull(c);
+        });
+        QVERIFY(dev->open());
+        ses->setControl(true);
+        QString e;
+        ses->connectInstruments("", m_dir.filePath("a"), &e);
+        QTRY_VERIFY_WITH_TIMEOUT(ses->degasser() && ses->degasser()->state().connected, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(std::isfinite(ses->degasser()->state().stations[0].temp), 5000);
+        Sample s = ses->newSample("silica 1");
+        s.massBefore = 0.1;
+        s.degas.stages = stages;
+        QVERIFY2(ses->startDegas(s, 1, &e), qPrintable(e));
+        QTRY_COMPARE_WITH_TIMEOUT(ses->degasser()->state().stations[0].phase, StationPhase::Soak, 5000);
+        for (int k = 1; k <= skips; ++k) {
+            dev->silentAfterSkip = k == skips;
+            QVERIFY2(ses->skipDegas(1, &e), qPrintable(e));
+            QTRY_COMPARE_WITH_TIMEOUT(int(dev->commands.count("SKP0")), k, 5000);
+            if (k < skips) {
+                dev->station[0] = "120 140OD1RMK0 3";
+                QTRY_COMPARE_WITH_TIMEOUT(ses->degasser()->state().stations[0].stage, 2, 5000);
+            }
+        }
+        QTest::qWait(300);                               // the acknowledgement is read
+        if (restart) ses.reset();
+        g_clockShift += minutes * 60;
+        dev->station[0] = "145  20OCMK0 3";
+        dev->answer = true;
+        if (restart) {
+            ses.reset(new Session(root.path()));
+            ses->setControl(true);
+            ses->connectInstruments("", m_dir.filePath("a"), &e);
+        }
+        Sample b;
+        QTRY_VERIFY_WITH_TIMEOUT(ses->findSample(s.id, &b) && b.status != Status::Degassing, 10000);
+        QCOMPARE(b.status, complete ? Status::Degassed : Status::New);
+        QVERIFY(b.degasSkipped);
+    }
+
     // The same end of a degas at any time of day, also over midnight: only the minutes passed count
     void smartPrepEndAtAnyTime_data() {
         QTest::addColumn<QTime>("at");
@@ -1428,9 +1507,9 @@ private slots:
         QVERIFY(std::abs(QDateTime::currentDateTime().secsTo(begin)) <= 2);   // Qt sees the moved clock
         QProcess* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
-        dev->station[0] = "149 150OD0S1MK0 3";           // K of an earlier cancel: only the time tells
+        dev->station[0] = "149 150OD0S2MK0 3";           // K of an earlier cancel: only the time tells
         dev->station[1] = "149 150OD0S30MK0 3";
-        dev->station[2] = "149 150OD0S3MK0 3";
+        dev->station[2] = "149 150OD0S2MK0 3";
         dev->station[3] = dev->station[4] = "100  20OCM0";
         QVERIFY(dev->open());
         smartprep::SerialDegasser d(m_dir.filePath("a"));
@@ -1451,13 +1530,18 @@ private slots:
         QVERIFY2(ends.value(4).first, qPrintable(ends.value(4).second));    // 150 min ago: through
         QVERIFY(ends.contains(5) && !ends.value(5).first);                  // 60 min ago: cannot be
         for (int i = 0; i < 3; ++i) QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[i].phase, StationPhase::Soak, 5000);
-        // more than 2 min left, over within seconds: cancelled elsewhere
-        dev->station[2] = "149  20OCMK0 3";
-        QTRY_VERIFY_WITH_TIMEOUT(ends.contains(3), 5000);
-        QVERIFY(!ends.value(3).first);
-        // no answer for 90 s, both heaters are off afterwards: 1 min was left on one, 30 min on the other
+        // S2: at least 1 min left. The clock is moved while the SmartPrep does not answer; no real time passes.
+        // Over after 10 s: cancelled elsewhere
         dev->answer = false;
         QTest::qWait(500);                               // the answers under way are read
+        g_clockShift += 10;
+        dev->station[2] = "149  20OCMK0 3";
+        dev->answer = true;
+        QTRY_VERIFY_WITH_TIMEOUT(ends.contains(3), 10000);
+        QVERIFY(!ends.value(3).first);
+        // Over after 90 s: through where at least 1 min was left, cancelled where 29 min were
+        dev->answer = false;
+        QTest::qWait(500);
         g_clockShift += 90;
         dev->station[0] = dev->station[1] = "140  20OCMK0 3";
         dev->answer = true;

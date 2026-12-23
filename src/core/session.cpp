@@ -372,6 +372,9 @@ bool Session::startDegas(Sample& s, int station, QString* error) {
     s.degasEnd = {};
     s.degasTrace.clear();
     s.degasSkipped = false;
+    s.degasSkipAt = {};
+    s.degasSkipTo = 0;
+    s.degasSkipTemp = NAN;
     s.degasInstrument = m_degasser->simulated() ? QStringLiteral("simulator") : m_degasser->state().model;
     s.note(QStringLiteral("Degas started on station %1: %2").arg(station).arg(s.degas.summary()));
     m_live[s.id] = s;
@@ -391,6 +394,11 @@ bool Session::skipDegas(int station, QString* error) {
         Sample* s = live(id);
         before = *s;
         s->degasSkipped = true;
+        // for Degasser::adopt: a second skip may come before the status shows the next stage
+        const StationState st = m_degasser->state().stations[station - 1];
+        s->degasSkipAt = QDateTime::currentDateTime();
+        s->degasSkipTo = std::max(st.stage, s->degasSkipTo + 1);
+        s->degasSkipTemp = st.temp;
         s->note("Degas stage skipped");
     }
     if (!m_degasser->skip(station, error)) {

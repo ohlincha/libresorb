@@ -378,7 +378,9 @@ QJsonObject Sample::toJson() const {
             {"mass", QJsonObject{{"tube_g", jnum(tubeMass)}, {"before_degas_g", jnum(massBefore)},
                                  {"degassed_g", jnum(massDegassed)}}},
             {"degas", QJsonObject{{"method", degas.toJson()}, {"station", station}, {"planned_port", plannedPort},
-                                  {"start", iso(degasStart)}, {"end", iso(degasEnd)}, {"skipped", degasSkipped}, {"old_flag", degasOldFlag}, {"instrument", degasInstrument},
+                                  {"start", iso(degasStart)}, {"end", iso(degasEnd)}, {"skipped", degasSkipped},
+                                  {"skip_at", iso(degasSkipAt)}, {"skip_to_stage", degasSkipTo}, {"skip_temp_C", jnum(degasSkipTemp)},
+                                  {"old_flag", degasOldFlag}, {"instrument", degasInstrument},
                                   {"trace_min_C", trace}}},
             {"analysis", QJsonObject{{"method", method.toJson()}, {"port", port}, {"start", iso(start)}, {"end", iso(end)},
                                      {"instrument", instrument}, {"free_space_warm_cm3", jnum(warmFs)},
@@ -430,6 +432,9 @@ Sample Sample::fromJson(const QJsonObject& o) {
     s.degasInstrument = d["instrument"].toString();
     s.degasEnd = fromIso(d["end"]);
     s.degasSkipped = d["skipped"].toBool();
+    s.degasSkipAt = fromIso(d["skip_at"]);
+    s.degasSkipTo = std::max(0, d["skip_to_stage"].toInt());
+    s.degasSkipTemp = num(d, "skip_temp_C", NAN);
     s.degasOldFlag = d["old_flag"].toBool();
     for (const QJsonValue& v : d["trace_min_C"].toArray()) {
         const QJsonArray r = v.toArray();

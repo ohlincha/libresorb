@@ -329,8 +329,10 @@ void SerialDegasser::adopt(int station, const Sample& sample) {
     p.stages = sample.degas.stages;
     const double from = sample.degasTrace.isEmpty() ? 25 : sample.degasTrace.first().y();
     p.plannedMin = heatingLeft(p.stages, 0, false, 0, from, 5);
-    p.oldK = sample.degasOldFlag;
+    p.oldK = sample.degasOldFlag || sample.degasSkipped;   // SKP sets the K flag as CAN does
     p.started = !sample.degasTrace.isEmpty();
+    if (sample.degasSkipped && sample.degasSkipAt.isValid() && std::isfinite(sample.degasSkipTemp))
+        skippedTo(p, sample.degasSkipTo, sample.degasSkipTemp, sample.degasSkipAt.toMSecsSinceEpoch());
     StationState& s = m_st.stations[station - 1];
     s.ended = StationPhase::Free;
     s.minutesTotal = sample.degas.totalMinutes(from) + sample.degas.coolingMinutes();
@@ -370,11 +372,17 @@ bool SerialDegasser::heatingComplete(const Prog& g, const Record& r, qint64 now)
     if (r.mode == 'F') return true;
     if (r.mode == 'K' && !g.oldK) return false;   // a new cancel
     if (g.lastSkipped) return true;
+    if (g.adopted && !g.started && !g.seenHeating && r.heater == 'I') return false;   // no sign that it ever started
     // leftMin and plannedMin are lower limits (the SmartPrep gives the soak left in whole minutes, rounded up; S0 shows for
     // less than a second and is easily missed)
     if (g.heatedAt) return (now - g.heatedAt) / 60000.0 + 0.25 >= g.leftMin;
-    if (g.adopted && !g.started && r.heater == 'I') return false;   // no sign that it ever started
     return (now - g.start) / 60000.0 + 1 >= g.plannedMin;
+}
+
+void SerialDegasser::skippedTo(Prog& g, int stage, double temp, qint64 at) {
+    g.stage = stage;
+    g.heatedAt = at;
+    g.leftMin = heatingLeft(g.stages, stage, false, 0, temp, 6);   // 6: as for the status
 }
 
 // The state may have changed since a command was queued: never a start or a temperature to a station that is not
@@ -442,7 +450,10 @@ void SerialDegasser::onRead() {
             if (i >= 0 && i < kStations && m_prog[i].active) {
                 Prog& g = m_prog[i];
                 g.oldK = true;
-                g.lastSkipped = g.heatedAt && g.stage + 1 >= g.stages.size();
+                if (g.heatedAt) {
+                    g.lastSkipped = g.stage + 1 >= g.stages.size();
+                    skippedTo(g, g.stage + 1, m_st.stations[i].temp, QDateTime::currentMSecsSinceEpoch());
+                }
             }
         } else if (cmd == "GSN") m_st.serial = QString::fromLatin1(body);
         else if (cmd == "QRY") {

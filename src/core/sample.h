@@ -150,6 +150,9 @@ struct Sample {
     QDateTime degasStart, degasEnd;
     QVector<QPointF> degasTrace;   // (minutes, °C)
     bool degasSkipped = false;
+    QDateTime degasSkipAt;       // the last skip: when, the stage after it (0-based), the temperature then
+    int degasSkipTo = 0;
+    double degasSkipTemp = NAN;
     bool degasOldFlag = false;   // the SmartPrep showed the flag of an earlier cancel when this degas started
     QString degasInstrument;  // "SmartPrep" or "simulator"
     // analysis

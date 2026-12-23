@@ -90,6 +90,7 @@ private:
     };
     bool stationReady(int station, QString* error) const;   // a station, connected, a programme on it
     static bool heatingComplete(const Prog& g, const Record& r, qint64 now);
+    static void skippedTo(Prog& g, int stage, double temp, qint64 at);   // the heating left without the skipped rest
     void queueCancels();                                     // (again) every cancel not acknowledged
     Prog m_prog[kStations];
     void send(const QByteArray& command);

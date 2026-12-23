@@ -61,5 +61,5 @@ degas: it goes on in the degasser and LibreSorb follows it again when the link i
 
 A degas counts as complete when the heater goes off after the last soak without a `CAN` from LibreSorb and without a `K`
 flag that was not there while it heated. After a time without the link, the time passed must cover the heating that was
-left. From then on *Stop* sends nothing. `VAL` is sent while a station cools or is free, never while it heats; `DEG` only
-to a free station (`I`).
+left; after a `SKP` that is the heating of the stages after the skipped one. From then on *Stop* sends nothing. `VAL` is
+sent while a station cools or is free, never while it heats; `DEG` only to a free station (`I`).
