@@ -383,12 +383,21 @@ bool Session::startDegas(Sample& s, int station, QString* error) {
 }
 
 bool Session::skipDegas(int station, QString* error) {
-    if (!m_degasser || !m_degasser->skip(station, error)) return false;
-    if (Sample* s = live(m_stationSample.value(station))) {
+    if (!m_degasser) return false;
+    const QString id = m_stationSample.value(station);
+    Sample before;
+    const bool had = live(id);
+    if (had) {   // noted first: skipping the last stage ends the heating
+        Sample* s = live(id);
+        before = *s;
         s->degasSkipped = true;
         s->note("Degas stage skipped");
-        persist(s->id);
     }
+    if (!m_degasser->skip(station, error)) {
+        if (Sample* s = live(id); s && had) *s = before;
+        return false;
+    }
+    if (live(id)) persist(id);
     emit event({{"kind", "skip"}, {"text", QStringLiteral("Degas stage skipped on station %1").arg(station)}});
     return true;
 }

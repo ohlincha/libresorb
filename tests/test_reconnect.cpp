@@ -1347,6 +1347,7 @@ private slots:
         QTest::newRow("cool enough at once") << QByteArray("119 120OD1S0MK0 3") << QByteArray(" 60  20OIMK0 3") << true;
         QTest::newRow("new cancel flag") << QByteArray("119 120OD1S0M0") << QByteArray("120  20OCMK0 3") << false;
         QTest::newRow("old flag, soak not over") << QByteArray("119 120OD1S80MK0 3") << QByteArray("120  20OCMK0 3") << false;
+        QTest::newRow("old flag, 2 min left") << QByteArray("119 120OD1S2MK0 3") << QByteArray("120  20OCMK0 3") << false;
         QTest::newRow("old flag, first stage") << QByteArray("119 120OD0S0MK0 3") << QByteArray("120  20OCMK0 3") << false;
     }
     void smartPrepHeaterOff() {
@@ -1429,6 +1430,27 @@ private slots:
         QTest::qWait(1500);
         QCOMPARE(dev->cans, 0);
         QVERIFY(ends[1].first);
+        // Stop just as the heating ends: the status under way shows it, the cancel is not sent
+        dev->station[5] = "149 150OD0S0M0";
+        d.adopt(6, s);
+        QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[5].phase, StationPhase::Soak, 5000);
+        dev->answer = false;
+        QTest::qWait(1300);                              // a status request is waiting
+        QVERIFY(d.stop(6, &e));
+        dev->station[5] = "149  20OCMF128";
+        dev->port.write(";0" + QByteArray("25 0CIM0:").repeated(5) + "149  20OCMF128:;");
+        dev->answer = true;
+        QTRY_VERIFY_WITH_TIMEOUT(ends.contains(6), 5000);
+        QVERIFY2(ends[6].first, qPrintable(ends[6].second));
+        QTest::qWait(1500);
+        QCOMPARE(dev->cans, 0);
+        // taken up again although it was never seen heating, and the station is idle: not degassed
+        dev->station[2] = " 25  20CIM0";
+        QTRY_VERIFY_WITH_TIMEOUT(!d.state().stations[2].busy(), 5000);
+        ends.remove(3);
+        d.adopt(3, s);
+        QTRY_VERIFY_WITH_TIMEOUT(ends.contains(3), 5000);
+        QVERIFY(!ends[3].first);
         d.close();
         delete dev;
         pull(c);

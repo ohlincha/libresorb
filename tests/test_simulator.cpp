@@ -252,6 +252,17 @@ private slots:
         QCOMPARE(kinds.count("degas_cooled"), 1);
         QVERIFY(s.degasser()->setGas(1, false, &e));
         QVERIFY(s.clearStation(1, &e));
+        // the last stage skipped: complete, and noted
+        Sample k = s.newSample("fibre 3");
+        k.massBefore = 0.1;
+        k.degas.stages = {{150, 20, 30}};
+        QVERIFY2(s.startDegas(k, 3, &e), qPrintable(e));
+        s.advanceSimulation(20 * 60);
+        QVERIFY(s.skipDegas(3, &e));
+        QVERIFY(!s.skipDegas(3, &e));
+        QVERIFY(s.findSample(k.id, &b));
+        QCOMPARE(b.status, Status::Degassed);
+        QVERIFY(b.degasSkipped);
         // stopped while hot; its flag stays through the next degas
         Sample c = s.newSample("fibre 2");
         c.massBefore = 0.1;

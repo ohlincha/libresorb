@@ -81,6 +81,9 @@ private:
         int stage = 0;                               // 0-based
         bool oldK = false;                           // the K flag there is not a new cancel
         bool lastSkipped = false;                    // our SKP ended the last stage
+        bool canSent = false;                        // the CAN has gone out
+        bool acked = false;                          // DEG answered
+        bool started = false;                        // taken up again: it had been seen heating
         bool oldF = false;                           // an F flag stood there before this start
         QByteArray command;                          // the DEG of this start
         qint64 sentAt = 0;                           // DEG written to the line (0: not yet, or dropped with the link)
@@ -92,6 +95,7 @@ private:
     void send(const QByteArray& command);
     void onRead();
     void poll();
+    bool stillAllowed(const QByteArray& command);   // a queued command, against the latest status
     sorb::PortKeeper* m_keep = nullptr;
     QSerialPort* m_port = nullptr;   // m_keep's
     QTimer m_poll, m_timeout;

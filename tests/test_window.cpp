@@ -88,8 +88,8 @@ private slots:
     }
     // A station after its heating: gas off, then Clear, without Stop. LIBRESORB_PICTURES=folder keeps pictures
     void aSampleComesOffWhileTheStationCools() {
-        std::unique_ptr<MainWindow> w(window());
         Theme::apply(qobject_cast<QApplication*>(QCoreApplication::instance()), "light");
+        std::unique_ptr<MainWindow> w(window());
         w->resize(1536, 864);
         menu(*w)->choose(InstrumentMenu::simulatorKey());
         Session* s = w->session();

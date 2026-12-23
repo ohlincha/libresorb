@@ -1567,7 +1567,7 @@ void MainWindow::selectStation(int i) {
     setView({});   // back to the live stations
     m_station = i;
     m_degasFormKey.clear();
-    refreshDegas();
+    refresh();
 }
 
 void MainWindow::selectPort(int i) {
@@ -1721,7 +1721,10 @@ void MainWindow::refreshDegas() {
             planned.pts << QPointF(t, g.temp);
             temp = g.temp;
         }
-        if (temp > kStationFreeTemp) planned.pts << QPointF(t + stationCoolingMinutes(temp), kStationFreeTemp);
+        for (int k = 1; k <= 12 && temp > kStationFreeTemp; ++k) {   // the cooling, evenly spaced in temperature
+            const double at = temp + (kStationFreeTemp - temp) * k / 12;
+            planned.pts << QPointF(t + stationCoolingMinutes(temp) - stationCoolingMinutes(at), at);
+        }
         XYPlot::Series measured;
         measured.color = th.accent;
         measured.markers = false;
