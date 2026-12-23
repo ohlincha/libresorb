@@ -1,4 +1,5 @@
 #include "core/smartprep.h"
+#include <algorithm>
 #include <cmath>
 #include <QDateTime>
 
@@ -369,7 +370,8 @@ bool SerialDegasser::heatingComplete(const Prog& g, const Record& r, qint64 now)
     if (r.mode == 'F') return true;
     if (r.mode == 'K' && !g.oldK) return false;   // a new cancel
     if (g.lastSkipped) return true;
-    // leftMin and plannedMin are lower limits (the SmartPrep gives the soak left in whole minutes, rounded down)
+    // leftMin and plannedMin are lower limits (the SmartPrep gives the soak left in whole minutes, rounded up; S0 shows for
+    // less than a second and is easily missed)
     if (g.heatedAt) return (now - g.heatedAt) / 60000.0 + 0.25 >= g.leftMin;
     if (g.adopted && !g.started && r.heater == 'I') return false;   // no sign that it ever started
     return (now - g.start) / 60000.0 + 1 >= g.plannedMin;
@@ -466,7 +468,7 @@ void SerialDegasser::onRead() {
                 s.setpoint = r.setpoint;
                 s.gas = r.valveOpen;
                 s.stage = r.heater == 'D' ? r.stage + 1 : 0;
-                s.soakLeft = r.soaking ? r.soakLeft + 1 : NAN;
+                s.soakLeft = r.soaking ? r.soakLeft : NAN;
                 const StationPhase ph = r.heater == 'D' ? (r.soaking ? StationPhase::Soak : StationPhase::Ramp)
                                       : r.heater == 'C' ? StationPhase::Cool : StationPhase::Free;
                 Prog& g = m_prog[i];
@@ -475,7 +477,7 @@ void SerialDegasser::onRead() {
                 s.flag = r.mode;
                 if (r.heater == 'C') s.minutesLeft = stationCoolingMinutes(r.temp);
                 else if (r.heater == 'D' && g.active)
-                    s.minutesLeft = heatingLeft(g.stages, r.stage, r.soaking, r.soakLeft + 1, r.temp, 0) +
+                    s.minutesLeft = heatingLeft(g.stages, r.stage, r.soaking, r.soakLeft, r.temp, 0) +
                                     (g.stages.isEmpty() ? 0 : stationCoolingMinutes(g.stages.last().temp));
                 else if (r.heater == 'D' || !g.active) s.minutesLeft = NAN;
                 // the start and end flags: cleared as the manufacturer's software does (it never clears K)
@@ -486,7 +488,8 @@ void SerialDegasser::onRead() {
                 if (g.active && r.heater == 'D') {
                     g.heatedAt = now;
                     g.stage = r.stage;
-                    g.leftMin = heatingLeft(g.stages, r.stage, r.soaking, r.soakLeft, r.temp, 6);   // 6: the soak starts at 5 °C, the temperature is in whole °C
+                    // S1 stands until the soak is over: at least one minute less than shown is left
+                    g.leftMin = heatingLeft(g.stages, r.stage, r.soaking, std::max(0, r.soakLeft - 1), r.temp, 6);   // 6: the soak starts at 5 °C, the temperature is in whole °C
                     g.oldK = r.mode == 'K';   // it heats: whatever set this K did not end the programme
                 }
                 // Stop pressed just as the heating ended: a cancel not sent yet is dropped

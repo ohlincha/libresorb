@@ -37,6 +37,8 @@ of the heating (`F128` after a full programme, `F1` seen after a short one; then
 Recorded on three stations on 2026-12-11 (150 °C, 20 °C/min, 120 min):
 
 - The soak time counts from 5 °C below the stage's temperature.
+- The minutes left are rounded up: `S120` stands for the first whole minute of a 120 min soak, `S1` for the last one, and
+  `S0` for less than a second before the heater field becomes `C`. A poll once a second can miss `S0`.
 - When the last soak is over the degasser turns the heating off by itself: set-point 20, heater field `C`, and the flag
   `F<number>` for one poll.
 - While cooling, 150 °C falls to 122, 103, 88, 76 and 67 °C after 10, 20, 30, 40 and 50 min. At 61 °C, 56–58 min after

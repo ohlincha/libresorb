@@ -1430,7 +1430,7 @@ private slots:
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
         dev->station[0] = "149 150OD0S1MK0 3";           // K of an earlier cancel: only the time tells
         dev->station[1] = "149 150OD0S30MK0 3";
-        dev->station[2] = "149 150OD0S1MK0 3";
+        dev->station[2] = "149 150OD0S3MK0 3";
         dev->station[3] = dev->station[4] = "100  20OCM0";
         QVERIFY(dev->open());
         smartprep::SerialDegasser d(m_dir.filePath("a"));
@@ -1451,7 +1451,7 @@ private slots:
         QVERIFY2(ends.value(4).first, qPrintable(ends.value(4).second));    // 150 min ago: through
         QVERIFY(ends.contains(5) && !ends.value(5).first);                  // 60 min ago: cannot be
         for (int i = 0; i < 3; ++i) QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[i].phase, StationPhase::Soak, 5000);
-        // 1 min left, over within seconds: cancelled elsewhere
+        // more than 2 min left, over within seconds: cancelled elsewhere
         dev->station[2] = "149  20OCMK0 3";
         QTRY_VERIFY_WITH_TIMEOUT(ends.contains(3), 5000);
         QVERIFY(!ends.value(3).first);
@@ -1473,7 +1473,7 @@ private slots:
     void smartPrepReconnectsWhileCooling() {
         QProcess* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
-        dev->station[0] = "149 150OD0S0MK0 3";           // the last minute: S1 would be 1 to 2 min left
+        dev->station[0] = "149 150OD0S1MK0 3";           // the last minute
         dev->station[1] = dev->station[2] = "100  20OCMK0 3";
         dev->station[3] = "100  20OCM0";
         dev->station[4] = "100  20OCM0";
