@@ -385,6 +385,7 @@ bool SerialDegasser::stillAllowed(const QByteArray& c) {
     if (k == "VAL" ? !s.heating() : !s.busy()) return true;
     if (k == "DEG" && m_prog[i].active && m_prog[i].command == c) {
         m_prog[i].active = false;
+        m_queue.removeAll(cmd::stationCommand("SKP", i + 1));
         emit finished(i + 1, false, "The degas did not start: the station is in use");
     } else {
         emit message(QStringLiteral("SmartPrep: station %1 is in use, command not sent").arg(i + 1), true);

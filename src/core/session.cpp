@@ -415,8 +415,9 @@ bool Session::clearStation(int station, QString* error) {
 void Session::onTemperature(int station, double minutes, double temp) {
     Sample* s = live(m_stationSample.value(station));
     if (!s || s->status != Status::Degassing) return;
+    const bool first = s->degasTrace.isEmpty();   // seen heating: saved at once (Degasser::adopt relies on it)
     s->degasTrace << QPointF(minutes, temp);
-    if (minutes - m_lastSave.value(s->id) >= 5) {
+    if (first || minutes - m_lastSave.value(s->id) >= 5) {
         m_lastSave[s->id] = minutes;
         persist(s->id);
     } else {
