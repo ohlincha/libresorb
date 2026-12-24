@@ -1,12 +1,13 @@
 // LibreSorbCLI: the calculations, .SMP import and a simulated analysis from the command line. Output is JSON.
 //
 //   LibreSorbCLI calc FILE [--bet LO HI] [--t-curve NAME] [--bjh adsorption|desorption] [--bjh-model halsey|harkins-jura|kjs] [--mass G]
-//        FILE: a sample (.json), a TriStar sample file (.SMP) or a CSV with columns P/P0, quantity (cm³/g STP)
+//        FILE: a sample (.json), a TriStar sample file (.SMP), the TriStar software's report
+//              saved as Excel file (.XLS, .xlsx) or a CSV with columns P/P0, quantity (cm³/g STP)
 //              [, branch]; prints BET, Langmuir, t-plot, total pore volume and BJH
 //        [--nldft auto|carbon-slit-eq|carbon-slit-ads|silica-cyl-eq|silica-cyl-ads] [--nldft-branch adsorption|desorption]
 //        [--material carbon|silica|oxide|zeolite|mof|clay|iron-oxide|mineral|cellulose|polymer|other]
 //              adds the NLDFT pore-size distribution (also without --nldft when the isotherm suits it)
-//   LibreSorbCLI import FILE.SMP [--out SAMPLE.json]
+//   LibreSorbCLI import FILE.SMP|REPORT.XLS|REPORT.xlsx [--out SAMPLE.json]
 //   LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]
 //        runs a whole analysis on the simulator (in simulated time) and prints its results
 //   LibreSorbCLI shadow build --smp FILE.SMP [--smp FILE2.SMP …] [--port 1-3 …] [--mass G] [--out MSG.bin]
@@ -18,6 +19,7 @@
 //        --smp per port, in port order; also lists the other control messages and degas commands in the recording
 //        with LibreSorb's own version of each
 //   LibreSorbCLI shadow degas --stages "60 10 150; 120 5 45" --station 1-6   (temperature °C, rate °C/min, soak min)
+#include "core/tristarreport.h"
 #include "core/commands.h"
 #include "qtcompat.h"
 #include "core/smartprep.h"
@@ -55,45 +57,6 @@ static QStringList opts(const QStringList& a, const QString& name) {
     for (int i = 0; i + 1 < a.size(); ++i)
         if (a[i] == name) v << a[i + 1];
     return v;
-}
-
-static bool loadAny(const QString& path, Sample* s, QString* e) {
-    const QString suffix = QFileInfo(path).suffix().toLower();
-    if (suffix == "smp") return smp::read(path, s, e);
-    if (suffix == "json") return Sample::load(path, s, e);
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) {
-        *e = "can't read " + path;
-        return false;
-    }
-    *s = Sample();
-    s->name = QFileInfo(path).completeBaseName();
-    s->massBefore = NAN;   // not in the file: --mass
-    bool des = false, marked = false;
-    while (!f.atEnd()) {
-        const QStringList c = QString::fromUtf8(f.readLine()).trimmed().split(QRegularExpression("[,;\t ]+"));
-        bool ok1 = false, ok2 = false;
-        if (c.size() < 2) continue;
-        const double x = c[0].toDouble(&ok1), n = c[1].toDouble(&ok2);
-        if (!ok1 || !ok2) continue;
-        if (c.size() > 2) {
-            des = c[2].startsWith("d", Qt::CaseInsensitive);
-            marked = true;
-        }
-        Point p;
-        p.x = x;
-        p.n = n;
-        p.p = x * 760.0;
-        p.desorption = des;
-        s->points << p;
-    }
-    if (!marked && !s->points.isEmpty()) {   // unmarked: desorption is everything after the highest P/P0
-        int top = 0;
-        for (int i = 1; i < s->points.size(); ++i)
-            if (s->points[i].x > s->points[top].x) top = i;
-        for (int i = 0; i < s->points.size(); ++i) s->points[i].desorption = i > top;
-    }
-    return true;
 }
 
 // Bytes from a recording: (time, bytes) of one direction. LibreTap/Tick sessions (events.jsonl, kind "data") and
@@ -154,7 +117,7 @@ static int shadow(const QStringList& a) {
     if (opt(a, "--smp").isEmpty()) return print(fail("--smp FILE.SMP: the sample whose start is built"));
     for (const QString& f : opts(a, "--smp")) {
         Sample one;
-        if (!loadAny(f, &one, &e)) return print(fail(e));
+        if (!(f.endsWith(".json", Qt::CaseInsensitive) ? Sample::load(f, &one, &e) : readInstrumentFile(f, &one, &e, false))) return print(fail(e));
         samples << one;
     }
     if (samples.size() > 3) return print(fail("at most three samples (ports 1–3)"));
@@ -279,7 +242,7 @@ int main(int argc, char** argv) {
     if (cmd == "calc" && a.size() >= 2) {
         Sample s;
         QString e;
-        if (!loadAny(a[1], &s, &e)) return print(fail(e));
+        if (!readIsotherm(a[1], &s, &e)) return print(fail(e));
         const int b = int(a.indexOf("--bet"));
         if (b >= 0 && b + 2 < a.size()) {
             s.report.betLo = a[b + 1].toDouble();
@@ -296,6 +259,7 @@ int main(int argc, char** argv) {
         s.report.nldftBranch = opt(a, "--nldft-branch", s.report.nldftBranch);
         s.material = opt(a, "--material", s.material);
         const Report rep = computeReport(s);
+        if (!rep.hasData()) return print(fail(a[1] + ": no adsorption points. Expected is an isotherm with its adsorption branch."));
         QJsonObject o = reportJson(s, rep);
         if (a.contains("--nldft") || rep.iupac.suited.contains("NLDFT")) o["nldft"] = nldftJson(computeNldft(s, rep));
         o["ok"] = true;
@@ -304,7 +268,7 @@ int main(int argc, char** argv) {
     if (cmd == "import" && a.size() >= 2) {
         Sample s;
         QString e;
-        if (!smp::read(a[1], &s, &e)) return print(fail(e));
+        if (!readInstrumentFile(a[1], &s, &e)) return print(fail(e));
         const QString out = opt(a, "--out");
         if (!out.isEmpty()) {
             s.path = out;
@@ -338,7 +302,7 @@ int main(int argc, char** argv) {
     }
     std::fputs("usage: LibreSorbCLI calc FILE [--bet LO HI] [--t-curve NAME] [--bjh adsorption|desorption] [--bjh-model halsey|harkins-jura|kjs] [--mass G]\n"
                "                         [--nldft auto|KERNEL] [--nldft-branch adsorption|desorption] [--material ID]\n"
-               "       LibreSorbCLI import FILE.SMP [--out SAMPLE.json]\n"
+               "       LibreSorbCLI import FILE.SMP|REPORT.XLS|REPORT.xlsx [--out SAMPLE.json]\n"
                "       LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]\n"
                "       LibreSorbCLI shadow build --smp FILE.SMP [--smp …] [--port 1-3 …] [--mass G] [--out MSG.bin]\n"
                "       LibreSorbCLI shadow compare --smp FILE.SMP [--smp …] (--script MSG.bin | --recording SESSION) [--dir out] [--all]\n"

@@ -5,6 +5,7 @@
 #include "core/material.h"
 #include "core/session.h"
 #include "core/smp.h"
+#include "core/tristarreport.h"
 #include "core/simulator.h"
 #include "core/usage.h"
 #include "core/users.h"
@@ -280,7 +281,7 @@ void MainWindow::setTheme(const QString& name, bool save) {
 
 void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu("&File");
-    file->addAction("Open sample files (.SMP, .json)…", this, &MainWindow::importSmp);
+    file->addAction("Open sample files (.SMP, .XLS, .xlsx, .json)…", this, &MainWindow::importSmp);
     file->addAction("Import a folder of sample files…", this, &MainWindow::importSmpFolder);
     file->addAction("Load example samples", this, &MainWindow::loadExamples);
     file->addAction("Export results (CSV)…", this, &MainWindow::exportCsv);
@@ -1249,7 +1250,7 @@ QWidget* MainWindow::buildResults() {
     });
     lv->addWidget(m_results, 1);
     auto* imp = new QPushButton("Open sample files…");
-    imp->setToolTip("TriStar 3000 sample files (.SMP) or LibreSorb sample files (.json), shown in Degas and Analysis as they were treated.");
+    imp->setToolTip("TriStar 3000 sample files (.SMP) or reports (.XLS, .xlsx), or LibreSorb sample files (.json), shown in Degas and Analysis as they were treated.");
     connect(imp, &QPushButton::clicked, this, &MainWindow::importSmp);
     lv->addWidget(imp);
     sp->addWidget(left);
@@ -2933,7 +2934,7 @@ void MainWindow::startAnalysis() {
 
 void MainWindow::importSmp() {
     const QStringList files = QFileDialog::getOpenFileNames(this, "Open sample files", m_settings->value("import/dir").toString(),
-                                                            "Sample files (*.smp *.SMP *.json *.JSON);;TriStar sample files (*.smp *.SMP);;LibreSorb sample files (*.json *.JSON);;All files (*)");
+                                                            "Sample files (*.smp *.SMP *.xls *.XLS *.xlsx *.XLSX *.json *.JSON);;TriStar sample files (*.smp *.SMP);;TriStar reports, Excel (*.xls *.XLS *.xlsx *.XLSX);;LibreSorb sample files (*.json *.JSON);;All files (*)");
     if (files.isEmpty()) return;
     m_settings->setValue("import/dir", QFileInfo(files.first()).absolutePath());
     importFiles(files, true);   // as if run here: its methods join the user's (not for a whole archive)
@@ -3002,8 +3003,8 @@ void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
             }
             continue;
         }
-        if (!smp::read(f, &probe, &e)) {
-            bad << QFileInfo(f).fileName() + ": " + e;
+        if (!readInstrumentFile(f, &probe, &e)) {
+            bad << e;   // begins with the file name
             continue;
         }
         if (have.contains(key(probe))) {
@@ -3015,7 +3016,7 @@ void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
         if (m_session->importSmp(f, &s, &e)) {
             ++ok;
             last = s.id;
-            if (keepMethods && s.status == Status::Complete) {
+            if (keepMethods && s.stated.isEmpty() && s.status == Status::Complete) {
                 if (!s.degas.stages.isEmpty()) keepUsedMethod("degas", s.degas.name, s.degas.toJson());
                 keepUsedMethod("analysis", s.method.name, s.method.toJson());
             }

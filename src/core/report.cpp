@@ -164,6 +164,62 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
     return out;
 }
 
+QVector<Stated> compareStated(const Sample& s, const Report& r) {
+    QVector<Stated> v;
+    auto add = [&](const char* part, const char* field, const QString& name, const QString& unit, double ours, bool same) {
+        const QJsonValue x = s.stated[QLatin1String(part)].toObject()[QLatin1String(field)];
+        if (x.isDouble()) v.append({QStringLiteral("%1.%2").arg(QLatin1String(part), QLatin1String(field)), name, unit, x.toDouble(), ours, same});
+    };
+    auto near = [](double a, double b, double tol) { return std::abs(a - b) <= tol; };
+    const QString m2 = QStringLiteral("m²/g"), cm3 = QStringLiteral("cm³/g");
+    // the same points: the first, the last and their number
+    const QJsonObject b = s.stated["bet"].toObject(), t = s.stated["t_plot"].toObject();
+    const bool bet = r.bet.ok && !r.betIdx.isEmpty() && r.betIdx.size() == b["points"].toInt() &&
+                     near(r.adsX[r.betIdx.first()], b["from"].toDouble(), 1e-6) && near(r.adsX[r.betIdx.last()], b["to"].toDouble(), 1e-6);
+    add("bet", "area_m2_g", "BET area", m2, r.bet.ok ? r.bet.area : NAN, bet);
+    add("bet", "c", "BET C", {}, r.bet.ok ? r.bet.c : NAN, bet);
+    add("bet", "monolayer_cm3_g", "BET monolayer", QStringLiteral("cm³/g STP"), r.bet.ok ? r.bet.vm : NAN, bet);
+    add("langmuir", "area_m2_g", "Langmuir area", m2, r.langmuir.ok ? r.langmuir.area : NAN, bet);
+    const QString curve = t["curve"].toString() == "Harkins and Jura" ? "harkins-jura" : t["curve"].toString().toLower();
+    const bool tp = curve == s.report.tCurve && near(s.report.tMin, t["from_A"].toDouble(), 1e-3) && near(s.report.tMax, t["to_A"].toDouble(), 1e-3);
+    add("t_plot", "external_area_m2_g", "t-plot external area", m2, r.tplot.ok ? r.tplot.externalArea : NAN, tp);
+    add("t_plot", "micropore_volume_cm3_g", "t-plot micropore volume", cm3, r.tplot.ok ? r.tplot.microporeVolume : NAN, tp);
+    const char* part = s.report.bjhBranch == "adsorption" ? "bjh_adsorption" : "bjh_desorption";
+    const QJsonObject j = s.stated[QLatin1String(part)].toObject();
+    const bool bjh = j["curve"].toString() == s.report.bjhCurve && near(s.report.bjhMinNm, j["from_nm"].toDouble(), 1e-3) &&
+                     near(s.report.bjhMaxNm, j["to_nm"].toDouble(), 1e-3);
+    add(part, "volume_cm3_g", "BJH " + s.report.bjhBranch + " pore volume", cm3, r.bjh.ok ? r.bjh.cumVolume : NAN, bjh);
+    add(part, "area_m2_g", "BJH " + s.report.bjhBranch + " pore area", m2, r.bjh.ok ? r.bjh.cumArea : NAN, bjh);
+    add("total_pore_volume", "volume_cm3_g", "total pore volume", cm3, r.tpv.ok ? r.tpv.volume : NAN,
+        r.tpv.ok && near(r.tpv.x, s.stated["total_pore_volume"].toObject()["x"].toDouble(), 1e-6));
+    return v;
+}
+
+// one line of the assessment: the report's BET area beside ours, and what differs although calculated alike
+static void assessStated(const Sample& s, Report* r) {
+    QStringList differ;
+    const Stated* area = nullptr;
+    const QVector<Stated> all = compareStated(s, *r);
+    for (const Stated& v : all) {
+        if (v.key == "bet.area_m2_g") area = &v;
+        // a volume near zero has no meaningful ratio: 0.001 cm³/g is less than any of these methods resolves
+        const bool volume = v.unit == QStringLiteral("cm³/g") && std::abs(v.ours - v.stated) < 0.001;
+        if (v.same && !volume && !(std::abs(v.difference()) <= 2))
+            differ << QStringLiteral("%1 (report %2, here %3)").arg(v.name).arg(v.stated, 0, 'g', 4).arg(v.ours, 0, 'g', 4);
+    }
+    if (!differ.isEmpty())
+        r->assessment << Report::Advice{true, QStringLiteral("The instrument's report gives other values with the same settings: %1. Check which "
+                                                             "points each used before reporting them.").arg(differ.join(", "))};
+    if (!area || !std::isfinite(area->ours) || (area->same && !differ.filter("BET area").isEmpty())) return;
+    const QJsonObject b = s.stated["bet"].toObject();
+    const QString there = QStringLiteral("The instrument's report gives a BET area of %1 m²/g").arg(area->stated, 0, 'g', 4);
+    if (area->same)
+        r->assessment << Report::Advice{false, there + QStringLiteral(", as here (%1 m²/g, the same points).").arg(area->ours, 0, 'g', 4)};
+    else if (b.contains("from"))
+        r->assessment << Report::Advice{false, there + QStringLiteral(" from P/P₀ %1–%2; the range used here gives %3 m²/g.")
+                                                           .arg(b["from"].toDouble(), 0, 'f', 3).arg(b["to"].toDouble(), 0, 'f', 3).arg(area->ours, 0, 'g', 4)};
+}
+
 Report computeReport(const Sample& s) {
     Report r;
     for (int i = 0; i < s.points.size(); ++i) {
@@ -243,6 +299,7 @@ Report computeReport(const Sample& s) {
     r.closure = calc::closure(r.adsX, r.adsN, r.desX, r.desN, s.method.gas.formula, bath);
     r.iupac = calc::classify(r.adsX, r.adsN, r.desX, r.desN, r.closure, std.ok ? std.c : NAN);
     r.assessment = assess(s, r);
+    if (!s.stated.isEmpty()) assessStated(s, &r);
     return r;
 }
 
@@ -349,6 +406,13 @@ QJsonObject reportJson(const Sample& s, const Report& r) {
         }
         o["bet_iso9277"] = j;
     }
+    if (!s.stated.isEmpty()) {   // an imported report's own results
+        o["stated_results"] = s.stated;
+        QJsonArray a;
+        for (const Stated& v : compareStated(s, r))
+            a << QJsonObject{{"quantity", v.key}, {"stated", v.stated}, {"here", jv(v.ours)}, {"difference_pct", jv(v.difference())}, {"same_settings", v.same}};
+        o["stated_comparison"] = a;
+    }
     return o;
 }
 
@@ -415,6 +479,7 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
         out += row("alpha-s external area", r.alphaS.externalArea, "m2/g");
         out += row("alpha-s micropore volume", r.alphaS.microporeVolume, "cm3/g");
     }
+    for (const Stated& v : compareStated(s, r)) out += row(v.name + " in the instrument's report", v.stated, QString(v.unit).replace("²", "2").replace("³", "3"));
     out += "\n" + isothermCsv(s);
     if (r.bjh.ok) {
         out += "\nBJH pore diameter range (nm),average diameter (nm),pore volume (cm3/g),cumulative volume (cm3/g),"

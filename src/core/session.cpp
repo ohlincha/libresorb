@@ -3,6 +3,7 @@
 #include "core/simulator.h"
 #include "core/smartprep.h"
 #include "core/smp.h"
+#include "core/tristarreport.h"
 #include "core/tristar.h"
 
 #include <QDir>
@@ -286,7 +287,7 @@ QVector<Sample> Session::samples(bool everyone) const {
 }
 
 bool Session::importSmp(const QString& path, Sample* s, QString* error) {
-    if (!smp::read(path, s, error)) return false;
+    if (!readInstrumentFile(path, s, error)) return false;
     s->ownerSlug = userSlug();
     s->note("Imported from " + s->source);
     if (!saveSample(*s, error)) return false;

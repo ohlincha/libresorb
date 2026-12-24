@@ -390,6 +390,7 @@ QJsonObject Sample::toJson() const {
             {"report", report.toJson()},
             {"log", lg}};
     if (!uncertain.isEmpty()) o["points_uncertain"] = uncertain;
+    if (!stated.isEmpty()) o["stated_results"] = stated;
     return o;
 }
 
@@ -446,6 +447,7 @@ Sample Sample::fromJson(const QJsonObject& o) {
     s.end = fromIso(a["end"]);
     s.instrument = a["instrument"].toString();
     s.uncertain = o["points_uncertain"].toString();
+    s.stated = o["stated_results"].toObject();
     s.warmFs = num(a, "free_space_warm_cm3", NAN);
     s.coldFs = num(a, "free_space_cold_cm3", NAN);
     for (const QJsonValue& v : a["p0_min_mmHg"].toArray()) {

@@ -314,6 +314,49 @@ private slots:
         cable.kill();
         cable.waitForFinished();
     }
+    // File > Open sample files: a report saved as an Excel file opens; one without an isotherm says what was expected
+    void opensExcelReports() {
+        QByteArray b("\x09\x00\x04\x00\x00\x00\x10\x00", 8);
+        auto le = [&](quint64 v, int n) { for (int i = 0; i < n; ++i) b.append(char(v >> (8 * i))); };
+        auto text = [&](int r, int c, const QString& t) {
+            const QByteArray l = t.toLatin1();
+            le(4, 2), le(8 + l.size(), 2), le(r, 2), le(c, 2), le(0, 3), le(l.size(), 1);
+            b += l;
+        };
+        auto number = [&](int r, int c, double v) {
+            quint64 u;
+            memcpy(&u, &v, 8);
+            le(3, 2), le(15, 2), le(r, 2), le(c, 2), le(0, 3), le(u, 8);
+        };
+        text(0, 0, "Sample:"), text(0, 1, "Synthetic report");
+        const QByteArray noTable = b + QByteArray("\x0a\x00\x00\x00", 4);
+        text(2, 0, "Isotherm Tabular Report");
+        text(3, 0, "Relative Pressure (P/Po)"), text(3, 1, "Absolute Pressure (mmHg)"), text(3, 2, QStringLiteral("Quantity Adsorbed (cm³/g STP)"));
+        for (int i = 0; i < 6; ++i) number(4 + i, 0, 0.05 * (i + 1)), number(4 + i, 1, 37.5 * (i + 1)), number(4 + i, 2, 1 + 0.1 * i);
+        b += QByteArray("\x0a\x00\x00\x00", 4);
+        auto file = [&](const QString& name, const QByteArray& d) {
+            QFile f(m_dir.filePath(name));
+            if (f.open(QIODevice::WriteOnly)) f.write(d);
+            return f.fileName();
+        };
+        std::unique_ptr<MainWindow> w(window(ini(), m_dir.filePath("reports")));
+        const int before = int(w->session()->samples(false).size());
+        w->openSampleFile(file("good.XLS", b));
+        const QVector<Sample> after = w->session()->samples(false);
+        QCOMPARE(int(after.size()), before + 1);
+        QCOMPARE(after[0].name, QString("Synthetic report"));
+        QCOMPARE(int(after[0].points.size()), 6);
+        QString said;
+        QTimer::singleShot(200, qApp, [&said] {
+            if (auto* q = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                said = q->text();
+                q->accept();
+            }
+        });
+        w->openSampleFile(file("other.XLS", noTable));
+        QVERIFY2(said.contains("other.XLS: no isotherm found. Expected is"), qPrintable(said));
+        QCOMPARE(int(w->session()->samples(false).size()), before + 1);
+    }
 };
 
 QTEST_MAIN(TestWindow)

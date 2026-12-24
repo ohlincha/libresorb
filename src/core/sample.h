@@ -166,6 +166,7 @@ struct Sample {
     QString instrument;       // "TriStar 3000", "simulator", serial number of the source
     QVector<LogEntry> log;
     ReportSettings report;
+    QJsonObject stated;       // the results printed in an imported report (tristarreport.h), kept beside ours
     QString path;             // the file (not saved)
 
     double mass() const { return std::isnan(massDegassed) ? massBefore : massDegassed; }

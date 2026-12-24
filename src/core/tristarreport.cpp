@@ -1,0 +1,682 @@
+#include "core/tristarreport.h"
+
+#include "core/inflate.h"
+#include "core/smp.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QMap>
+#include <QRegularExpression>
+#include <QSet>
+#include <QXmlStreamReader>
+#include <QtEndian>
+#include <algorithm>
+#include <cstring>
+
+namespace sorb {
+namespace {
+
+constexpr int kMaxCells = 2000000;
+constexpr int kMaxRow = 1048576, kMaxCol = 16384;   // Excel's own limits
+
+struct Cell {
+    bool number = false;
+    double v = NAN;
+    QString text;
+};
+
+struct Sheet {
+    QMap<int, QMap<int, Cell>> rows;
+    int cells = 0;
+    bool put(int r, int c, const Cell& x) {
+        if (r < 0 || c < 0 || r >= kMaxRow || c >= kMaxCol || ++cells > kMaxCells) return false;
+        rows[r][c] = x;
+        return true;
+    }
+    Cell at(int r, int c) const {
+        const auto i = rows.constFind(r);
+        return i == rows.constEnd() ? Cell() : i->value(c);
+    }
+    QString text(int r, int c) const { return at(r, c).text.trimmed(); }
+    int lastRow() const { return rows.isEmpty() ? -1 : rows.lastKey(); }
+};
+
+bool fail(QString* error, const QString& e) {
+    if (error) *error = e;
+    return false;
+}
+
+const char* const kExpected = "Expected is the report set of the TriStar 3000 software in English with its \"Isotherm Tabular Report\", "
+                              "saved as .XLS or .xlsx.";
+
+// ---------------------------------------------------------------- the two file forms
+
+bool readBiff2(const QByteArray& d, Sheet* sheet, QString* error) {
+    auto u16 = [&](int o) { return int(qFromLittleEndian<quint16>(reinterpret_cast<const uchar*>(d.constData()) + o)); };
+    const int size = int(d.size());
+    int p = 0;
+    while (p + 4 <= size) {
+        const int type = u16(p), len = u16(p + 2), b = p + 4;
+        if (len > size - b) break;
+        p = b + len;
+        if (type == 0x0A) return true;   // the end of the sheet
+        if (type < 2 || type > 6 || len < 8) continue;   // cells: row, column, three bytes of format, the value
+        Cell c;
+        if (type == 2 && len >= 9) {
+            c.number = true;
+            c.v = u16(b + 7);
+        } else if ((type == 3 || type == 6) && len >= 15) {
+            quint64 u = qFromLittleEndian<quint64>(reinterpret_cast<const uchar*>(d.constData()) + b + 7);
+            std::memcpy(&c.v, &u, 8);
+            c.number = true;
+        } else if (type == 4) {
+            const int n = uchar(d[b + 7]);
+            if (8 + n > len) return fail(error, "the Excel file is damaged (a text is cut short)");
+            c.text = QString::fromLatin1(d.constData() + b + 8, n);
+        } else {
+            continue;
+        }
+        if (!sheet->put(u16(b), u16(b + 2), c)) return fail(error, "the Excel file is damaged (cells outside the sheet)");
+    }
+    return fail(error, "the Excel file is cut short (its end is missing)");
+}
+
+int columnOf(const QString& ref) {
+    int c = 0;
+    for (const QChar ch : ref) {
+        if (ch < QLatin1Char('A') || ch > QLatin1Char('Z') || c > kMaxCol) break;
+        c = c * 26 + (ch.unicode() - 'A' + 1);
+    }
+    return c - 1;
+}
+
+bool readXlsx(const QByteArray& data, Sheet* sheet, QString* error) {
+    ZipReader z;
+    QString why;
+    if (!z.setData(data, &why)) return fail(error, QStringLiteral("the Excel file is damaged (%1)").arg(why));
+    if (!z.contains("xl/workbook.xml")) return fail(error, QStringLiteral("not an Excel workbook. ") + kExpected);
+    QVector<QString> strings;
+    if (z.contains("xl/sharedStrings.xml")) {
+        QByteArray part;
+        if (!z.read("xl/sharedStrings.xml", &part, &why)) return fail(error, QStringLiteral("the Excel file is damaged (%1)").arg(why));
+        QXmlStreamReader x(part);
+        QString s;
+        while (!x.atEnd()) {
+            x.readNext();
+            if (x.isStartElement() && x.name() == QLatin1String("si")) s.clear();
+            else if (x.isStartElement() && x.name() == QLatin1String("rPh")) x.skipCurrentElement();
+            else if (x.isStartElement() && x.name() == QLatin1String("t")) s += x.readElementText();
+            else if (x.isEndElement() && x.name() == QLatin1String("si")) strings << s;
+        }
+        if (x.hasError()) return fail(error, QStringLiteral("the Excel file is damaged (%1)").arg(x.errorString()));
+    }
+    // the sheet that holds the isotherm (a workbook can have others), else the last one looked at
+    QStringList parts;
+    for (const QString& n : z.names())
+        if (n.startsWith("xl/worksheets/") && n.endsWith(".xml")) parts << n;
+    if (parts.isEmpty()) return fail(error, QStringLiteral("the workbook has no sheet. ") + kExpected);
+    Sheet found;
+    int with = 0;
+    for (const QString& n : parts) {
+        QByteArray part;
+        if (!z.read(n, &part, &why)) return fail(error, QStringLiteral("the Excel file is damaged (%1)").arg(why));
+        Sheet sh;
+        bool isotherm = false;
+        QXmlStreamReader x(part);
+        int row = -1, col = -1;
+        QString type, value;
+        while (!x.atEnd()) {
+            x.readNext();
+            if (x.isStartElement()) {
+                if (x.name() == QLatin1String("row")) {
+                    const QString r = x.attributes().value("r").toString();
+                    row = r.isEmpty() ? row + 1 : r.toInt() - 1;
+                    col = -1;
+                } else if (x.name() == QLatin1String("c")) {
+                    const QString r = x.attributes().value("r").toString();
+                    col = r.isEmpty() ? col + 1 : columnOf(r);
+                    type = x.attributes().value("t").toString();
+                    value.clear();
+                } else if (x.name() == QLatin1String("v") || x.name() == QLatin1String("t")) {
+                    value += x.readElementText();
+                }
+            } else if (x.isEndElement() && x.name() == QLatin1String("c") && !value.isEmpty()) {
+                Cell c;
+                if (type == QLatin1String("s")) {
+                    bool ok = false;
+                    const int k = value.toInt(&ok);
+                    if (!ok || k < 0 || k >= strings.size()) return fail(error, "the Excel file is damaged (a text is missing)");
+                    c.text = strings[k];
+                } else if (type.isEmpty() || type == QLatin1String("n")) {
+                    c.v = value.toDouble(&c.number);
+                    if (!c.number) return fail(error, "the Excel file is damaged (a number cannot be read)");
+                } else {
+                    c.text = value;
+                }
+                isotherm = isotherm || c.text.trimmed() == QLatin1String("Isotherm Tabular Report");
+                if (!sh.put(row, col, c)) return fail(error, "the Excel file is damaged (cells outside the sheet)");
+            }
+        }
+        if (x.hasError()) return fail(error, QStringLiteral("the Excel file is damaged (%1)").arg(x.errorString()));
+        if (isotherm || with == 0) found = sh;
+        with += isotherm;
+    }
+    if (with > 1) return fail(error, "the workbook has more than one sheet with an isotherm. Save each report as its own file.");
+    *sheet = found;
+    return true;
+}
+
+// ---------------------------------------------------------------- the report
+
+struct Quantity {   // "30.6 ± 0.2 m²/g"
+    double v = NAN, err = NAN;
+    QString unit;
+    bool ok = false;
+};
+
+Quantity quantity(const QString& text) {
+    static const QRegularExpression re(QStringLiteral(
+        "^\\s*([-+]?[0-9]*\\.?[0-9]+(?:[eE][-+]?[0-9]+)?)(?:\\s*\\x{00B1}\\s*([0-9]*\\.?[0-9]+(?:[eE][-+]?[0-9]+)?))?(?![0-9.,])\\s*(.*?)\\s*$"));
+    Quantity q;
+    const auto m = re.match(text);
+    if (!m.hasMatch()) return q;
+    q.v = m.captured(1).toDouble(&q.ok);
+    if (!m.captured(2).isEmpty()) q.err = m.captured(2).toDouble();
+    q.unit = m.captured(3);
+    return q;
+}
+double inUnit(const QString& text, const QString& unit) {
+    const Quantity q = quantity(text);
+    return q.ok && q.unit == unit ? q.v : NAN;
+}
+double inNm(const QString& text) {   // a length in nm or Å
+    const double nm = inUnit(text, QStringLiteral("nm"));
+    return std::isnan(nm) ? inUnit(text, QStringLiteral("Å")) / 10 : nm;
+}
+
+double pressureFactor(const QString& unit) {   // to mmHg
+    if (unit == QLatin1String("mmHg")) return 1;
+    if (unit == QLatin1String("kPa")) return 760.0 / 101.325;
+    return NAN;
+}
+
+const QString kStp = QStringLiteral("cm³/g STP");
+
+// the lines of one report: its columns run to the next "|"
+struct Block {
+    const Sheet* sh = nullptr;
+    int row = -1, col = -1, end = 0;
+    bool ok() const { return row >= 0; }
+    int find(const QString& label, int from = -1) const {   // the row whose first cell starts so, or -1
+        for (int r = from < 0 ? row + 1 : from; ok() && r <= sh->lastRow(); ++r)
+            if (sh->text(r, col).startsWith(label)) return r;
+        return -1;
+    }
+    QString value(const QString& label) const {
+        const int r = find(label);
+        return r < 0 ? QString() : sh->text(r, col + 1);
+    }
+};
+
+QVector<Block> blocks(const Sheet& sh, const QString& title) {
+    QVector<Block> v;
+    for (auto r = sh.rows.constBegin(); r != sh.rows.constEnd(); ++r)
+        for (auto c = r->constBegin(); c != r->constEnd(); ++c) {
+            if (c->text.trimmed() != title) continue;
+            Block b;
+            b.sh = &sh;
+            b.row = r.key();
+            b.col = c.key();
+            b.end = r->lastKey() + 8;
+            for (auto e = c; e != r->constEnd(); ++e)
+                if (e->text == QLatin1String("|")) {
+                    b.end = e.key();
+                    break;
+                }
+            v << b;
+        }
+    return v;
+}
+
+// "12/31/2020 1:02:03PM"; with another clock the order of day and month is not certain: not read
+QDateTime dateOf(const QString& s) {
+    static const QRegularExpression re(QStringLiteral("^(\\d{1,2})/(\\d{1,2})/(\\d{4})\\s+(\\d{1,2}):(\\d{2}):(\\d{2})\\s*([AP])M$"));
+    const auto m = re.match(s);
+    if (!m.hasMatch()) return {};
+    const int h = m.captured(4).toInt();
+    if (h < 1 || h > 12) return {};
+    const QDate d(m.captured(3).toInt(), m.captured(1).toInt(), m.captured(2).toInt());
+    const QTime t(h % 12 + (m.captured(7) == QLatin1String("P") ? 12 : 0), m.captured(5).toInt(), m.captured(6).toInt());
+    return d.isValid() && t.isValid() ? QDateTime(d, t) : QDateTime();
+}
+
+void put(QJsonObject* o, const char* key, double v) {
+    if (std::isfinite(v)) (*o)[QLatin1String(key)] = v;
+}
+
+// the results the report states, and the settings they were calculated with
+void readStated(const Sheet& sh, Sample* s) {
+    const QString m2 = QStringLiteral("m²/g"), cm3 = QStringLiteral("cm³/g");
+    auto one = [&](const char* title) {
+        const QVector<Block> v = blocks(sh, QLatin1String(title));
+        return v.size() == 1 ? v[0] : Block();
+    };
+    QJsonObject all;
+    const Block bet = one("BET Surface Area Report"), lang = one("Langmuir Surface Area Report"), tp = one("t-Plot Report"),
+                sum = one("Summary Report");
+    if (const Quantity a = quantity(bet.value("BET Surface Area:")); a.ok && a.unit == m2) {
+        QJsonObject o{{"area_m2_g", a.v}};
+        put(&o, "area_err_m2_g", a.err);
+        put(&o, "c", inUnit(bet.value("C:"), QString()));
+        put(&o, "monolayer_cm3_g", inUnit(bet.value("Qm:"), kStp));
+        put(&o, "r", inUnit(bet.value("Correlation Coefficient:"), QString()));
+        // the points used
+        const int head = bet.find("Relative Pressure (P/Po)");
+        double lo = NAN, hi = NAN;
+        int n = 0;
+        for (int r = head + 1; head >= 0 && sh.at(r, bet.col).number; ++r, ++n) {
+            const double x = sh.at(r, bet.col).v;
+            lo = n ? std::min(lo, x) : x;
+            hi = n ? std::max(hi, x) : x;
+        }
+        if (n >= 2 && lo > 0 && hi < 1 && lo < hi) {
+            o["points"] = n;
+            o["from"] = lo;
+            o["to"] = hi;
+            // three decimals, as in the window, unless that takes in another point
+            auto count = [&](double a1, double b1) {
+                return std::count_if(s->points.begin(), s->points.end(), [&](const Point& p) { return !p.desorption && p.x >= a1 && p.x <= b1; });
+            };
+            const double lo3 = std::floor(lo * 1000) / 1000, hi3 = std::ceil(hi * 1000) / 1000;
+            const bool same = count(lo3, hi3) == count(lo - 1e-9, hi + 1e-9);
+            s->report.betLo = same ? lo3 : lo;
+            s->report.betHi = same ? hi3 : hi;
+        }
+        all["bet"] = o;
+    }
+    if (const Quantity a = quantity(lang.value("Langmuir Surface Area:")); a.ok && a.unit == m2) {
+        QJsonObject o{{"area_m2_g", a.v}};
+        put(&o, "area_err_m2_g", a.err);
+        put(&o, "monolayer_cm3_g", inUnit(lang.value("Qm:"), kStp));
+        all["langmuir"] = o;
+    }
+    if (const double a = inUnit(tp.value("External Surface Area:"), m2); std::isfinite(a)) {
+        QJsonObject o{{"external_area_m2_g", a}};
+        put(&o, "micropore_volume_cm3_g", inUnit(tp.value("Micropore Volume:").remove(QStringLiteral(" STP")), cm3));
+        put(&o, "micropore_area_m2_g", inUnit(tp.value("Micropore Area:"), m2));
+        const QStringList range = tp.value("Thickness Range:").split(QStringLiteral(" to "));
+        const double lo = inNm(range.value(0)) * 10, hi = inNm(range.value(1)) * 10;
+        if (lo > 0 && hi > lo) {
+            o["from_A"] = lo;
+            o["to_A"] = hi;
+            s->report.tMin = lo;
+            s->report.tMax = hi;
+        }
+        const QString curve = tp.value("Thickness Equation:");
+        o["curve"] = curve;
+        if (curve == QLatin1String("Harkins and Jura")) s->report.tCurve = "harkins-jura";
+        else if (curve == QLatin1String("Halsey")) s->report.tCurve = "halsey";
+        all["t_plot"] = o;
+    }
+    // the summary: a long name takes two lines, the value stands beside the last
+    auto after = [&](const QString& label) {
+        const int r = sum.find(label);
+        if (r < 0) return QString();
+        const QString v = sh.text(r, sum.col + 1);
+        return v.isEmpty() ? sh.text(r + 1, sum.col + 1) : v;
+    };
+    static const QRegularExpression at(QStringLiteral("P/Po = ([0-9.]+):$"));
+    for (const char* branch : {"Adsorption", "Desorption"}) {
+        const QString b = QStringLiteral("BJH %1 ").arg(QLatin1String(branch));
+        const double v = inUnit(after(b + "cumulative volume"), cm3);
+        if (std::isnan(v)) continue;
+        QJsonObject o{{"volume_cm3_g", v}};
+        put(&o, "area_m2_g", inUnit(after(b + "cumulative surface area"), m2));
+        put(&o, "average_diameter_nm", inNm(after(b + "average pore diameter")));
+        const Block rep = one(qPrintable(b + "Pore Distribution Report"));
+        const QStringList range = rep.value("Diameter Range:").split(QStringLiteral(" to "));
+        const double lo = inNm(range.value(0)), hi = inNm(range.value(1));
+        if (lo > 0 && hi > lo) {
+            o["from_nm"] = lo;
+            o["to_nm"] = hi;
+            s->report.bjhMinNm = lo;
+            s->report.bjhMaxNm = hi;
+        }
+        if (rep.find("t = 3.54 [ -5 / ln(P/Po) ] ^ 0.333") >= 0) o["curve"] = "halsey";
+        all[QString("bjh_%1").arg(QString(branch).toLower())] = o;
+    }
+    if (const int r = sum.find("Single point surface area at P/Po"); r >= 0) {
+        const double a = inUnit(sh.text(r, sum.col + 1), m2);
+        if (std::isfinite(a)) {
+            QJsonObject o{{"area_m2_g", a}};
+            put(&o, "x", at.match(sh.text(r, sum.col)).captured(1).toDouble());
+            all["single_point"] = o;
+        }
+    }
+    if (const int r = sum.find("Single point adsorption total pore volume"); r >= 0) {
+        const double v = inUnit(after("Single point adsorption total pore volume"), cm3);
+        const double x = at.match(sh.text(r + 1, sum.col)).captured(1).toDouble();
+        if (std::isfinite(v)) {
+            QJsonObject o{{"volume_cm3_g", v}};
+            if (x > 0) {
+                o["x"] = x;
+                s->report.tpvAt = std::min(x, 0.999);
+            }
+            all["total_pore_volume"] = o;
+        }
+    }
+    s->stated = all;
+}
+
+bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
+    const QVector<Block> tables = blocks(sh, "Isotherm Tabular Report");
+    if (tables.isEmpty()) return fail(error, QStringLiteral("no isotherm found. ") + kExpected);
+    if (tables.size() > 1) return fail(error, "the file has more than one isotherm table. Save each sample's report as its own file.");
+    const Block t = tables[0];
+    Sample s;
+    s.massBefore = NAN;
+
+    // ---- the units: from the headings of the table, or (the software leaves those empty) of the other tables
+    QSet<QString> pUnits, nUnits;
+    static const QRegularExpression pHead(QStringLiteral("(?<!Relative )\\bPressure \\((?!P/Po)([^)]+)\\)")), nHead(QStringLiteral("Quantity Adsorbed \\(([^)]+)\\)"));
+    int first = -1;   // the first row of numbers
+    for (int r = t.row + 1; r <= sh.lastRow() && first < 0; ++r)
+        for (int c = t.col; c < t.col + 5; ++c)
+            if (sh.at(r, c).number) first = r;
+    if (first < 0) return fail(error, "the isotherm table has no numbers. Expected are P/P₀, pressure and quantity adsorbed with decimal points.");
+    QStringList heads;
+    for (int c = t.col; c < t.end; ++c) {
+        QStringList h;
+        for (int r = t.row + 1; r < first; ++r)
+            if (!sh.text(r, c).isEmpty()) h << sh.text(r, c);
+        heads << h.join(' ');
+    }
+    auto collect = [&](const QString& x) {
+        const auto p = pHead.match(x), n = nHead.match(x);
+        if (p.hasMatch()) pUnits << p.captured(1);
+        if (n.hasMatch()) nUnits << n.captured(1);
+    };
+    for (const QString& h : heads) collect(h);
+    static const char* const order[5] = {"Relative Pressure", "Absolute Pressure", "Quantity Adsorbed", "Elapsed Time", "Saturation Pressure"};
+    for (int k = 0; k < 5; ++k)
+        if (!heads.value(k).isEmpty() && !heads.value(k).startsWith(QLatin1String(order[k])))
+            return fail(error, QStringLiteral("the isotherm table has the column \"%1\" where \"%2\" is expected.").arg(heads.value(k).left(60), order[k]));
+    static const QRegularExpression pValue(QStringLiteral("^[0-9.]+ (mmHg|kPa|Pa|mbar|bar|Torr|atm|psi)$"));
+    if (pUnits.isEmpty() || nUnits.isEmpty()) {
+        const bool needP = pUnits.isEmpty(), needN = nUnits.isEmpty();
+        QSet<QString> pp, nn;
+        for (const auto& row : sh.rows)
+            for (const Cell& c : row) {
+                const auto p = pHead.match(c.text), n = nHead.match(c.text), v = pValue.match(c.text.trimmed());
+                if (p.hasMatch()) pp << p.captured(1);
+                if (v.hasMatch()) pp << v.captured(1);
+                if (n.hasMatch()) nn << n.captured(1);
+            }
+        if (needP) pUnits = pp;
+        if (needN) nUnits = nn;
+    }
+    if (nUnits.size() != 1 || !nUnits.contains(kStp))
+        return fail(error, QStringLiteral("the quantity adsorbed must be stated in cm³/g STP (the file: %1).")
+                               .arg(nUnits.isEmpty() ? QStringLiteral("no unit") : QStringList(nUnits.values()).join(", ")));
+    const double toMmHg = pUnits.size() == 1 ? pressureFactor(*pUnits.constBegin()) : NAN;
+    if (std::isnan(toMmHg))
+        return fail(error, QStringLiteral("the pressure must be stated in mmHg or in kPa (the file: %1).")
+                               .arg(pUnits.isEmpty() ? QStringLiteral("no unit") : QStringList(pUnits.values()).join(", ")));
+
+    // ---- the points
+    static const QRegularExpression hm(QStringLiteral("^(\\d+):([0-5]\\d)(?::([0-5]\\d))?$"));
+    for (int r = first; r <= sh.lastRow(); ++r) {
+        const Cell x = sh.at(r, t.col), p = sh.at(r, t.col + 1), n = sh.at(r, t.col + 2), time = sh.at(r, t.col + 3), p0 = sh.at(r, t.col + 4);
+        const int have = int(x.number) + int(p.number) + int(n.number);
+        double minutes = NAN;
+        if (time.number) minutes = time.v * 1440;   // Excel's own times are days
+        else if (const auto m = hm.match(time.text.trimmed()); m.hasMatch())
+            minutes = m.captured(1).toInt() * 60 + m.captured(2).toInt() + m.captured(3).toInt() / 60.0;
+        const QString row = QStringLiteral("row %1 of the sheet").arg(r + 1);
+        if (have == 0 && !p0.number) {
+            if (x.text.trimmed().isEmpty() && p.text.trimmed().isEmpty() && n.text.trimmed().isEmpty()) {
+                if (time.text.trimmed().isEmpty()) break;   // the end of the table
+                continue;
+            }
+            return fail(error, QStringLiteral("the isotherm table has text where numbers are expected (%1).").arg(row));
+        }
+        if (p0.number) {
+            const double v = p0.v * toMmHg;
+            if (!(v > 1 && v < 5000)) return fail(error, QStringLiteral("the saturation pressure is out of range (%1).").arg(row));
+            s.p0Readings << QPointF(std::isnan(minutes) ? 0 : minutes, v);
+        }
+        if (have == 0) continue;
+        if (have != 3) return fail(error, QStringLiteral("a value is missing in the isotherm table (%1).").arg(row));
+        if (!(x.v > 0 && x.v < 1.2) || !(p.v > 0) || !std::isfinite(p.v) || !std::isfinite(n.v))
+            return fail(error, QStringLiteral("the isotherm table has a value out of range (%1).").arg(row));
+        Point pt;
+        pt.x = x.v;
+        pt.p = p.v * toMmHg;
+        pt.p0 = pt.p / pt.x;
+        pt.n = n.v;
+        pt.t = std::isnan(minutes) ? 0 : minutes;
+        s.points << pt;
+    }
+    if (s.points.isEmpty()) return fail(error, "the isotherm table has no points. Expected are P/P₀, pressure and quantity adsorbed with decimal points.");
+    // the order of the columns is right only if pressure / relative pressure is the saturation pressure
+    const double ref = s.p0Readings.isEmpty() ? s.points.first().p0 : s.p0Readings.first().y();
+    for (const Point& p : s.points)
+        if (std::abs(p.p0 / ref - 1) > 0.05)
+            return fail(error, "the columns of the isotherm table do not fit together: pressure divided by P/P₀ is not the saturation pressure.");
+    // the branches: as in the report's plot (its desorption starts with the last adsorption point), else at the highest P/P0
+    int top = 0;
+    for (int i = 1; i < s.points.size(); ++i)
+        if (s.points[i].x > s.points[top].x) top = i;
+    const QVector<Block> plots = blocks(sh, "Isotherm Linear Plot");
+    if (plots.size() == 1) {
+        const int c = plots[0].col, h = plots[0].find("Relative Pressure (P/Po)");
+        int na = 0, nd = 0;
+        while (h >= 0 && sh.at(h + 1 + na, c).number) ++na;
+        while (h >= 0 && sh.at(h + 1 + nd, c + 2).number) ++nd;
+        if (na > 0 && na + std::max(0, nd - 1) == s.points.size() && std::abs(s.points[na - 1].x - sh.at(h + na, c).v) < 1e-6) top = na - 1;
+    }
+    for (int i = 0; i < s.points.size(); ++i) s.points[i].desorption = i > top;
+
+    // ---- the sample and the conditions, above the table: name, value, name, value
+    QHash<QString, QString> about;
+    for (int r = 0; r < t.row; ++r)
+        for (int c = t.col; c + 1 < t.end; ++c) {
+            const QString k = sh.text(r, c);
+            if (k.endsWith(':') && !about.contains(k)) about.insert(k, sh.text(r, c + 1));
+        }
+    s.name = about.value("Sample:");
+    s.owner = about.value("Operator:");
+    if (!about.value("Submitter:").isEmpty()) s.comment = "Submitter: " + about.value("Submitter:");
+    for (int r = 0; r < t.row; ++r) {
+        if (!sh.text(r, t.col).startsWith(QLatin1String("TriStar"))) continue;
+        s.instrument = sh.text(r, t.col);
+        for (int c = t.col + 1; c < t.end; ++c) {
+            const QString v = sh.text(r, c);
+            if (v.startsWith(QLatin1String("Serial #:"))) s.instrument += " S/N " + v.mid(9).trimmed();
+            static const QRegularExpression port(QStringLiteral("\\bPort ([1-3])$"));
+            if (const auto m = port.match(v); m.hasMatch()) s.port = m.captured(1).toInt();
+        }
+        break;
+    }
+    if (const QString m = about.value("Sample Mass:"); !m.isEmpty()) {
+        s.massBefore = inUnit(m, QStringLiteral("g"));
+        if (!(s.massBefore > 0)) return fail(error, QStringLiteral("the sample mass must be stated in g (the file: %1).").arg(m.left(30)));
+    }
+    s.start = dateOf(about.value("Started:"));
+    s.end = dateOf(about.value("Completed:"));
+    s.created = s.start;
+    AnalysisMethod& m = s.method;
+    m.name = "From the report";
+    // the gas: nitrogen's constants are known; for another one the report has to state them
+    const Block opts = blocks(sh, "Options Report").value(0);
+    const QString gas = about.value("Analysis Adsorptive:");
+    if (!gas.isEmpty()) m.gas.formula = gas;
+    if (const QString n = opts.value("Adsorptive:"); !n.isEmpty()) m.gas.name = n;
+    else if (gas != QLatin1String("N2") && !gas.isEmpty()) m.gas.name = gas;
+    const double csa = inUnit(opts.value("Molecular cross-sectional area:"), QStringLiteral("nm²")),
+                 density = inUnit(opts.value("Density conversion factor:"), QString()),
+                 nonideal = inUnit(opts.value("Non-ideality factor:"), QString()),
+                 factor = inNm(blocks(sh, "BJH Desorption Pore Distribution Report").value(0).value("Adsorbate Property Factor:")) * 10;
+    if (csa > 0) m.gas.csa = csa;
+    if (density > 0) m.gas.density = density;
+    if (std::isfinite(nonideal)) m.gas.nonideality = nonideal;
+    if (factor > 0) m.gas.adsorbateFactor = factor;
+    if (!gas.isEmpty() && gas != QLatin1String("N2") && !(csa > 0 && density > 0))
+        return fail(error, QStringLiteral("the report does not state the cross-section and the density of %1 (its \"Options Report\").").arg(gas.left(20)));
+    if (const QString b = about.value("Analysis Bath Temp.:"); !b.isEmpty()) {
+        const double c = inUnit(b, QStringLiteral("°C")), k = inUnit(b, QStringLiteral("K"));
+        m.gas.bathK = std::isfinite(c) ? c + 273.15 : k;
+        if (!(m.gas.bathK > 0)) return fail(error, QStringLiteral("the bath temperature must be stated in °C or K (the file: %1).").arg(b.left(30)));
+    }
+    auto freeSpace = [&](const char* k, double* v) {
+        const Quantity q = quantity(about.value(QLatin1String(k)));
+        if (!q.ok || !q.unit.startsWith(QStringLiteral("cm³"))) return;
+        *v = q.v;
+        m.freeSpace = q.unit.endsWith("Measured") ? "measured" : "entered";
+    };
+    freeSpace("Warm Free Space:", &s.warmFs);
+    freeSpace("Cold Free Space:", &s.coldFs);
+    if (std::isfinite(s.warmFs)) m.warmFs = s.warmFs;
+    if (std::isfinite(s.coldFs)) m.coldFs = s.coldFs;
+    if (const double e = inUnit(about.value("Equilibration Interval:"), QStringLiteral("s")); e > 0 && e < 1e6) m.equilS = int(e);
+    m.table.clear();
+    for (const Point& p : s.points) m.table.append({p.x, p.desorption, {}});
+    // degas stages
+    s.degas.stages.clear();
+    s.degas.name = "From the report";
+    for (int r = 0; r < t.row; ++r) {
+        if (!sh.text(r, t.col).startsWith(QLatin1String("Sample Prep:"))) continue;
+        if (sh.text(r, t.col + 1) != QStringLiteral("Soak Temperature (°C)") || sh.text(r, t.col + 2) != QStringLiteral("Ramp Rate (°C/min)") ||
+            sh.text(r, t.col + 3) != QLatin1String("Soak Time (min)"))
+            return fail(error, "the degas stages must be stated in °C, °C/min and min.");
+        auto val = [&](int row, int c) { return sh.at(row, c).number ? sh.at(row, c).v : inUnit(sh.text(row, c), QString()); };
+        for (int k = r + 1; k < t.row; ++k) {
+            const double temp = val(k, t.col + 1), rate = val(k, t.col + 2), soak = val(k, t.col + 3);
+            if (std::isnan(temp) || std::isnan(rate) || std::isnan(soak)) break;
+            s.degas.stages.append({temp, rate, soak});
+        }
+        break;
+    }
+    readStated(sh, &s);
+    if ((!about.value("Started:").isEmpty() && !s.start.isValid()) || (!about.value("Completed:").isEmpty() && !s.end.isValid()))
+        s.note(QStringLiteral("The dates in the report (%1) are not in the form month/day/year with AM or PM and were not taken over.")
+                   .arg(about.value("Started:").left(40)));
+    s.status = s.end.isValid() ? Status::Complete : Status::Imported;
+    *out = s;
+    return true;
+}
+
+bool named(const QString& path, bool ok, QString* error) {
+    const QString n = QFileInfo(path).fileName() + ": ";
+    if (!ok && error && !error->startsWith(n)) *error = n + *error;
+    return ok;
+}
+
+const char* const kNoPoints = "no measured points in this file. Expected is an analysed sample with its isotherm (P/P₀ and quantity adsorbed).";
+
+bool readText(const QByteArray& data, Sample* s, QString* error) {
+    const char* const expected = "Expected are lines of P/P₀, quantity adsorbed (cm³/g STP) and, if wanted, a or d for the branch, with decimal points.";
+    *s = Sample();
+    s->massBefore = NAN;   // not in the file
+    bool des = false, marked = false;
+    int line = 0;
+    for (const QByteArray& l : data.split('\n')) {
+        ++line;
+        const QStringList c = QString::fromUtf8(l).trimmed().split(QRegularExpression("[,;\t ]+"));
+        bool ok1 = false, ok2 = false;
+        if (c.size() < 2) continue;
+        const double x = c[0].toDouble(&ok1), n = c[1].toDouble(&ok2);
+        if (!ok1 || !ok2) continue;
+        // a decimal comma makes 0,05 two numbers, 0 and 5; percent or a pressure is no P/P0 either
+        if (!(x >= 0 && x < 1.2) || !std::isfinite(n) || (x == 0 && n != 0))
+            return fail(error, QStringLiteral("line %1 is not P/P₀ and a quantity. ").arg(line) + expected);
+        if (c.size() > 2) {
+            des = c[2].startsWith("d", Qt::CaseInsensitive);
+            marked = true;
+        }
+        Point p;
+        p.x = x;
+        p.n = n;
+        p.p = x * 760.0;
+        p.desorption = des;
+        s->points << p;
+    }
+    if (s->points.isEmpty()) return fail(error, QStringLiteral("no isotherm found. ") + expected);
+    if (!marked) {   // unmarked: desorption is everything after the highest P/P0
+        int top = 0;
+        for (int i = 1; i < s->points.size(); ++i)
+            if (s->points[i].x > s->points[top].x) top = i;
+        for (int i = 0; i < s->points.size(); ++i) s->points[i].desorption = i > top;
+    }
+    return true;
+}
+
+bool load(const QString& path, QByteArray* data, QString* error) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't read " + path);
+    *data = f.readAll();
+    return true;
+}
+}  // namespace
+
+namespace tristarreport {
+
+bool isExcel(const QByteArray& d) {
+    return d.startsWith("PK\x03\x04") || d.startsWith("\xD0\xCF\x11\xE0") ||
+           (d.size() >= 4 && d[0] == '\x09' && (d[1] == 0 || d[1] == 2 || d[1] == 4 || d[1] == 8) && d[2] >= 4 && d[2] <= 16 && d[3] == 0);
+}
+
+bool parse(const QByteArray& d, Sample* s, QString* error) {
+    Sheet sh;
+    if (d.startsWith("PK")) {
+        if (!readXlsx(d, &sh, error)) return false;
+    } else if (isExcel(d) && d[0] == '\x09' && d[1] == 0) {
+        if (!readBiff2(d, &sh, error)) return false;
+    } else if (isExcel(d)) {
+        return fail(error, "this kind of Excel file (Excel 3 to 2003) is not read. Save it as .xlsx.");
+    } else {
+        return fail(error, QStringLiteral("not an Excel file. ") + kExpected);
+    }
+    return fromSheet(sh, s, error);
+}
+
+bool read(const QString& path, Sample* s, QString* error) {
+    QByteArray d;
+    if (!load(path, &d, error)) return false;
+    if (!parse(d, s, error)) return named(path, false, error);
+    s->source = QFileInfo(path).fileName();
+    if (s->name.isEmpty()) s->name = QFileInfo(path).completeBaseName();
+    return true;
+}
+
+}  // namespace tristarreport
+
+bool readInstrumentFile(const QString& path, Sample* s, QString* error, bool needPoints) {
+    QByteArray start;
+    {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) return fail(error, "can't read " + path);
+        start = f.read(16);
+    }
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (tristarreport::isExcel(start) || suffix == "xls" || suffix == "xlsx") return tristarreport::read(path, s, error);
+    if (!smp::read(path, s, error)) return false;
+    return !needPoints || s->hasData() || named(path, fail(error, kNoPoints), error);
+}
+
+bool readIsotherm(const QString& path, Sample* s, QString* error) {
+    QByteArray d;
+    if (!load(path, &d, error)) return false;
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix == "smp" || suffix == "xls" || suffix == "xlsx" || d.startsWith("^vMIC") || tristarreport::isExcel(d))
+        return readInstrumentFile(path, s, error);
+    if (suffix == "json" || d.trimmed().startsWith('{')) {
+        if (!Sample::load(path, s, error)) return named(path, false, error);
+        return s->hasData() || named(path, fail(error, kNoPoints), error);
+    }
+    if (!readText(d, s, error)) return named(path, false, error);
+    s->name = QFileInfo(path).completeBaseName();
+    return true;
+}
+
+}  // namespace sorb

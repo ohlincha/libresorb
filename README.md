@@ -61,7 +61,8 @@ instrument with many users. Cross-platform (Windows, macOS, Linux), in the famil
   and corrupted frames: the program reopens the port and resets the link, retrying without end. Commands, answers and every change
   of status are logged to `logs/traffic/` (unchanged status polls are left out but for a sample every 10 s during a run and
   every minute otherwise: about 2 MB a day; 300 MB at most, the oldest files go first). Tested against simulated instruments on a virtual cable.
-- **Import:** the analyser's sample files (.SMP): the isotherm, mass, free space, P0, adsorptive and degas.
+- **Import:** the analyser's sample files (.SMP): the isotherm, mass, free space, P0, adsorptive and degas; and its report set saved as
+  an Excel file (.XLS or .xlsx, English, cm³/g STP, mmHg or kPa), whose stated results are compared with ours.
 - **Standard methods (0.4):** the built-in methods: an N2 isotherm table (41 adsorption, 36 desorption points), BET only (11 points), micropores from P/P0 0.0032, and
   five degas programmes. A method used for the first time is kept in the user's own methods.
 - **Example samples (0.4):** File ▸ Load example samples adds synthetic isotherms, one per IUPAC type and a
@@ -161,7 +162,7 @@ left (selected at the start when their last ports are there) and press *Connect*
 
 ```
 LibreSorbCLI simulate --name test --method full              # a simulated degas and analysis, results as JSON
-LibreSorbCLI calc sample.smp --bet 0.05 0.30 --bjh adsorption   # results from a sample file (.smp, .json, or a CSV of P/P0, quantity)
+LibreSorbCLI calc sample.smp --bet 0.05 0.30 --bjh adsorption   # results from a sample file (.smp, .json, a report as .XLS or .xlsx, or a CSV of P/P0, quantity)
 LibreSorbCLI calc sample.smp --nldft silica-cyl-ads              # with an NLDFT pore-size distribution
 LibreSorbCLI import sample.smp --out sample.json             # a sample file as LibreSorb's own sample
 ```

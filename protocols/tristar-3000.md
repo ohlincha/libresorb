@@ -173,3 +173,17 @@ measured P0 (`1C`) as the manufacturer's software does, and again before a point
 (not yet recorded: the 11 Dec run was shorter than its 120 min interval). A real run with three ports (11 Dec 2026):
 the conditions (`0F`) LibreSorb builds from the sample files are byte-identical to the manufacturer's, and for the
 sample checked its results match the manufacturer's report to every printed digit.
+
+## The software's report set as an Excel file
+
+"Full Report Set" saved as .XLS is a BIFF2 stream (records of type, length, data; no container); saved again by Excel it
+is the same sheet as .xlsx. The reader is `src/core/tristarreport.*`.
+
+- The reports stand side by side, a column of `|` between them; each repeats the sample and the conditions above its
+  title. Text and numbers are cells; values with a unit are texts (`8.0000 cm³ Measured`).
+- "Isotherm Tabular Report": P/P0, pressure, quantity adsorbed, elapsed time (h:min), saturation pressure. **Its headings
+  are empty cells.** The order is checked by pressure / (P/P0) = saturation pressure; the units come from the headings of
+  the other tables of the file, which must agree. A P0 reading has a row with only time and saturation pressure.
+- "Isotherm Linear Plot" gives the branches: its desorption begins with the last adsorption point.
+- Stated results: the BET, Langmuir, t-Plot and Summary reports (a long name in the summary takes two lines).
+- Dates are month/day/year with AM or PM; any other form is left out.

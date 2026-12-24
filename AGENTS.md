@@ -25,10 +25,12 @@ LibreSorbCLI version
 
 - `simulate`: a degas and an analysis in the simulator, in a few milliseconds; the sample is saved under
   `<data-root>/guest/samples/` (in a temporary folder, removed afterwards, if not given). Output: the report (below) and `file`.
-- `calc`: the report for a sample file: the analyser's `.smp`, LibreSorb's `.json`, or a text file of
+- `calc`: the report for a sample file: the analyser's `.smp`, its software's report set saved
+  as `.XLS` or `.xlsx` (the results stated there: `stated_results`, against ours: `stated_comparison`), LibreSorb's `.json`, or a text file of
   `P/P0, quantity [, a|d]` (cm³/g STP; without the third column, the points after the highest P/P0 are the desorption branch; give `--mass` for the
   surface-in-the-tube check).
-- `import`: an `.smp` file as LibreSorb's sample (JSON), printed or written to `--out`.
+- A file without an isotherm is an error (`"ok": false`), whatever its kind; `calc` never answers `ok` with 0 points.
+- `import`: an `.smp` file (or an Excel report) as LibreSorb's sample (JSON), printed or written to `--out`.
 
 ## The report
 

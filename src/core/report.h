@@ -42,6 +42,14 @@ nldft::Result computeNldft(const Sample& s, const Report& r);
 // (adsorption-branch kernel on the adsorption branch, equilibrium on the desorption branch). No loop: carbon slits
 // for types I and I + II, silica cylinders (equilibrium) otherwise.
 QString nldftKernelFor(const Sample& s, const Report& r);
+// The results an imported report states beside ours. same: calculated with the same settings (range, curve, branch)
+struct Stated {
+    QString key, name, unit;
+    double stated = NAN, ours = NAN;
+    bool same = true;
+    double difference() const { return (ours / stated - 1) * 100; }   // %
+};
+QVector<Stated> compareStated(const Sample& s, const Report& r);
 QJsonObject reportJson(const Sample& s, const Report& r);   // for the command line and agents
 QJsonObject nldftJson(const nldft::Result& n);
 QByteArray isothermCsv(const Sample& s);
