@@ -66,7 +66,7 @@ bool likeNumber(const QString& s) {
     static const QRegularExpression re(QStringLiteral("^\\s*[-+]?[.,]?[0-9]"));
     return re.match(s).hasMatch();
 }
-// Numbers with decimal commas, given as text: only a whole column of them is read, and only if one of them cannot be
+// Numbers with decimal commas, given as text: only a whole table of them is read, and only if one of them cannot be
 // a number with a comma for the thousands (1,250).
 struct CommaColumn {
     bool comma = false, certain = false, other = false;
@@ -541,22 +541,19 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
             if (std::isnan(ref)) ref = !std::isnan(l.v[4]) ? l.v[4] : l.v[1] / l.v[0];
         }
     }
-    CommaColumn commas[5];
-    sh.each(first, kMaxRow, t.col, t.col + 5, [&](int, int c, const Cell& x) {
-        if (x.number) commas[c - t.col].other = true;
-        else if (likeNumber(x.text)) commas[c - t.col].add(x.text);
+    CommaColumn commas;   // one decision for all columns: 0,050 in one of them makes 12,345 in another certain
+    sh.each(first, end, t.col, t.col + 5, [&](int, int c, const Cell& x) {
+        if (c - t.col == 3) return true;   // the time
+        if (x.number) commas.other = true;
+        else if (likeNumber(x.text)) commas.add(x.text);
         return true;
     });
     auto cell = [&](int r, int k) {
         Cell c = sh.at(r, t.col + k);
-        if (k != 3 && commas[k].ok() && likeNumber(c.text)) c.v = CommaColumn::value(c.text, &c.number);
+        if (k != 3 && commas.ok() && likeNumber(c.text)) c.v = CommaColumn::value(c.text, &c.number);
         return c;
     };
-    for (int k : {0, 1, 2, 4})
-        if (commas[k].ok()) {
-            s.note("The numbers in the isotherm table are text with a decimal comma (0,5 is 0.5).");
-            break;
-        }
+    if (commas.ok()) s.note("The numbers in the isotherm table are text with a decimal comma (0,5 is 0.5).");
     int last = first - 1, gap = -1;   // the last row of the table so far; an empty row before this one
     QStringList gaps, noTime;
     for (auto i = sh.rows.lowerBound(first); i != sh.rows.constEnd() && i.key() < end; ++i) {
