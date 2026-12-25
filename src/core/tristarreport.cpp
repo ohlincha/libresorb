@@ -727,11 +727,15 @@ bool named(const QString& path, bool ok, QString* error) {
 const char* const kNoPoints = "no measured points in this file. Expected is an analysed sample with its isotherm (P/P₀ and quantity adsorbed).";
 
 // the fields of a line; a comma separates them only where it cannot be a decimal comma
-QStringList fields(const QString& l) {
+// (commas: other lines of the file, 0.05,12.3 d, show that it separates)
+bool pointAndComma(const QString& l) {
+    const QString one = l.section(QRegularExpression(QStringLiteral("[;\t ]+")), 0, 0);
+    return !l.contains(';') && !l.contains('\t') && one.contains(',') && one.contains('.');
+}
+QStringList fields(const QString& l, bool commas) {
     static const QRegularExpression all(QStringLiteral("[,;\t ]+")), noComma(QStringLiteral("[;\t ]+")), loose(QStringLiteral(",[;\t ]|[;\t ],"));
     if (!l.contains(noComma) || l.contains(loose)) return l.split(all);
-    const QString one = l.section(noComma, 0, 0);
-    if (!l.contains(';') && !l.contains('\t') && one.contains(',') && one.contains('.')) return l.split(all);   // "0.05,12.3 d"
+    if (pointAndComma(l) || (commas && !l.contains(';') && !l.contains('\t'))) return l.split(all);   // "0.05,12.3 d"
     return l.split(noComma);
 }
 
@@ -741,10 +745,16 @@ bool readText(const QByteArray& data, Sample* s, QString* error) {
     s->massBefore = NAN;   // not in the file
     bool des = false, marked = false;
     const QStringList lines = QString::fromUtf8(data).split('\n');
+    const bool separates = std::any_of(lines.begin(), lines.end(), [](const QString& l) {
+        const QStringList c = fields(l.trimmed(), false);
+        bool a = false, b = false;
+        c[0].toDouble(&a), c.value(1).toDouble(&b);
+        return a && b && pointAndComma(l.trimmed());
+    });
     // decimal commas: only if no number has a decimal point
     CommaColumn commas;
     for (const QString& l : lines) {
-        const QStringList c = fields(l.trimmed());
+        const QStringList c = fields(l.trimmed(), separates);
         if (c.size() >= 2 && likeNumber(c[0]) && likeNumber(c[1])) commas.add(c[0]), commas.add(c[1]);
     }
     auto number = [&](const QString& t, bool* ok) { return commas.ok() ? CommaColumn::value(t, ok) : t.toDouble(ok); };
@@ -753,12 +763,15 @@ bool readText(const QByteArray& data, Sample* s, QString* error) {
     for (const QString& l : lines) {
         ++line;
         const QString t = l.trimmed();
-        const QStringList c = fields(t);
+        const QStringList c = fields(t, separates);
         auto refuse = [&] { return fail(error, QStringLiteral("line %1 is not P/P₀ and a quantity. ").arg(line) + expected); };
         bool ok1 = false, ok2 = false;
         const double x = number(c[0], &ok1), n = number(c.value(1), &ok2);
         const bool begun = !s->points.isEmpty();
         if (!ok1 || !ok2) {
+            // "1,120 d": one number and the branch, or two numbers?
+            static const QRegularExpression branch(QStringLiteral("^(a|d|ads.*|des.*)$"), QRegularExpression::CaseInsensitiveOption);
+            if (c[0].contains(',') && CommaColumn::isNumber(c[0]) && branch.match(c.value(1)).hasMatch()) return refuse();
             // a heading or a remark is passed over, a point that cannot be read is not
             const bool title = !begun && (c.size() < 2 || (letters(c[1]) && !t.contains(',') && !t.contains(';') && !t.contains('\t')));
             if ((ok1 && !title) || (ok2 && !letters(c[0])) || (likeNumber(c[0]) && likeNumber(c.value(1)) && !letters(c[0]) && !letters(c[1]) && t.contains(',')))
