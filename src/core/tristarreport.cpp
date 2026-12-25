@@ -78,6 +78,10 @@ struct CommaColumn {
         else if (t.contains(',')) comma = true, certain = certain || !thousands.match(t).hasMatch();
     }
     bool ok() const { return comma && certain && !other; }
+    static bool isNumber(const QString& text) {   // all of the text, with a point or a comma
+        static const QRegularExpression re(QStringLiteral("^\\s*[-+]?[0-9]*[.,]?[0-9]+([eE][-+]?[0-9]+)?\\s*$"));
+        return re.match(text).hasMatch();
+    }
     static double value(const QString& text, bool* ok) { return text.trimmed().replace(',', '.').toDouble(ok); }
 };
 
@@ -485,6 +489,58 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
 
     // ---- the points
     static const QRegularExpression hm(QStringLiteral("^(\\d+):([0-5]\\d)(?::([0-5]\\d))?$"));
+    // Where the table ends: below an empty row only what looks like the isotherm belongs to it. A summary or a remark ends it.
+    int end = kMaxRow;
+    {
+        int last = first - 1;
+        double ref = NAN;   // the saturation pressure so far
+        struct Look { bool any = false, text = false; int numbers = 0; double v[5]; bool time = false; };
+        auto look = [&](int r) {
+            Look l;
+            for (int k = 0; k < 5; ++k) {
+                const Cell c = sh.at(r, t.col + k);
+                l.v[k] = NAN;
+                const QString x = c.text.trimmed();
+                if (!c.number && x.isEmpty()) continue;
+                l.any = true;
+                if (k == 3) l.time = c.number || hm.match(x).hasMatch();
+                else if (c.number) l.v[k] = c.v;
+                else if (bool ok = false; CommaColumn::isNumber(x)) l.v[k] = CommaColumn::value(x, &ok);
+                else if (k == 0) l.text = true;
+                if (k == 3 ? l.time : !std::isnan(l.v[k])) ++l.numbers;
+            }
+            return l;
+        };
+        auto near = [&](double p0) { return std::isnan(ref) || std::abs(p0 / ref - 1) <= 0.05; };
+        auto isotherm = [&](const Look& l) {   // a point, or one with a value missing
+            const double x = l.v[0], p = l.v[1], p0 = l.v[4];
+            const bool haveX = !std::isnan(x), haveP = !std::isnan(p), haveP0 = !std::isnan(p0);
+            if (l.text || (haveX && !(x > 0 && x < 1.2)) || (haveP && !(p > 0 && !(p > 1.25 * ref))) || (haveP0 && !near(p0))) return false;
+            if (haveX && haveP) return near(p / x);
+            return l.numbers >= 3 && (l.time || haveP0);
+        };
+        for (auto i = sh.rows.lowerBound(first); i != sh.rows.constEnd(); ++i) {
+            const int r = i.key();
+            const Look l = look(r);
+            if (!l.any) continue;
+            const bool like = isotherm(l);
+            if (end < kMaxRow) {
+                if (like) return fail(error, QStringLiteral("the isotherm table goes on below a text or other numbers (row %1 of the sheet). Expected is one table without them between the points.").arg(r + 1));
+                continue;
+            }
+            if (r != last + 1 && !like) {
+                // a saturation pressure with its time, right above more points, belongs to them
+                const bool reading = l.numbers == 2 && l.time && !std::isnan(l.v[4]) && near(l.v[4]) && isotherm(look(r + 1));
+                if (!reading) {
+                    end = r;
+                    if (l.numbers > 0) s.note(QStringLiteral("The isotherm table ends above row %1 of the sheet; the numbers from there on are not part of it.").arg(r + 1));
+                    continue;
+                }
+            }
+            last = r;
+            if (std::isnan(ref)) ref = !std::isnan(l.v[4]) ? l.v[4] : l.v[1] / l.v[0];
+        }
+    }
     CommaColumn commas[5];
     sh.each(first, kMaxRow, t.col, t.col + 5, [&](int, int c, const Cell& x) {
         if (x.number) commas[c - t.col].other = true;
@@ -502,30 +558,15 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
             break;
         }
     int last = first - 1, gap = -1;   // the last row of the table so far; an empty row before this one
-    bool ended = false;
     QStringList gaps, noTime;
-    for (auto i = sh.rows.lowerBound(first); i != sh.rows.constEnd(); ++i) {
+    for (auto i = sh.rows.lowerBound(first); i != sh.rows.constEnd() && i.key() < end; ++i) {
         const int r = i.key();
         const Cell x = cell(r, 0), p = cell(r, 1), n = cell(r, 2), time = cell(r, 3), p0 = cell(r, 4);
         const int have = int(x.number) + int(p.number) + int(n.number);
         const bool noText = x.text.trimmed().isEmpty() && p.text.trimmed().isEmpty() && n.text.trimmed().isEmpty();
         const QString row = QStringLiteral("row %1 of the sheet").arg(r + 1);
         if (have == 0 && noText && !p0.number && !time.number && p0.text.trimmed().isEmpty() && time.text.trimmed().isEmpty()) continue;
-        if (ended || r != last + 1) {   // below an empty row: more of the isotherm, or something else?
-            const double ref = !s.p0Readings.isEmpty() ? s.p0Readings.first().y() : !s.points.isEmpty() ? s.points.first().p0 : NAN;
-            const bool point = have == 3 && x.v > 0 && x.v < 1.2 && !(std::abs(p.v * toMmHg / x.v / ref - 1) > 0.05);
-            if (ended) {
-                if (point) return fail(error, QStringLiteral("the isotherm table goes on below a text (%1). Expected is one table without text between the points.").arg(row));
-                continue;
-            }
-            if (have == 0 && !noText && !likeNumber(x.text) && !likeNumber(p.text) && !likeNumber(n.text)) {
-                ended = true;   // a text: the table is over
-                continue;
-            }
-            if (!point && (have > 0 || !noText))
-                return fail(error, QStringLiteral("below an empty row the isotherm table has numbers that are no complete point (%1).").arg(row));
-            gap = r;
-        }
+        if (r != last + 1) gap = r;
         last = r;
         double minutes = NAN;
         if (time.number) {   // Excel's own times are days; another number needs its unit in the heading
