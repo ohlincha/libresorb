@@ -363,6 +363,28 @@ private slots:
             comma(g, 19, 4);
             for (int r = 20; r < 34; ++r) for (int c : {0, 1, 2}) comma(g, r, c);
         });
+        with("a number below the table", "", "row 37", [](Grid& g) { g[36][4] = 420.0; });
+        with("a summary below the table", "", "row 37", [](Grid& g) { g[36][0] = "BET:"; g[36][1] = 420.5; g[37][0] = "C:"; g[37][1] = 80.0; });
+        with("a numbered remark below the table", "", "", [](Grid& g) { g[36][0] = "1. Note"; });
+        with("empty row, then a saturation pressure and points", "", "empty row", [&](Grid& g) { down(g, 30, 2); g[31][3] = "00:40"; g[31][4] = kP0; });
+        with("a summary, then more points", "row 34", "", [&](Grid& g) { down(g, 30, 3); g[31][0] = "BET:"; g[31][1] = 420.5; });
+        auto commas = [](Grid& g, int digits) {   // as a sheet with decimal commas gives them; whole numbers stay numbers
+            g[19][4] = QString("750,") + QString(digits, '0');
+            for (int r = 20; r < 34; ++r)
+                for (int c : {0, 1, 2})
+                    if (const double v = g[r][c].toDouble(); v != std::trunc(v)) g[r][c] = QString::number(v, 'f', digits).replace('.', ',');
+        };
+        with("decimal commas, three decimals", "", "decimal comma", [&](Grid& g) {
+            commas(g, 3);
+            for (int r = 20; r < 34; ++r) if (g[r][1].typeId() == QMetaType::Double) g[r][1] = QString::number(g[r][1].toDouble(), 'f', 3).replace('.', ',');
+        });
+        with("decimal commas and whole numbers", "", "decimal comma", [&](Grid& g) { commas(g, 4); });
+        with("decimal commas and a summary below", "", "decimal comma", [&](Grid& g) { commas(g, 4); g[36][0] = "BET:"; g[36][1] = 420.5; g[36][4] = 420.5; });
+        with("a whole number that was 0,025", "row 23", "", [&](Grid& g) {   // a program with commas for thousands makes it 25
+            commas(g, 4);
+            for (int r = 20; r < 34; ++r) g[r][2] = QStringLiteral("0,02%1").arg(r + 10);
+            g[22][2] = 25.0;
+        });
         with("commas for thousands or decimals", "row 21", "", [](Grid& g) { for (int r = 20; r < 34; ++r) g[r][1] = QStringLiteral("%1,000").arg(r - 19); });
         with("time without a unit", "elapsed time", "", [](Grid& g) { g[22][3] = 33.0; });
         with("time that is none", "row 23", "", [](Grid& g) { g[22][3] = "33"; });
@@ -382,7 +404,8 @@ private slots:
         }
         QVERIFY2(ok, qPrintable(e));
         QCOMPARE(int(s.points.size()), 14);
-        QCOMPARE(int(s.p0Readings.size()), 1);
+        QVERIFY(!s.p0Readings.isEmpty());
+        for (const QPointF& p0 : s.p0Readings) QVERIFY2(std::abs(p0.y() - kP0) < 1e-2, qPrintable(QString::number(p0.y())));
         QVERIFY(std::abs(s.points[13].p - 150) < 1e-2 && s.points[13].desorption);
         const QString log = QString::fromUtf8(QJsonDocument(s.toJson()).toJson());
         QVERIFY2(log.contains(note), qPrintable(log.right(600)));
@@ -439,6 +462,20 @@ private slots:
         QCOMPARE(s.points[1].n, 120.5);
         QCOMPARE(s.points[2].n, 80.0);
         QVERIFY(!s.points[1].desorption && s.points[2].desorption);
+    }
+    void textWholeNumbers() {   // 0,0 a and 1,120 a are points among 0.05,12.3 a
+        Sample s;
+        QString e;
+        QVERIFY2(readIsotherm(file("w.csv", "0,0 a\n0.05,12.3 a\n1,120 a\n0.5,80 d\n"), &s, &e), qPrintable(e));
+        QCOMPARE(int(s.points.size()), 4);
+        QCOMPARE(s.points[0].n, 0.0);
+        QCOMPARE(s.points[2].x, 1.0);
+        QCOMPARE(s.points[2].n, 120.0);
+        QVERIFY(!s.points[2].desorption && s.points[3].desorption);
+        for (const char* t : {"0,05 12,3 a\n0,5 a\n1,00 120,5 a\n", "0.05 12.3 a\n1,120 a\n0.5 80 d\n"}) {   // a value missing, or two numbers?
+            QVERIFY2(!readIsotherm(file("w.csv", t), &s, &e), t);
+            QVERIFY2(e.contains("line 2"), qPrintable(e));
+        }
     }
     void datesOfAnotherOrderAreLeftOut() {
         Grid g = report();
