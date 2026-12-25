@@ -23,7 +23,15 @@ struct Cell {
     bool number = false;
     double v = NAN;
     QString text;
+    bool time = false;   // the cell shows its number (of days) as hours and minutes
 };
+
+// "h:mm", "[h]:mm:ss;@", "mm:ss.0"; not a date
+bool timeFormat(QString f) {
+    static const QRegularExpression other(QStringLiteral("\"[^\"]*\"|\\\\.|\\[(?![hms]+\\])[^\\]]*\\]")), time(QStringLiteral("h|s"));
+    f = f.toLower().remove(other).remove(QStringLiteral("general"));
+    return f.contains(time) && !f.contains('y') && !f.contains('d');
+}
 
 struct Sheet {
     QMap<int, QMap<int, Cell>> rows;
@@ -81,14 +89,17 @@ const char* const kExpected = "Expected is the report set of the TriStar 3000 so
 bool readBiff2(const QByteArray& d, Sheet* sheet, QString* error) {
     auto u16 = [&](int o) { return int(qFromLittleEndian<quint16>(reinterpret_cast<const uchar*>(d.constData()) + o)); };
     const int size = int(d.size());
+    QVector<bool> times;   // of the file's number formats
     int p = 0;
     while (p + 4 <= size) {
         const int type = u16(p), len = u16(p + 2), b = p + 4;
         if (len > size - b) break;
         p = b + len;
         if (type == 0x0A) return true;   // the end of the sheet
+        if (type == 0x1E && len >= 1) times << timeFormat(QString::fromLatin1(d.constData() + b + 1, std::min(len - 1, int(uchar(d[b])))));
         if (type < 2 || type > 6 || len < 8) continue;   // cells: row, column, three bytes of format, the value
         Cell c;
+        c.time = times.value(uchar(d[b + 5]) & 0x3F);
         if (type == 2 && len >= 9) {
             c.number = true;
             c.v = u16(b + 7);
@@ -138,6 +149,23 @@ bool readXlsx(const QByteArray& data, Sheet* sheet, QString* error) {
         }
         if (x.hasError()) return fail(error, QStringLiteral("the Excel file is damaged (%1)").arg(x.errorString()));
     }
+    QVector<bool> times;   // of the cell styles
+    if (z.contains("xl/styles.xml")) {
+        QByteArray part;
+        if (!z.read("xl/styles.xml", &part, &why)) return fail(error, QStringLiteral("the Excel file is damaged (%1)").arg(why));
+        QMap<int, bool> formats{{18, true}, {19, true}, {20, true}, {21, true}, {45, true}, {46, true}, {47, true}};   // Excel's own
+        QXmlStreamReader x(part);
+        bool cells = false;
+        while (!x.atEnd()) {
+            x.readNext();
+            if (x.name() == QLatin1String("cellXfs")) cells = x.isStartElement();
+            if (!x.isStartElement()) continue;
+            const int id = x.attributes().value("numFmtId").toInt();
+            if (x.name() == QLatin1String("numFmt")) formats[id] = timeFormat(x.attributes().value("formatCode").toString());
+            else if (cells && x.name() == QLatin1String("xf")) times << formats.value(id);
+        }
+        if (x.hasError()) return fail(error, QStringLiteral("the Excel file is damaged (%1)").arg(x.errorString()));
+    }
     // the sheet that holds the isotherm (a workbook can have others), else the last one looked at
     QStringList parts;
     for (const QString& n : z.names())
@@ -151,7 +179,7 @@ bool readXlsx(const QByteArray& data, Sheet* sheet, QString* error) {
         Sheet sh;
         bool isotherm = false;
         QXmlStreamReader x(part);
-        int row = -1, col = -1;
+        int row = -1, col = -1, style = 0;
         QString type, value;
         while (!x.atEnd()) {
             x.readNext();
@@ -164,12 +192,14 @@ bool readXlsx(const QByteArray& data, Sheet* sheet, QString* error) {
                     const QString r = x.attributes().value("r").toString();
                     col = r.isEmpty() ? col + 1 : columnOf(r);
                     type = x.attributes().value("t").toString();
+                    style = x.attributes().value("s").toInt();
                     value.clear();
                 } else if (x.name() == QLatin1String("v") || x.name() == QLatin1String("t")) {
                     value += x.readElementText();
                 }
             } else if (x.isEndElement() && x.name() == QLatin1String("c") && !value.isEmpty()) {
                 Cell c;
+                c.time = times.value(style);
                 if (type == QLatin1String("s")) {
                     bool ok = false;
                     const int k = value.toInt(&ok);
@@ -498,9 +528,15 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
         }
         last = r;
         double minutes = NAN;
-        if (time.number) minutes = time.v * 1440;   // Excel's own times are days
+        if (time.number) {   // Excel's own times are days; another number needs its unit in the heading
+            const double unit = time.time ? 1440 : heads.value(3).endsWith("(min)") ? 1 : heads.value(3).endsWith("(h)") ? 60 : heads.value(3).endsWith("(s)") ? 1 / 60.0 : NAN;
+            if (std::isnan(unit)) return fail(error, QStringLiteral("the elapsed time is a number without a unit (%1). Expected is hours:minutes.").arg(row));
+            minutes = time.v * unit;
+        }
         else if (const auto m = hm.match(time.text.trimmed()); m.hasMatch())
             minutes = m.captured(1).toInt() * 60 + m.captured(2).toInt() + m.captured(3).toInt() / 60.0;
+        else if (!time.text.trimmed().isEmpty())
+            return fail(error, QStringLiteral("the elapsed time \"%1\" is not in the form hours:minutes (%2).").arg(time.text.trimmed().left(20), row));
         if (!noText && have < 3) return fail(error, QStringLiteral("the isotherm table has text where numbers are expected (%1).").arg(row));
         if (!p0.number && likeNumber(p0.text)) return fail(error, QStringLiteral("the saturation pressure is a text, not a number (%1).").arg(row));
         if (p0.number) {
