@@ -542,10 +542,16 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
         }
     }
     CommaColumn commas;   // one decision for all columns: 0,050 in one of them makes 12,345 in another certain
+    double most = 0;   // the largest quantity given as text
     sh.each(first, end, t.col, t.col + 5, [&](int, int c, const Cell& x) {
         if (c - t.col == 3) return true;   // the time
-        if (x.number) commas.other = true;
-        else if (likeNumber(x.text)) commas.add(x.text);
+        // a whole number has no comma, so the sheet has it as a number; 1250 can have been 1,250
+        if (x.number) commas.other = commas.other || x.v != std::trunc(x.v) || std::abs(x.v) >= 1000;
+        else if (likeNumber(x.text)) {
+            commas.add(x.text);
+            bool ok = false;
+            if (const double v = CommaColumn::value(x.text, &ok); ok && c - t.col == 2) most = std::max(most, std::abs(v));
+        }
         return true;
     });
     auto cell = [&](int r, int k) {
@@ -583,6 +589,9 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
             s.p0Readings << QPointF(std::isnan(minutes) ? 0 : minutes, v);
         }
         if (have == 0) continue;
+        // a program with commas for thousands makes 25 of 0,025; P/P₀ and the pressure are checked against each other below
+        if (commas.ok() && sh.at(r, t.col + 2).number && std::abs(n.v) > 2 * most)
+            return fail(error, QStringLiteral("the quantity adsorbed %1 does not fit the others, which have decimal commas (%2). It may have lost its comma.").arg(n.v).arg(row));
         if (have != 3) return fail(error, QStringLiteral("a value is missing in the isotherm table (%1).").arg(row));
         if (!(x.v > 0 && x.v < 1.2) || !(p.v > 0) || !std::isfinite(p.v) || !std::isfinite(n.v))
             return fail(error, QStringLiteral("the isotherm table has a value out of range (%1).").arg(row));
