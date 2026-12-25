@@ -4,6 +4,7 @@
 #include "core/report.h"
 #include "core/tristarreport.h"
 
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -20,7 +21,7 @@ using Grid = QMap<int, Row>;
 void le(QByteArray* b, quint64 v, int n) {
     for (int i = 0; i < n; ++i) b->append(char(v >> (8 * i)));
 }
-QByteArray biff2(const Grid& g) {
+QByteArray biff2(const Grid& g, int timeRow = -1) {   // the number in column 4 of timeRow is a time
     QByteArray b;
     auto rec = [&](int type, const QByteArray& d) {
         le(&b, type, 2);
@@ -28,12 +29,13 @@ QByteArray biff2(const Grid& g) {
         b += d;
     };
     rec(9, QByteArray("\x00\x00\x10\x00", 4));
+    for (const char* f : {"General", "h:mm"}) rec(0x1E, QByteArray(1, char(qstrlen(f))) + f);
     for (auto r = g.begin(); r != g.end(); ++r)
         for (auto c = r->begin(); c != r->end(); ++c) {
             QByteArray d;
             le(&d, r.key(), 2);
             le(&d, c.key(), 2);
-            le(&d, 0, 3);
+            le(&d, r.key() == timeRow && c.key() == 3 ? 0x100 : 0, 3);
             if (c->userType() == QMetaType::Double) {
                 const double v = c->toDouble();
                 quint64 u;
@@ -76,7 +78,7 @@ QByteArray zip(const QVector<QPair<QByteArray, QByteArray>>& files) {   // store
     le(&b, 0, 2);
     return b;
 }
-QByteArray xlsx(const Grid& g) {
+QByteArray xlsx(const Grid& g, const QByteArray& timeCell = {}) {   // the number in timeCell has a time format
     QByteArray sheet = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet><sheetData>", strings = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><sst>";
     int n = 0;
     for (auto r = g.begin(); r != g.end(); ++r) {
@@ -86,7 +88,7 @@ QByteArray xlsx(const Grid& g) {
             for (int k = c.key() + 1; k > 0; k = (k - 1) / 26) ref.prepend(char('A' + (k - 1) % 26));
             ref += QByteArray::number(r.key() + 1);
             if (c->userType() == QMetaType::Double) {
-                sheet += "<c r=\"" + ref + "\"><v>" + QByteArray::number(c->toDouble(), 'g', 17) + "</v></c>";
+                sheet += "<c r=\"" + ref + (ref == timeCell ? "\" s=\"1\"" : "\"") + "><v>" + QByteArray::number(c->toDouble(), 'g', 17) + "</v></c>";
             } else {
                 sheet += "<c r=\"" + ref + "\" t=\"s\"><v>" + QByteArray::number(n++) + "</v></c>";
                 strings += "<si><t>" + c->toString().toHtmlEscaped().toUtf8() + "</t></si>";
@@ -95,6 +97,8 @@ QByteArray xlsx(const Grid& g) {
         sheet += "</row>";
     }
     return zip({{"xl/workbook.xml", "<workbook/>"}, {"xl/sharedStrings.xml", strings + "</sst>"},
+                {"xl/styles.xml", "<styleSheet><numFmts><numFmt numFmtId=\"170\" formatCode=\"[h]:mm;@\"/></numFmts><cellStyleXfs><xf numFmtId=\"9\"/></cellStyleXfs>"
+                                  "<cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"170\"/></cellXfs></styleSheet>"},
                 {"xl/worksheets/sheet1.xml", sheet + "</sheetData></worksheet>"}});
 }
 
@@ -300,6 +304,142 @@ private slots:
                 QVERIFY(!tristarreport::parse(d.left(n), &s, &e) && !e.isEmpty());
             }
     }
+    // ---- what cannot be read for certain is refused, and nothing is left out without a word
+    void cellsFarOutTakeNoTime() {
+        for (const Grid& g : {Grid{{0, {{0, "Isotherm Tabular Report"}, {16383, "x"}}}, {1048575, {{0, 1.0}}}},
+                              Grid{{0, {{16383, "x"}}}, {1048574, {{0, "Isotherm Tabular Report"}, {16383, "x"}}}, {1048575, {{0, 1.0}}}}}) {
+            QElapsedTimer clock;
+            clock.start();
+            Sample s;
+            QString e;
+            QVERIFY(!tristarreport::parse(xlsx(g), &s, &e) && !e.isEmpty());
+            QVERIFY2(clock.elapsed() < 2000, qPrintable(QString::number(clock.elapsed())));
+        }
+        Grid g = report();   // a whole report with one cell far out
+        g[1048575][16383] = "x";
+        g[17][16383] = "x";
+        QElapsedTimer clock;
+        clock.start();
+        Sample s;
+        QString e;
+        QVERIFY2(tristarreport::parse(xlsx(g), &s, &e), qPrintable(e));
+        QCOMPARE(int(s.points.size()), 14);
+        QVERIFY(clock.elapsed() < 2000);
+    }
+    void uncertainRows_data() {
+        QTest::addColumn<QByteArray>("data");
+        QTest::addColumn<QString>("says");   // the error; empty: read with all 14 points
+        QTest::addColumn<QString>("note");
+        auto with = [&](const char* name, const char* says, const char* note, const std::function<void(Grid&)>& change) {
+            Grid g = report();
+            change(g);
+            QTest::newRow(name) << xlsx(g) << says << note;
+        };
+        auto comma = [](Grid& g, int r, int c) { g[r][c] = QString::number(g[r][c].toDouble(), 'f', 4).replace('.', ','); };
+        auto down = [](Grid& g, int from, int by) {   // the table from this row on moves down
+            for (int r = 33; r >= from; --r)
+                for (int c = 0; c < 5; ++c) {
+                    g[r + by].remove(c);
+                    if (g[r].contains(c)) g[r + by][c] = g[r].take(c);
+                }
+        };
+        with("text in a row with a saturation pressure", "row 25", "", [&](Grid& g) { for (int c : {0, 1, 2}) comma(g, 24, c); g[24][4] = kP0; });
+        with("saturation pressure as text", "row 25", "", [](Grid& g) { g[24][4] = "750,0"; });
+        with("empty row", "", "empty row", [&](Grid& g) { down(g, 30, 1); });
+        with("empty row, then a value missing", "row 32", "", [&](Grid& g) { down(g, 30, 1); g[31].remove(2); });
+        with("empty row, then a text and more points", "row 33", "", [&](Grid& g) { down(g, 30, 2); g[31][0] = "Desorption"; });
+        with("empty row, then another table", "", "", [&](Grid& g) { g[36][0] = "Remarks"; g[37][0] = 1.0; g[37][1] = 2.0; });
+        with("only an Excel time in a row", "time", "", [&](Grid& g) { down(g, 30, 1); g[30][3] = 0.03; });
+        with("first points as text", "row 21", "", [&](Grid& g) {
+            g[19].remove(4);
+            for (int r : {20, 21}) for (int c : {0, 1, 2}) comma(g, r, c);
+        });
+        with("first points as text, with headings", "row 21", "", [&](Grid& g) {
+            const char* const head[] = {"Relative Pressure (P/Po)", "Absolute Pressure (mmHg)", "Quantity Adsorbed (cm³/g STP)", "Elapsed Time (h:min)", "Saturation Pressure (mmHg)"};
+            for (int c = 0; c < 5; ++c) g[18][c] = QString::fromUtf8(head[c]), g[19].remove(c);
+            for (int c : {0, 1, 2}) comma(g, 20, c);
+        });
+        with("decimal commas throughout", "", "decimal comma", [&](Grid& g) {
+            comma(g, 19, 4);
+            for (int r = 20; r < 34; ++r) for (int c : {0, 1, 2}) comma(g, r, c);
+        });
+        with("commas for thousands or decimals", "row 21", "", [](Grid& g) { for (int r = 20; r < 34; ++r) g[r][1] = QStringLiteral("%1,000").arg(r - 19); });
+        with("time without a unit", "elapsed time", "", [](Grid& g) { g[22][3] = 33.0; });
+        with("time that is none", "row 23", "", [](Grid& g) { g[22][3] = "33"; });
+        with("no time", "", "row 23", [](Grid& g) { g[22].remove(3); });
+    }
+    void uncertainRows() {
+        QFETCH(QByteArray, data);
+        QFETCH(QString, says);
+        QFETCH(QString, note);
+        Sample s;
+        QString e;
+        const bool ok = tristarreport::parse(data, &s, &e);
+        if (!says.isEmpty()) {
+            QVERIFY2(!ok, qPrintable(QStringLiteral("read, %1 points").arg(s.points.size())));
+            QVERIFY2(e.contains(says), qPrintable(e));
+            return;
+        }
+        QVERIFY2(ok, qPrintable(e));
+        QCOMPARE(int(s.points.size()), 14);
+        QCOMPARE(int(s.p0Readings.size()), 1);
+        QVERIFY(std::abs(s.points[13].p - 150) < 1e-2 && s.points[13].desorption);
+        const QString log = QString::fromUtf8(QJsonDocument(s.toJson()).toJson());
+        QVERIFY2(log.contains(note), qPrintable(log.right(600)));
+    }
+    void excelTimes() {   // 0.03125 days in a cell of the form h:mm are 45 minutes
+        Grid g = report();
+        g[22][3] = 0.03125;
+        QByteArray plain = xlsx(g);
+        Sample s;
+        QString e;
+        QVERIFY(!tristarreport::parse(plain, &s, &e));
+        QVERIFY2(tristarreport::parse(xlsx(g, "D23"), &s, &e), qPrintable(e));
+        QCOMPARE(s.points[2].t, 45.0);
+        QVERIFY(!tristarreport::parse(biff2(g), &s, &e));
+        QVERIFY2(tristarreport::parse(biff2(g, 22), &s, &e), qPrintable(e));
+        QCOMPARE(s.points[2].t, 45.0);
+    }
+    void textFiles_data() {
+        QTest::addColumn<QByteArray>("data");
+        QTest::addColumn<QString>("says");   // the error; empty: read as 0.05 12.3, 1 120.5, 0.5 80 (the last is desorption)
+        QTest::newRow("points") << QByteArray("P/P0,Q\n0.05,12.3\n1.00,120.5\n0.5,80\n") << "";
+        QTest::newRow("byte order mark") << QByteArray("\xEF\xBB\xBF" "0.05,12.3\n1.00,120.5\n0.5,80\n") << "";
+        QTest::newRow("comma and space") << QByteArray("0.05, 12.3\n1.00, 120.5\n0.5, 80\n") << "";
+        QTest::newRow("spaces, branch") << QByteArray("0.05 12.3 a\n1.00 120.5 a\n0.5 80 d\n") << "";
+        QTest::newRow("comma, branch after a space") << QByteArray("0.05,12.3 a\n1.00,120.5 a\n0.5,80 d\n") << "";
+        QTest::newRow("a third column") << QByteArray("0.05;12.3;38\n1.00;120.5;760\n0.5;80;380\n") << "";
+        QTest::newRow("decimal commas, semicolons") << QByteArray("p;q\n0,05;12,3\n1,00;120,5\n0,5;80\n") << "";
+        QTest::newRow("decimal commas, tabs") << QByteArray("0,05\t12,3\n1,00\t120,5\n0,5\t80\n") << "";
+        QTest::newRow("decimal commas, spaces") << QByteArray("0,05 12,3\n1,00 120,5\n0,5 80\n") << "";
+        QTest::newRow("titles and remarks") << QByteArray("Sample 5\n77 K\n0.05 12.3\n1.00 120.5\n0.5 80\nend 3\n") << "";
+        QTest::newRow("one column") << QByteArray("1,12\n1,15\n") << "0 or 1";
+        QTest::newRow("commas for both") << QByteArray("1,00,120,5\n1,01,121,5\n") << "line 1";
+        QTest::newRow("points and commas") << QByteArray("0.05;12,3\n1.00;120.5\n0.5;80\n") << "line 1";
+        QTest::newRow("thousands or decimals") << QByteArray("0.05;1,203\n1.00;1,250\n") << "line 1";
+        QTest::newRow("a value missing") << QByteArray("0.05;12.3\n0.7;\n1.00;120.5\n0.5;80\n") << "line 2";
+        QTest::newRow("a value that is text") << QByteArray("0.05;12.3\n0.7;n/a\n1.00;120.5\n0.5;80\n") << "line 2";
+        QTest::newRow("no P/P0") << QByteArray("0.05;12.3\n;60\n1.00;120.5\n0.5;80\n") << "line 2";
+    }
+    void textFiles() {
+        QFETCH(QByteArray, data);
+        QFETCH(QString, says);
+        Sample s;
+        QString e;
+        const bool ok = readIsotherm(file("t.csv", data), &s, &e);
+        if (!says.isEmpty()) {
+            QVERIFY(!ok);
+            QVERIFY2(e.contains(says), qPrintable(e));
+            return;
+        }
+        QVERIFY2(ok, qPrintable(e));
+        QCOMPARE(int(s.points.size()), 3);
+        QCOMPARE(s.points[0].x, 0.05);
+        QCOMPARE(s.points[0].n, 12.3);
+        QCOMPARE(s.points[1].n, 120.5);
+        QCOMPARE(s.points[2].n, 80.0);
+        QVERIFY(!s.points[1].desorption && s.points[2].desorption);
+    }
     void datesOfAnotherOrderAreLeftOut() {
         Grid g = report();
         g[6][1] = "31.12.2020 23:58:22";
@@ -318,7 +458,7 @@ private slots:
         QTest::newRow("text") << "a.csv" << QByteArray("P/P0,Q\n0.05,1\n0.1,1.2\n0.2,1.4\n0.3,1.6\n") << true;
         QTest::newRow("empty") << "b.csv" << QByteArray() << false;
         QTest::newRow("prose") << "c.txt" << QByteArray("hello\nworld and more\n") << false;
-        QTest::newRow("decimal commas") << "d.csv" << QByteArray("0,05;1,1\n0,10;1,2\n") << false;
+        QTest::newRow("decimal commas") << "d.csv" << QByteArray("0,05,1,1\n0,10,1,2\n") << false;
         QTest::newRow("not numbers") << "e.csv" << QByteArray("0.05,nan\n0.1,inf\n") << false;
         QTest::newRow("only desorption") << "f.csv" << QByteArray("0.3,2,d\n0.2,1.5,d\n") << false;
         QTest::newRow("binary") << "g.dat" << QByteArray(2000, '\x01') << false;

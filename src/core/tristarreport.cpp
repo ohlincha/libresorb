@@ -440,8 +440,8 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
     QSet<QString> pUnits, nUnits;
     static const QRegularExpression pHead(QStringLiteral("(?<!Relative )\\bPressure \\((?!P/Po)([^)]+)\\)")), nHead(QStringLiteral("Quantity Adsorbed \\(([^)]+)\\)"));
     int first = -1;   // the first row of numbers
-    sh.each(t.row + 1, kMaxRow, t.col, t.col + 5, [&](int r, int col, const Cell& c) {
-        if (c.number || (col != t.col + 3 && likeNumber(c.text))) first = r;   // also numbers as text: seen below
+    sh.each(t.row + 1, kMaxRow, t.col, t.col + 5, [&](int r, int, const Cell& c) {
+        if (c.number || likeNumber(c.text)) first = r;   // also numbers as text: seen below
         return first < 0;
     });
     if (first < 0) return fail(error, "the isotherm table has no numbers. Expected are P/P₀, pressure and quantity adsorbed with decimal points.");
@@ -679,23 +679,51 @@ bool named(const QString& path, bool ok, QString* error) {
 
 const char* const kNoPoints = "no measured points in this file. Expected is an analysed sample with its isotherm (P/P₀ and quantity adsorbed).";
 
+// the fields of a line; a comma separates them only where it cannot be a decimal comma
+QStringList fields(const QString& l) {
+    static const QRegularExpression all(QStringLiteral("[,;\t ]+")), noComma(QStringLiteral("[;\t ]+")), loose(QStringLiteral(",[;\t ]|[;\t ],"));
+    if (!l.contains(noComma) || l.contains(loose)) return l.split(all);
+    const QString one = l.section(noComma, 0, 0);
+    if (!l.contains(';') && !l.contains('\t') && one.contains(',') && one.contains('.')) return l.split(all);   // "0.05,12.3 d"
+    return l.split(noComma);
+}
+
 bool readText(const QByteArray& data, Sample* s, QString* error) {
     const char* const expected = "Expected are lines of P/P₀, quantity adsorbed (cm³/g STP) and, if wanted, a or d for the branch, with decimal points.";
     *s = Sample();
     s->massBefore = NAN;   // not in the file
     bool des = false, marked = false;
+    const QStringList lines = QString::fromUtf8(data).split('\n');
+    // decimal commas: only if no number has a decimal point
+    CommaColumn commas;
+    for (const QString& l : lines) {
+        const QStringList c = fields(l.trimmed());
+        if (c.size() >= 2 && likeNumber(c[0]) && likeNumber(c[1])) commas.add(c[0]), commas.add(c[1]);
+    }
+    auto number = [&](const QString& t, bool* ok) { return commas.ok() ? CommaColumn::value(t, ok) : t.toDouble(ok); };
+    auto letters = [](const QString& t) { return std::any_of(t.begin(), t.end(), [](QChar ch) { return ch.isLetter(); }); };
     int line = 0;
-    for (const QByteArray& l : data.split('\n')) {
+    for (const QString& l : lines) {
         ++line;
-        const QStringList c = QString::fromUtf8(l).trimmed().split(QRegularExpression("[,;\t ]+"));
+        const QString t = l.trimmed();
+        const QStringList c = fields(t);
+        auto refuse = [&] { return fail(error, QStringLiteral("line %1 is not P/P₀ and a quantity. ").arg(line) + expected); };
         bool ok1 = false, ok2 = false;
-        if (c.size() < 2) continue;
-        const double x = c[0].toDouble(&ok1), n = c[1].toDouble(&ok2);
-        if (!ok1 || !ok2) continue;
+        const double x = number(c[0], &ok1), n = number(c.value(1), &ok2);
+        const bool begun = !s->points.isEmpty();
+        if (!ok1 || !ok2) {
+            // a heading or a remark is passed over, a point that cannot be read is not
+            const bool title = !begun && (c.size() < 2 || (letters(c[1]) && !t.contains(',') && !t.contains(';') && !t.contains('\t')));
+            if ((ok1 && !title) || (ok2 && !letters(c[0])) || (likeNumber(c[0]) && likeNumber(c.value(1)) && !letters(c[0]) && !letters(c[1]) && t.contains(',')))
+                return refuse();
+            continue;
+        }
         // a decimal comma makes 0,05 two numbers, 0 and 5; percent or a pressure is no P/P0 either
-        if (!(x >= 0 && x < 1.2) || !std::isfinite(n) || (x == 0 && n != 0))
-            return fail(error, QStringLiteral("line %1 is not P/P₀ and a quantity. ").arg(line) + expected);
-        if (c.size() > 2) {
+        bool third = false;
+        number(c.value(2), &third);
+        if (!(x >= 0 && x < 1.2) || !std::isfinite(n) || (x == 0 && n != 0) || (third && t.contains(',') && !t.contains('.') && !commas.ok()))
+            return refuse();
+        if (c.size() > 2 && (c[2].startsWith("d", Qt::CaseInsensitive) || c[2].startsWith("a", Qt::CaseInsensitive))) {   // not another quantity
             des = c[2].startsWith("d", Qt::CaseInsensitive);
             marked = true;
         }
@@ -707,6 +735,9 @@ bool readText(const QByteArray& data, Sample* s, QString* error) {
         s->points << p;
     }
     if (s->points.isEmpty()) return fail(error, QStringLiteral("no isotherm found. ") + expected);
+    if (std::all_of(s->points.begin(), s->points.end(), [](const Point& p) { return p.x == 0 || p.x == 1; }))
+        return fail(error, QStringLiteral("every P/P₀ in the file is 0 or 1. ") + expected);   // "1,12": one number with a decimal comma
+    if (commas.ok()) s->note("The numbers in the file have a decimal comma (0,5 is 0.5).");
     if (!marked) {   // unmarked: desorption is everything after the highest P/P0
         int top = 0;
         for (int i = 1; i < s->points.size(); ++i)
