@@ -53,6 +53,26 @@ bool fail(QString* error, const QString& e) {
     return false;
 }
 
+// a text that is meant as a number: "0,05", "12.3x", "-5"
+bool likeNumber(const QString& s) {
+    static const QRegularExpression re(QStringLiteral("^\\s*[-+]?[.,]?[0-9]"));
+    return re.match(s).hasMatch();
+}
+// Numbers with decimal commas, given as text: only a whole column of them is read, and only if one of them cannot be
+// a number with a comma for the thousands (1,250).
+struct CommaColumn {
+    bool comma = false, certain = false, other = false;
+    void add(const QString& text) {
+        static const QRegularExpression number(QStringLiteral("^[-+]?[0-9]+(,[0-9]+)?([eE][-+]?[0-9]+)?$")),
+            thousands(QStringLiteral("^[-+]?[1-9][0-9]{0,2},[0-9]{3}$"));
+        const QString t = text.trimmed();
+        if (!number.match(t).hasMatch()) other = true;
+        else if (t.contains(',')) comma = true, certain = certain || !thousands.match(t).hasMatch();
+    }
+    bool ok() const { return comma && certain && !other; }
+    static double value(const QString& text, bool* ok) { return text.trimmed().replace(',', '.').toDouble(ok); }
+};
+
 const char* const kExpected = "Expected is the report set of the TriStar 3000 software in English with its \"Isotherm Tabular Report\", "
                               "saved as .XLS or .xlsx.";
 
@@ -390,8 +410,8 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
     QSet<QString> pUnits, nUnits;
     static const QRegularExpression pHead(QStringLiteral("(?<!Relative )\\bPressure \\((?!P/Po)([^)]+)\\)")), nHead(QStringLiteral("Quantity Adsorbed \\(([^)]+)\\)"));
     int first = -1;   // the first row of numbers
-    sh.each(t.row + 1, kMaxRow, t.col, t.col + 5, [&](int r, int, const Cell& c) {
-        if (c.number) first = r;
+    sh.each(t.row + 1, kMaxRow, t.col, t.col + 5, [&](int r, int col, const Cell& c) {
+        if (c.number || (col != t.col + 3 && likeNumber(c.text))) first = r;   // also numbers as text: seen below
         return first < 0;
     });
     if (first < 0) return fail(error, "the isotherm table has no numbers. Expected are P/P₀, pressure and quantity adsorbed with decimal points.");
@@ -435,21 +455,54 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
 
     // ---- the points
     static const QRegularExpression hm(QStringLiteral("^(\\d+):([0-5]\\d)(?::([0-5]\\d))?$"));
-    for (int r = first; r <= sh.lastRow(); ++r) {
-        const Cell x = sh.at(r, t.col), p = sh.at(r, t.col + 1), n = sh.at(r, t.col + 2), time = sh.at(r, t.col + 3), p0 = sh.at(r, t.col + 4);
+    CommaColumn commas[5];
+    sh.each(first, kMaxRow, t.col, t.col + 5, [&](int, int c, const Cell& x) {
+        if (x.number) commas[c - t.col].other = true;
+        else if (likeNumber(x.text)) commas[c - t.col].add(x.text);
+        return true;
+    });
+    auto cell = [&](int r, int k) {
+        Cell c = sh.at(r, t.col + k);
+        if (k != 3 && commas[k].ok() && likeNumber(c.text)) c.v = CommaColumn::value(c.text, &c.number);
+        return c;
+    };
+    for (int k : {0, 1, 2, 4})
+        if (commas[k].ok()) {
+            s.note("The numbers in the isotherm table are text with a decimal comma (0,5 is 0.5).");
+            break;
+        }
+    int last = first - 1, gap = -1;   // the last row of the table so far; an empty row before this one
+    bool ended = false;
+    QStringList gaps, noTime;
+    for (auto i = sh.rows.lowerBound(first); i != sh.rows.constEnd(); ++i) {
+        const int r = i.key();
+        const Cell x = cell(r, 0), p = cell(r, 1), n = cell(r, 2), time = cell(r, 3), p0 = cell(r, 4);
         const int have = int(x.number) + int(p.number) + int(n.number);
+        const bool noText = x.text.trimmed().isEmpty() && p.text.trimmed().isEmpty() && n.text.trimmed().isEmpty();
+        const QString row = QStringLiteral("row %1 of the sheet").arg(r + 1);
+        if (have == 0 && noText && !p0.number && !time.number && p0.text.trimmed().isEmpty() && time.text.trimmed().isEmpty()) continue;
+        if (ended || r != last + 1) {   // below an empty row: more of the isotherm, or something else?
+            const double ref = !s.p0Readings.isEmpty() ? s.p0Readings.first().y() : !s.points.isEmpty() ? s.points.first().p0 : NAN;
+            const bool point = have == 3 && x.v > 0 && x.v < 1.2 && !(std::abs(p.v * toMmHg / x.v / ref - 1) > 0.05);
+            if (ended) {
+                if (point) return fail(error, QStringLiteral("the isotherm table goes on below a text (%1). Expected is one table without text between the points.").arg(row));
+                continue;
+            }
+            if (have == 0 && !noText && !likeNumber(x.text) && !likeNumber(p.text) && !likeNumber(n.text)) {
+                ended = true;   // a text: the table is over
+                continue;
+            }
+            if (!point && (have > 0 || !noText))
+                return fail(error, QStringLiteral("below an empty row the isotherm table has numbers that are no complete point (%1).").arg(row));
+            gap = r;
+        }
+        last = r;
         double minutes = NAN;
         if (time.number) minutes = time.v * 1440;   // Excel's own times are days
         else if (const auto m = hm.match(time.text.trimmed()); m.hasMatch())
             minutes = m.captured(1).toInt() * 60 + m.captured(2).toInt() + m.captured(3).toInt() / 60.0;
-        const QString row = QStringLiteral("row %1 of the sheet").arg(r + 1);
-        if (have == 0 && !p0.number) {
-            if (x.text.trimmed().isEmpty() && p.text.trimmed().isEmpty() && n.text.trimmed().isEmpty()) {
-                if (time.text.trimmed().isEmpty()) break;   // the end of the table
-                continue;
-            }
-            return fail(error, QStringLiteral("the isotherm table has text where numbers are expected (%1).").arg(row));
-        }
+        if (!noText && have < 3) return fail(error, QStringLiteral("the isotherm table has text where numbers are expected (%1).").arg(row));
+        if (!p0.number && likeNumber(p0.text)) return fail(error, QStringLiteral("the saturation pressure is a text, not a number (%1).").arg(row));
         if (p0.number) {
             const double v = p0.v * toMmHg;
             if (!(v > 1 && v < 5000)) return fail(error, QStringLiteral("the saturation pressure is out of range (%1).").arg(row));
@@ -466,7 +519,12 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
         pt.n = n.v;
         pt.t = std::isnan(minutes) ? 0 : minutes;
         s.points << pt;
+        if (std::isnan(minutes)) noTime << QString::number(r + 1);
+        if (gap >= 0) gaps << QString::number(gap + 1);
+        gap = -1;
     }
+    if (!gaps.isEmpty()) s.note(QStringLiteral("The isotherm table has an empty row above row %1 of the sheet; the points below it belong to the isotherm.").arg(gaps.join(", ")));
+    if (!noTime.isEmpty()) s.note(QStringLiteral("The report has no elapsed time in row %1 of the sheet; it is set to 0 there.").arg(noTime.join(", ")));
     if (s.points.isEmpty()) return fail(error, "the isotherm table has no points. Expected are P/P₀, pressure and quantity adsorbed with decimal points.");
     // the order of the columns is right only if pressure / relative pressure is the saturation pressure
     const double ref = s.p0Readings.isEmpty() ? s.points.first().p0 : s.p0Readings.first().y();
