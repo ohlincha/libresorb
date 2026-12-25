@@ -1,0 +1,144 @@
+# Versions
+
+Newest first.
+
+## 0.9.20 (25 December 2026)
+
+Opens the reports of the TriStar 3000 software saved as Excel (.XLS, .xlsx), with its BET area, C, t-plot and BJH values beside LibreSorb's own; a file without an isotherm, or with numbers that cannot be read for certain, is refused with the reason.
+
+## 0.9.19 (24 December 2026)
+
+A complete degas is no longer reported as ended early (0.9.18 could do so when an earlier degas on that station had been cancelled); neutral example names.
+
+## 0.9.18 (23 December 2026)
+
+A sample can be taken off the degasser while the station cools: turn the gas off, then Clear; Stop is not needed. A degas counts as complete when its heating ends by itself (also when a flag of an earlier cancel hides the end, or after a lost connection), and the time left while cooling follows the SmartPrep's own cooling (about an hour from 150 °C).
+
+## 0.9.17 (22 December 2026)
+
+A run the TriStar ends itself counts as complete also when it passed a pressure without measuring it (noted), and the time of each point is right again (files saved earlier are corrected when opened). When LibreSorb cannot tell whether a run found on the TriStar is its own, it keeps the points, marks them as uncertain and asks. The traffic log is about a hundredth of its size.
+
+## 0.9.16 (22 December 2026)
+
+One instrument menu at the top left, the same in every program: Files only, the instrument, or the Simulator; choosing never connects (press Connect), and the last choice is selected again next time. If runs were left on the instruments, LibreSorb connects by itself at the start and fetches the points measured meanwhile; no calibration is sent during a run taken up again.
+
+## 0.9.14 (21 December 2026)
+
+A sample degassed in LibreSorb asks only for its degassed mass at the analysis (the mass before degas is shown as entered).
+
+## 0.9.13 (21 December 2026)
+
+LibreSorb --demo --tour: one sample from the first point to its results; settings and assessment text never cut off.
+
+## 0.9.12 (20 December 2026)
+
+Start on the sign-in page takes the highlighted name however it was chosen (mouse, keyboard or assistive tools) and asks for one if none is chosen.
+
+## 0.9.11 (20 December 2026)
+
+The simulator knows reference materials for the IUPAC isotherm types (zeolite, alumina, SBA-15, MCM-41) and mesoporous ones level off as they should; --demo --show results:0:SBA-15 opens on a sample.
+
+## 0.9.10 (20 December 2026)
+
+Start, Stop and Clear sit under the sample name; Clear frees a port whose run stopped, so the next sample can go on it; N₂ and CO₂ written with subscripts.
+
+## 0.9.9 (18 December 2026)
+
+Settings ▸ Appearance (light, dark or the desktop's; was under Help).
+
+## 0.9.8 (18 December 2026)
+
+LibreSorb finds the TriStar and the SmartPrep on the serial ports and the calibration file by itself (Instrument ▸ Connect to the instruments searches again; Instrument ▸ Calibration file… chooses another).
+
+## 0.9.7 (14 December 2026)
+
+Signed out after a while without input? Sign in again and the loaded samples and unsaved set-ups are as you left them.
+
+## 0.9.6 (13 December 2026)
+
+File ▸ Open sample files opens TriStar .SMP files and LibreSorb's own .json samples (e.g. from another PC); either is shown in Degas and Analysis as it was treated (0.9.5), with Clear to go on with the next sample.
+
+## 0.9.4 (13 December 2026)
+
+Help ▸ Instructions and Methods and references, the activity bar and traffic log. Windows XP build as in 0.9.3; not yet run on the instruments by LibreSorb itself.
+
+## 0.9.2 (12 December 2026)
+
+- **Checked against a real run.** A three-port nitrogen analysis on the TriStar (11 December 2026), recorded
+  while the manufacturer's software ran it: LibreSorb builds the same analysis conditions byte for byte from the
+  sample files, and for the sample checked its results (single point, BET, Langmuir, t-plot, BJH) match the
+  manufacturer's report to every printed digit (the t-plot micropore area is left out when the micropore volume is negative). P0 measured in the P0 tube is now read from the instrument, as the manufacturer's software does.
+
+## 0.8.2 (7 December 2026)
+
+- **Control of the real instruments.** Connected (*Connect* at the top left; LibreSorb finds the
+  instruments on the serial ports by itself), the program reads the analyser's and the degasser's status and, with *Control* ticked, starts, skips,
+  pauses and stops runs with the commands the manufacturer's software was recorded sending (resume on the TriStar
+  is inferred, not yet recorded). Untick *Control* to only watch: the commands then go to the traffic log, not to
+  the instrument.
+
+- **Run panel:** the steps of the run (✓ done, ▶ now), a countdown for timed waits, and Skip wait, Pause,
+  Finish now and Stop. *Finish now* ends the isotherm with the points measured so far and finishes the run as
+  usual; the sample counts as complete. On the real TriStar it is off until the manufacturer's software has been
+  recorded doing the same (use Stop; the points are kept).
+
+- **Exclude points:** on the Isotherm tab, click a point to leave it out of every calculation; click it
+  again to put it back. The point stays in the data (marked in the CSV) and the choice is in the sample's log.
+
+## 0.8.0 (6 December 2026)
+
+- **Shadow mode:** on the real instruments, Start, Skip and Stop build the command LibreSorb would send
+  and write it to the traffic log, without sending it. `LibreSorbCLI shadow compare` checks LibreSorb's commands
+  byte for byte against a recording of the manufacturer's software (see `protocols/`).
+
+## 0.7.1 (5 December 2026)
+
+- **Serial connections recover by themselves:** a port that is missing or busy at start, a pulled cable or
+  USB adapter (found again under a new name by its serial number), an instrument that restarts or stops answering,
+  and corrupted frames: the program reopens the port and resets the link, retrying without end. Commands, answers and every change
+  of status are logged to `logs/traffic/` (unchanged status polls are left out but for a sample every 10 s during a run and
+  every minute otherwise: about 2 MB a day; 300 MB at most, the oldest files go first). Tested against simulated instruments on a virtual cable.
+
+## 0.7.0 (5 December 2026)
+
+- **Comparing samples:** Ctrl-click up to 8 samples in Results to overlay their isotherms, t-plots, αs
+  plots, BJH and NLDFT distributions and f-ratios, with one line per sample in the table. **f-ratio:** the isotherm
+  divided by a non-porous reference's. **Heat of adsorption:** the isosteric heat (Clausius–Clapeyron) from isotherms
+  of one sample at two or more temperatures. **File ▸ Import a folder of sample files** reads a whole archive of
+  .SMP files (subfolders included) and skips those already imported, so old analyses can be recalculated with
+  every method here.
+
+## 0.6.0 (5 December 2026)
+
+- **Material:** optional, on the degas and analysis forms and in Results ▸ NLDFT: carbon, silica, oxide,
+  zeolite, MOF, clay, iron/Mn oxide, other mineral, cellulose, polymer. It proposes a degas and an analysis method,
+  chooses the NLDFT kernel family, and adds to the assessment what matters for the material (e.g. a degas too hot for
+  polymers, clays or iron oxides; CO2 for carbon ultramicropores; argon for zeolites).
+
+## 0.5.0 (5 December 2026)
+
+- **NLDFT:** pore-size distributions from our own N2 (77 K) kernels: carbon slit pores and silica
+  cylindrical pores, each for the equilibrium and the adsorption branch, with the smoothing chosen by generalised
+  cross-validation (Results ▸ NLDFT; `calc --nldft KERNEL`). By default the kernel is chosen from the isotherm:
+  silica cylinders when there is a hysteresis loop, carbon slits for type I. The kernels recover known distributions
+  from their own isotherms but are not yet compared with published kernels or measured reference materials.
+
+## 0.4.0 (5 December 2026)
+
+- **Standard methods:** the built-in methods: an N2 isotherm table (41 adsorption, 36 desorption points), BET only (11 points), micropores from P/P0 0.0032, and
+  five degas programmes. A method used for the first time is kept in the user's own methods.
+
+- **Example samples:** File ▸ Load example samples adds synthetic isotherms, one per IUPAC type and a
+  low-area fibre, to look around the results and the assessment without an instrument.
+
+## 0.3.0 (4 December 2026)
+
+- **Assessment:** every sample gets a plain reading of its isotherm with advice: the IUPAC 2015 isotherm and
+  hysteresis type and what they indicate; which results suit it and which mean little (e.g. BJH on a non-porous or
+  macroporous sample); the ISO 9277 consistency criteria for the BET range, with the longest range that meets
+  them; a loop that closes at the cavitation limit (P/P0 ≈ 0.42 for N2), whose BJH desorption peak near 4 nm is an
+  artefact; too little surface in the tube for N2; and what to change in the next measurement. On the Isotherm tab
+  and in the PDF, CSV and JSON. The thresholds are heuristics, listed in `engine/README.md`.
+
+- **KJS:** BJH with the Kruk–Jaroniec–Sayari correction (Kelvin radius + t + 0.3 nm, KJS thickness curve)
+  for silicas, on the adsorption branch.
