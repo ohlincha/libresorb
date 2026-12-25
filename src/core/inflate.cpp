@@ -290,11 +290,11 @@ bool inflateStream(const QByteArray &in, const InflateSink &sink, QString *error
 
 namespace {
 quint16 u16(const QByteArray &d, qint64 o) {
-    return quint16(uchar(d[o]) | (uchar(d[o + 1]) << 8));
+    const auto *b = reinterpret_cast<const uchar *>(d.constData()) + o;   // (Qt 5.6 has no operator[] for 64-bit places)
+    return quint16(b[0] | (b[1] << 8));
 }
 quint32 u32(const QByteArray &d, qint64 o) {
-    return quint32(uchar(d[o])) | (quint32(uchar(d[o + 1])) << 8) | (quint32(uchar(d[o + 2])) << 16) |
-           (quint32(uchar(d[o + 3])) << 24);
+    return quint32(u16(d, o)) | (quint32(u16(d, o + 2)) << 16);
 }
 quint64 u64(const QByteArray &d, qint64 o) {
     return quint64(u32(d, o)) | (quint64(u32(d, o + 4)) << 32);
