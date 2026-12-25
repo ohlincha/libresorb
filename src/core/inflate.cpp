@@ -28,6 +28,8 @@ constexpr qint64 kEntryLimit = 128 * 1024 * 1024;
 constexpr qint64 kChunk = 4 * 1024 * 1024;   // streamed output is handed on in pieces of about this size
 constexpr qint64 kArchiveLimit = 256 * 1024 * 1024;
 constexpr quint64 kEntryCount = 4096;
+constexpr qint64 kStreamLimit = 2048LL * 1024 * 1024;   // one streamed entry: more than Excel's million rows need
+constexpr qint64 kStreamTotal = 2 * kStreamLimit;       // and all of them together, also when one is read again
 
 // ---- bit reader (deflate packs bits least-significant first) ----
 struct Bits {
@@ -435,20 +437,25 @@ bool ZipReader::stream(const QString &name, const InflateSink &sink, QString *er
     QByteArray packed;
     const Entry *e = nullptr;
     if (!raw(name, &packed, &e, error)) return false;
+    if (e->size > kStreamLimit) return fail(error, QStringLiteral("%1 exceeds the size limit of 2 GB").arg(name));
     qint64 total = 0;
+    bool over = false;
     quint32 crc = 0;
     const InflateSink counted = [&](const char *d, qint64 n) {
         total += n;
+        handed_ += n;
+        if ((over = handed_ > kStreamTotal)) return false;
         if (total > e->size) return false;   // more than the archive says
         crc = crc32(QByteArray::fromRawData(d, n), crc);
         return sink(d, n);
     };
     QString why;
     if (e->method == 0) {
-        if (!counted(packed.constData(), packed.size())) return fail(error, QStringLiteral("%1: stopped").arg(name));
-    } else if (!inflateStream(packed, counted, &why)) {
+        if (!counted(packed.constData(), packed.size()) && !over) return fail(error, QStringLiteral("%1: stopped").arg(name));
+    } else if (!inflateStream(packed, counted, &why) && !over) {
         return fail(error, QStringLiteral("%1: %2").arg(name, why));
     }
+    if (over) return fail(error, QStringLiteral("the archive exceeds the size limit of 4 GB unpacked"));
     if (total != e->size) return fail(error, QStringLiteral("%1: wrong unpacked size").arg(name));
     if (crc != e->crc) return fail(error, QStringLiteral("%1: CRC check failed").arg(name));
     return true;

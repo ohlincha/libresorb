@@ -32,7 +32,7 @@ public:
         qint64 localOffset = 0;
     };
 
-    void setStreamed(bool on) { streamed_ = on; }   // before open: entries of any size, for stream()
+    void setStreamed(bool on) { streamed_ = on; }   // before open: entries of up to 2 GB, for stream()
     bool open(const QString &path, QString *error);   // reads the whole file
     bool setData(const QByteArray &data, QString *error);
     const QVector<Entry> &entries() const { return entries_; }
@@ -46,6 +46,7 @@ private:
     int find(const QString &name) const;
     bool raw(const QString &name, QByteArray *data, const Entry **entry, QString *error) const;
     bool streamed_ = false;
+    mutable qint64 handed_ = 0;   // unpacked by stream() so far
     QByteArray data_;
     QVector<Entry> entries_;
 };
