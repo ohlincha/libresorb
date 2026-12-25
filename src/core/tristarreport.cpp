@@ -39,6 +39,13 @@ struct Sheet {
     }
     QString text(int r, int c) const { return at(r, c).text.trimmed(); }
     int lastRow() const { return rows.isEmpty() ? -1 : rows.lastKey(); }
+    // the cells there are in rows r0 to r1 and columns c0 to c1 (both ends not included), f(row, column, cell); false: stop.
+    // Never count through rows and columns: one cell far out makes them 17 billion.
+    template <class F> void each(int r0, int r1, int c0, int c1, F f) const {
+        for (auto r = rows.lowerBound(r0); r != rows.constEnd() && r.key() < r1; ++r)
+            for (auto c = r->lowerBound(c0); c != r->constEnd() && c.key() < c1; ++c)
+                if (!f(r.key(), c.key(), *c)) return;
+    }
 };
 
 bool fail(QString* error, const QString& e) {
@@ -107,6 +114,7 @@ bool readXlsx(const QByteArray& data, Sheet* sheet, QString* error) {
             else if (x.isStartElement() && x.name() == QLatin1String("rPh")) x.skipCurrentElement();
             else if (x.isStartElement() && x.name() == QLatin1String("t")) s += x.readElementText();
             else if (x.isEndElement() && x.name() == QLatin1String("si")) strings << s;
+            if (strings.size() > kMaxCells) return fail(error, "the Excel file has too many texts");
         }
         if (x.hasError()) return fail(error, QStringLiteral("the Excel file is damaged (%1)").arg(x.errorString()));
     }
@@ -208,9 +216,12 @@ struct Block {
     int row = -1, col = -1, end = 0;
     bool ok() const { return row >= 0; }
     int find(const QString& label, int from = -1) const {   // the row whose first cell starts so, or -1
-        for (int r = from < 0 ? row + 1 : from; ok() && r <= sh->lastRow(); ++r)
-            if (sh->text(r, col).startsWith(label)) return r;
-        return -1;
+        int found = -1;
+        if (ok()) sh->each(from < 0 ? row + 1 : from, kMaxRow, col, col + 1, [&](int r, int, const Cell& c) {
+            if (c.text.trimmed().startsWith(label)) found = r;
+            return found < 0;
+        });
+        return found;
     }
     QString value(const QString& label) const {
         const int r = find(label);
@@ -220,21 +231,20 @@ struct Block {
 
 QVector<Block> blocks(const Sheet& sh, const QString& title) {
     QVector<Block> v;
-    for (auto r = sh.rows.constBegin(); r != sh.rows.constEnd(); ++r)
+    for (auto r = sh.rows.constBegin(); r != sh.rows.constEnd(); ++r) {
+        int open = int(v.size());   // from here on: no "|" yet
         for (auto c = r->constBegin(); c != r->constEnd(); ++c) {
+            if (c->text == QLatin1String("|"))
+                for (; open < v.size(); ++open) v[open].end = c.key();
             if (c->text.trimmed() != title) continue;
             Block b;
             b.sh = &sh;
             b.row = r.key();
             b.col = c.key();
             b.end = r->lastKey() + 8;
-            for (auto e = c; e != r->constEnd(); ++e)
-                if (e->text == QLatin1String("|")) {
-                    b.end = e.key();
-                    break;
-                }
             v << b;
         }
+    }
     return v;
 }
 
@@ -380,17 +390,17 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
     QSet<QString> pUnits, nUnits;
     static const QRegularExpression pHead(QStringLiteral("(?<!Relative )\\bPressure \\((?!P/Po)([^)]+)\\)")), nHead(QStringLiteral("Quantity Adsorbed \\(([^)]+)\\)"));
     int first = -1;   // the first row of numbers
-    for (int r = t.row + 1; r <= sh.lastRow() && first < 0; ++r)
-        for (int c = t.col; c < t.col + 5; ++c)
-            if (sh.at(r, c).number) first = r;
+    sh.each(t.row + 1, kMaxRow, t.col, t.col + 5, [&](int r, int, const Cell& c) {
+        if (c.number) first = r;
+        return first < 0;
+    });
     if (first < 0) return fail(error, "the isotherm table has no numbers. Expected are P/P₀, pressure and quantity adsorbed with decimal points.");
-    QStringList heads;
-    for (int c = t.col; c < t.end; ++c) {
-        QStringList h;
-        for (int r = t.row + 1; r < first; ++r)
-            if (!sh.text(r, c).isEmpty()) h << sh.text(r, c);
-        heads << h.join(' ');
-    }
+    QMap<int, QString> heads;   // of the columns that have one, counted from the first
+    sh.each(t.row + 1, first, t.col, t.end, [&](int, int c, const Cell& x) {
+        const QString h = x.text.trimmed();
+        if (!h.isEmpty()) heads[c - t.col] += (heads.contains(c - t.col) ? QStringLiteral(" ") : QString()) + h;
+        return true;
+    });
     auto collect = [&](const QString& x) {
         const auto p = pHead.match(x), n = nHead.match(x);
         if (p.hasMatch()) pUnits << p.captured(1);
@@ -479,23 +489,24 @@ bool fromSheet(const Sheet& sh, Sample* out, QString* error) {
 
     // ---- the sample and the conditions, above the table: name, value, name, value
     QHash<QString, QString> about;
-    for (int r = 0; r < t.row; ++r)
-        for (int c = t.col; c + 1 < t.end; ++c) {
-            const QString k = sh.text(r, c);
-            if (k.endsWith(':') && !about.contains(k)) about.insert(k, sh.text(r, c + 1));
-        }
+    sh.each(0, t.row, t.col, t.end - 1, [&](int r, int c, const Cell& x) {
+        const QString k = x.text.trimmed();
+        if (k.endsWith(':') && !about.contains(k)) about.insert(k, sh.text(r, c + 1));
+        return true;
+    });
     s.name = about.value("Sample:");
     s.owner = about.value("Operator:");
     if (!about.value("Submitter:").isEmpty()) s.comment = "Submitter: " + about.value("Submitter:");
     for (int r = 0; r < t.row; ++r) {
         if (!sh.text(r, t.col).startsWith(QLatin1String("TriStar"))) continue;
         s.instrument = sh.text(r, t.col);
-        for (int c = t.col + 1; c < t.end; ++c) {
-            const QString v = sh.text(r, c);
+        sh.each(r, r + 1, t.col + 1, t.end, [&](int, int, const Cell& x) {
+            const QString v = x.text.trimmed();
             if (v.startsWith(QLatin1String("Serial #:"))) s.instrument += " S/N " + v.mid(9).trimmed();
             static const QRegularExpression port(QStringLiteral("\\bPort ([1-3])$"));
             if (const auto m = port.match(v); m.hasMatch()) s.port = m.captured(1).toInt();
-        }
+            return true;
+        });
         break;
     }
     if (const QString m = about.value("Sample Mass:"); !m.isEmpty()) {
