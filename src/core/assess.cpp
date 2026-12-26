@@ -74,7 +74,9 @@ BetCheck betConsistency(const QVector<double>& x, const QVector<double>& n, cons
     const Curve2 iso = sorted(x, n);
     // criterion 2: N(1 − x) rises from the first point up to position kmax
     int kmax = 0;
-    while (kmax + 1 < ord.size() && n[ord[kmax + 1]] * (1 - x[ord[kmax + 1]]) > n[ord[kmax]] * (1 - x[ord[kmax]])) ++kmax;
+    while (kmax + 1 < ord.size() && (x[ord[kmax + 1]] - x[ord[kmax]] < 1e-6 ||   // measured twice at one P/P0
+                                     n[ord[kmax + 1]] * (1 - x[ord[kmax + 1]]) > n[ord[kmax]] * (1 - x[ord[kmax]])))
+        ++kmax;
     out.riseEndX = x[ord[kmax]];
     auto evaluate = [&](const QVector<int>& pos) {   // positions in ord, ascending
         BetRange r;
