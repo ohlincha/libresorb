@@ -22,7 +22,7 @@ constexpr double kN2AdsorbateFactor = 9.53;
 double areaPerCm3Stp(double csa = kN2Csa);   // m² covered by 1 cm³ STP in a monolayer
 
 struct LinFit {
-    double slope = NAN, intercept = NAN, slopeErr = 0, interceptErr = 0, r = NAN;
+    double slope = NAN, intercept = NAN, slopeErr = NAN, interceptErr = NAN, r = NAN;   // errors: from 3 points
     int n = 0;
     bool ok = false;
 };
@@ -32,7 +32,8 @@ struct Bet {
     LinFit fit;
     double area = NAN, areaErr = NAN, c = NAN, vm = NAN;   // m²/g, BET C, monolayer cm³/g STP
     QVector<double> transform;                             // 1/[N(1/x − 1)] = x/((1−x)N)
-    bool ok = false;
+    bool ok = false;                                       // there is a number
+    bool valid = false;                                    // and it is a BET area: C is positive
 };
 Bet bet(const QVector<double>& x, const QVector<double>& n, double csa = kN2Csa);
 
@@ -85,7 +86,8 @@ struct Bjh {
     bool ok = false;
 };
 enum class Branch { Adsorption, Desorption };
-// x, N in the order collected (adsorption: rising; desorption: falling)
+// x, N in the order collected (adsorption: rising; desorption: falling). Points that are not in that order (a step
+// back of more than 0.02 in P/P0, as in a file sorted otherwise) are sorted first.
 Bjh bjh(QVector<double> x, QVector<double> n, Branch branch = Branch::Desorption, Curve curve = Curve::Halsey,
         double dmin = 17.0, double dmax = 3000.0, double a = kN2AdsorbateFactor, double f = 0.0,
         double density = kN2Density, double radiusOffset = 0.0);
@@ -108,7 +110,7 @@ struct Dubinin {
     QVector<double> widthNm, dVdD;   // Astakhov: each point's equivalent width (nm) and dV/dD (cm³/g nm)
     double exponent = 2, capacity = NAN, capacityErr = NAN, volume = NAN, volumeErr = NAN, energy = NAN, area = NAN;
     double modeWidthNm = NAN, meanWidthNm = NAN, maxDvdD = NAN;
-    bool astakhov = false, ok = false;
+    bool astakhov = false, optimised = false, ok = false;   // optimised: the exponent was (needs 3 points)
 };
 Dubinin dubinin(const QVector<double>& x, const QVector<double>& n, bool astakhov = false, double exponent = 2.0,
                 bool optimise = false, double beta = 0.33, double bathK = 77.3, double csa = kN2Csa,

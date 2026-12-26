@@ -41,14 +41,22 @@ LinFit linfit(const QVector<double>& x, const QVector<double>& y) {
 
 Bet bet(const QVector<double>& x, const QVector<double>& n, double csa) {
     Bet b;
-    for (int i = 0; i < x.size(); ++i) b.transform << x[i] / ((1.0 - x[i]) * n[i]);
-    b.fit = linfit(x, b.transform);
+    QVector<double> fx, fy;
+    for (int i = 0; i < x.size() && i < n.size(); ++i) {
+        const bool use = x[i] > 0 && x[i] < 1 && n[i] > 0;   // the transform exists only there
+        b.transform << (use ? x[i] / ((1.0 - x[i]) * n[i]) : NAN);
+        if (use) fx << x[i], fy << b.transform.last();
+    }
+    b.fit = linfit(fx, fy);
     if (!b.fit.ok) return b;
     const double s = b.fit.slope, i = b.fit.intercept;
     if (s + i <= 0) return b;
     b.vm = 1.0 / (s + i);
     b.area = areaPerCm3Stp(csa) * b.vm;
     b.c = i != 0 ? (s + i) / i : INFINITY;
+    b.valid = i > 0;   // C positive and finite
+    // without the covariance of slope and intercept, as the instruments' reports do. The covariance would be right for
+    // a scatter that is the same everywhere on the line; for a scatter in proportion to N it makes the error 20 % too small.
     b.areaErr = b.area * std::sqrt(b.fit.slopeErr * b.fit.slopeErr + b.fit.interceptErr * b.fit.interceptErr) / (s + i);
     b.ok = true;
     return b;
@@ -201,6 +209,18 @@ void selectDecreasing(const QVector<double>& x, const QVector<double>& n, bool p
 }
 }  // namespace
 
+// Points that are not in the order collected, sorted by falling P/P0 (equal P/P0: the order given). The instrument's
+// own small steps back stay as they are: the point rules above are made for them.
+static void sortFalling(QVector<double>* x, QVector<double>* n) {
+    bool ordered = true;
+    for (int i = 1; i < x->size(); ++i) ordered = ordered && !((*x)[i] > (*x)[i - 1] + 0.02);
+    if (ordered) return;
+    QVector<QPair<double, double>> p;
+    for (int i = 0; i < x->size(); ++i) p << qMakePair((*x)[i], (*n)[i]);
+    std::stable_sort(p.begin(), p.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (int i = 0; i < p.size(); ++i) (*x)[i] = p[i].first, (*n)[i] = p[i].second;
+}
+
 Bjh bjh(QVector<double> x, QVector<double> n, Branch branch, Curve curve, double dmin, double dmax, double a, double f,
         double density, double radiusOffset) {
     Bjh res;
@@ -210,6 +230,8 @@ Bjh bjh(QVector<double> x, QVector<double> n, Branch branch, Curve curve, double
     } else {
         f = 0.0;
     }
+    if (x.size() != n.size()) return res;
+    sortFalling(&x, &n);
     QVector<double> pr, va;
     selectDecreasing(x, n, branch == Branch::Adsorption, &pr, &va);
     if (pr.size() < 2) return res;
@@ -310,13 +332,14 @@ Dubinin dubinin(const QVector<double>& x, const QVector<double>& n, bool astakho
             d.lv << std::log10(n[i]);
         }
     if (d.x.size() < 2) return d;
+    d.optimised = astakhov && optimise && d.x.size() > 2;   // a line through two points fits with every exponent
     auto fit = [&](double e) {
         QVector<double> a;
         for (double v : lp1) a << std::pow(v, e);
         return linfit(a, d.lv);
     };
     double e = astakhov ? exponent : 2.0;
-    if (astakhov && optimise) {
+    if (d.optimised) {
         auto err = [&](double v) { return fit(v).interceptErr; };
         const double lo = 1.0, hi = 6.0;
         int best = 0;
@@ -403,9 +426,19 @@ Mp mpMethod(const QVector<double>& x, const QVector<double>& n, Curve curve, dou
     for (int i = 0; i < x.size() && i < n.size(); ++i)
         if (x[i] > 0 && x[i] < 1) pts << qMakePair(thickness(curve, x[i]), n[i]);
     std::sort(pts.begin(), pts.end());
-    if (pts.size() < 2) return r;
+    // points measured at the same P/P0 count once, with their mean: the slope between them has no meaning
     QVector<double> t, v;
-    for (const auto& p : pts) t << p.first, v << p.second;
+    int same = 0;
+    for (const auto& p : pts) {
+        if (!t.isEmpty() && p.first - t.last() < 1e-3) {   // Å
+            v.last() += (p.second - v.last()) / ++same;
+            continue;
+        }
+        t << p.first;
+        v << p.second;
+        same = 1;
+    }
+    if (t.size() < 2) return r;
     QVector<double> grid{t.first()};
     while (grid.last() + step <= t.last() + 1e-9) grid << grid.last() + step;
     const QVector<double> vs = akima(t, v, grid);
