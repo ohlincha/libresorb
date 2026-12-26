@@ -118,6 +118,94 @@ private slots:
         QVERIFY(near(calc::akima({0, 1, 2, 3, 4}, {1, 3, 5, 7, 9}, {2.5})[0], 6.0));
     }
 
+    static Sample isotherm(const QVector<double>& x, const QVector<double>& n) {
+        Sample s;
+        s.massBefore = 0.2;
+        for (int i = 0; i < x.size(); ++i) {
+            Point p;
+            p.x = x[i];
+            p.p = x[i] * 760;
+            p.n = n[i];
+            s.points << p;
+        }
+        return s;
+    }
+    static bool warns(const Report& r, const QString& text) {
+        for (const Report::Advice& a : r.assessment)
+            if (a.warn && a.text.contains(text)) return true;
+        return false;
+    }
+
+    void betNotValidIsSaid() {
+        const QVector<double> x{0.05, 0.10, 0.15, 0.20, 0.25, 0.30};
+        const Sample s = isotherm(x, {100, 101, 101.5, 101.8, 102, 102.1});
+        const Report r = computeReport(s);
+        QVERIFY(r.bet.c < 0 && !r.bet.valid);
+        QVERIFY(r.betFault().contains("not valid"));
+        QVERIFY(warns(r, "BET area not valid"));
+        QVERIFY(std::isnan(r.tplot.microporeArea));
+        QCOMPARE(reportJson(s, r)["bet"].toObject()["valid"].toBool(), false);
+        QVERIFY(reportCsv(s, r).contains("BET surface area note"));
+        // a point without adsorption does not turn the area into nan
+        const Report z = computeReport(isotherm(x, {0, 0.20, 0.22, 0.24, 0.26, 0.28}));
+        QVERIFY(z.bet.valid && std::isfinite(z.bet.area));
+        QCOMPARE(z.betIdx.size(), 5);
+        // one point in the range: said, too
+        QVERIFY(computeReport(isotherm({0.1, 0.5}, {10, 12})).betFault().contains("fewer than 2"));
+    }
+
+    void twoPointsHaveNoError() {
+        const Bet b = bet({0.1, 0.2}, {12, 14});
+        QVERIFY(b.valid && std::isnan(b.areaErr));
+        const calc::Dubinin d = calc::dubinin({0.01, 0.05}, {65, 70}, true, 2.0, true);
+        QVERIFY(d.ok && !d.optimised && std::isnan(d.volumeErr));
+        QCOMPARE(d.exponent, 2.0);
+    }
+
+    void samePressureTwice() {
+        QVector<double> x, n;
+        for (int k = 0; k < 14; ++k) {
+            x << 0.02 + 0.03 * k;
+            n << 60 + 8 * thickness(Curve::HarkinsJura, x.last());
+        }
+        const Report a = computeReport(isotherm(x, n));
+        for (int k : {9, 4}) x.insert(k, x[k]), n.insert(k, n[k]);
+        const Report b = computeReport(isotherm(x, n));
+        QVERIFY(a.mp.cumVolume > 0.01);
+        QVERIFY(std::abs(b.mp.cumVolume - a.mp.cumVolume) < 1e-9);
+        QVERIFY(std::abs(b.betCheck.riseEndX - a.betCheck.riseEndX) < 1e-12);
+    }
+
+    void bjhSortsAFileInAnotherOrder() {
+        const QVector<double> x{0.99, 0.90, 0.80, 0.70, 0.60, 0.50, 0.40, 0.30, 0.20, 0.10};
+        const QVector<double> n{300, 299, 298, 120, 115, 110, 105, 100, 95, 90};
+        const Bjh a = bjh(x, n);
+        QVector<double> rx, rn;
+        for (int k : {3, 9, 0, 5, 1, 7, 2, 8, 6, 4}) rx << x[k], rn << n[k];
+        QCOMPARE(bjh(rx, rn).cumVolume, a.cumVolume);
+        QCOMPARE(bjh(rx, rn, Branch::Adsorption).cumVolume, bjh(QVector<double>(x.rbegin(), x.rend()), QVector<double>(n.rbegin(), n.rend()), Branch::Adsorption).cumVolume);
+    }
+
+    void onlyNitrogenHasThicknessCurves() {
+        QVector<double> x, n;
+        for (int i = 0; i < 16; ++i) {
+            x << 0.02 + 0.06 * i;
+            n << 8 * thickness(Curve::HarkinsJura, x.last());
+        }
+        Sample s = isotherm(x, n);
+        s.report.bjhBranch = "adsorption";
+        QVERIFY(computeReport(s).tplot.ok && computeReport(s).bjh.ok && computeReport(s).onlyN2.isEmpty());
+        for (const auto& [gas, bath] : {std::pair<const char*, double>{"Ar", 87.3}, {"Kr", 77.3}, {"CO2", 273.15}, {"N2", 87.3}}) {
+            s.method.gas.formula = gas;
+            s.method.gas.bathK = bath;
+            const Report r = computeReport(s);
+            QVERIFY2(r.bet.valid && !r.tplot.ok && !r.bjh.ok && !r.mp.ok && !r.alphaS.ok, gas);
+            QVERIFY(r.onlyN2.contains("77 K"));
+            QCOMPARE(computeNldft(s, r).error, r.onlyN2);
+            QVERIFY(reportJson(s, r).contains("pore_sizes_note"));
+        }
+    }
+
     void reportFromSample() {
         Sample s;
         s.name = "synthetic";

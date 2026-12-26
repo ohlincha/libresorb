@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 0.9.22 (26 December 2026)
+
+Results that could be wrong without a word are now right, or say so. Isotherms measured with nitrogen at 77 K, in order and with a positive BET C, give the same numbers as before.
+
+- Other gases than nitrogen at 77 K: no t-plot, αs, MP, BJH or NLDFT result, with the reason. They were calculated with the curves and kernels for nitrogen.
+- BET C not positive: the area says "not valid", and the assessment gives the range to use. Points with N ≤ 0 are left out of the BET and Langmuir fits; one of them could make the area "nan".
+- A BET or Dubinin line through two points: "no error estimate" instead of ± 0. The Dubinin–Astakhov exponent is optimised from three points on.
+- A P/P₀ measured twice no longer spoils the MP result, nor the search for the ISO 9277 range.
+- BJH: points that a file lists in another order than measured are sorted first.
+- Help ▸ Methods and references: which points and intervals BJH uses, what the ± of the BET area means.
+
 ## 0.9.21 (26 December 2026)
 
 - `LibreSorbCLI --remote COMMAND` drives the open window: pages, settings, analyses, exports, menus, dialogs, pictures. `--remote help` lists the commands; answers are JSON.

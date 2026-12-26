@@ -88,7 +88,10 @@ General
 1. **Which points.** Every calculation takes the points it is given. The checker passes the points that carry
    the calculation-assignment code in the .SMP (BET g, Langmuir h, t-plot i, BJH adsorption j, BJH
    desorption k, total pore volume d). These are the points listed in the vendor's report tables.
-2. **Fit errors** are ordinary standard errors (n − 2 degrees of freedom); SA errors follow C-9/C-10.
+2. **Fit errors** are ordinary standard errors (n − 2 degrees of freedom); SA errors follow C-9/C-10, without
+   the covariance of slope and intercept. In 2000 calculated isotherms with a scatter of 0.5 % of N (6 points, C = 100)
+   the area scatters by 0.97, this formula gives 0.96, the one with the covariance 0.78 m²/g. The latter is right only when
+   the scatter is the same everywhere on the BET line (1.29; 1.49 and 1.21). Two points: no error (NAN).
 
 BET / Langmuir / single point
 3. **Langmuir uses absolute pressure.** The manual (C-9) writes L = Prel/N, but the reports fit P/Q (mmHg·g/cm³)

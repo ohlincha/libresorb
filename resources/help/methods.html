@@ -18,7 +18,9 @@ is not a pore size [1]. The adsorption branch, or NLDFT with an adsorption-branc
 <p>The Brunauer–Emmett–Teller equation [6] fitted to x/((1 − x)N) against x. Gives the monolayer capacity, the C
 constant and the surface area. Default range x = 0.05–0.30; for microporous solids use the range the assessment
 proposes (consistency criteria [3, 4], ISO 9277 [4]). A negative C, or a range that fails the criteria, means the
-area is not a BET area. <b>Single-point BET</b>: the same with the line through the origin, at the point nearest
+area is not a BET area; with C at or below zero the result says "not valid". The ± is the standard error from the scatter of
+the points about the line, formed as in the instruments' reports. It does not include the error of the BET model itself,
+which can be several per cent. Two points give no ±. Points with N ≤ 0 are left out. <b>Single-point BET</b>: the same with the line through the origin, at the point nearest
 x = 0.3 [4]. It assumes a large C (a negligible intercept) and underestimates the area when C is small.</p>
 
 <h3>Langmuir surface area</h3>
@@ -33,6 +35,9 @@ the external (non-micropore) area, the intercept the micropore volume; the micro
 Thickness curves: Harkins–Jura [10, 11] (default, range 3.5–5.0 Å), Halsey [12], Broekhoff–de Boer [13] and the
 carbon-black STSA curve [14, 15]. Choose the curve that matches the material: STSA for carbons, Harkins–Jura or
 Halsey for oxides.</p>
+<p>The thickness curves, the Kelvin factor and the NLDFT kernels are for nitrogen at 77 K. For other gases (argon, krypton,
+carbon dioxide) LibreSorb gives no t-plot, αs, MP, BJH or NLDFT result; BET, Langmuir and Dubinin are calculated with the
+constants of the gas in the analysis method.</p>
 
 <h3>αs plot</h3>
 <p>Sing's αs is the amount adsorbed on a non-porous reference divided by its amount at x = 0.4 [16, 17], so no film
@@ -51,6 +56,11 @@ includes interparticle condensation.</p>
 equation [20] for the core and a thickness curve for the film left on the walls (default Halsey). Mesopores only,
 about 2–50 nm. The method underestimates widths below about 10 nm [1]. On the desorption branch, a peak near 4 nm
 that follows a step at x ≈ 0.42 is an artefact (see Assessment); use the adsorption branch or NLDFT then.</p>
+<p>Points and intervals follow the classic instrument reports, so that the numbers can be compared with them. Desorption: a
+point counts if P/P₀ and N are both below the last point used. Adsorption, read from high to low pressure: a point counts if
+both are below the point just before it, used or not. An interval in which no pores empty (a plateau) is not a row of its
+own: the next row begins at the last limit, so its diameter range is wide and its dV/dD and dV/dlog(D) are too low. Its mean
+diameter, pore volume and pore area are not affected: use these for a narrow pore size below a long plateau.</p>
 
 <h3>KJS</h3>
 <p>Kruk–Jaroniec–Sayari [21]: BJH on the adsorption branch with a Kelvin equation corrected for cylindrical silica
@@ -68,7 +78,7 @@ their Astakhov values differ.</p>
 <h3>MP method</h3>
 <p>Mikhail–Brunauer–Bodor [26]: the micropore-size distribution from the changes of slope of the t-plot (the
 amounts interpolated by Akima's spline [27], every 0.2 Å of t). Each step's area and volume belong to the pores
-that fill at that thickness. A rough method: use it to compare similar samples, not for absolute widths.</p>
+that fill at that thickness. A rough method: use it to compare similar samples, not for absolute widths. Points measured twice at the same x count once, with their mean.</p>
 
 <h3>NLDFT pore-size distribution</h3>
 <p>The isotherm as a sum of model isotherms for pores of each width (the kernel), with smoothing chosen by
