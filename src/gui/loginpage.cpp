@@ -147,7 +147,7 @@ void LoginPage::reload(const QString& dataRoot, const QString& instrument) {
     } else {
         const UsageRow& r = rows.last();
         lastSlug = r.slug;
-        m_last->setText(QStringLiteral("%1 · last used by <b style='color:%2'>%3</b>, %4")
+        m_last->setText(QStringLiteral("%1. Last user: <b style='color:%2'>%3</b>, %4")
                             .arg(instrument.toHtmlEscaped(), th.text.name(), r.user.toHtmlEscaped(), when(r.start, r.end)));
         QStringList q;
         for (const QString& p : r.problems) q << "“" + p.toHtmlEscaped() + "”";
@@ -248,7 +248,7 @@ void LoginPage::newUser() {
             QDialog q(&d);
             q.setWindowTitle("Is this you?");
             auto* qv = new QVBoxLayout(&q);
-            auto* t = new QLabel("These names are already in the list. Is one of them you?");
+            auto* t = new QLabel("Similar names in the list. Is one of them you?");
             t->setWordWrap(true);
             qv->addWidget(t);
             auto* list = new QListWidget;
@@ -312,10 +312,10 @@ void LoginPage::adminLogin() {
         auto* t = new QLabel("Set the administrator password.");
         t->setWordWrap(true);
         v->addWidget(t);
-        f->addRow("New password", pw);
-        f->addRow("Repeat", pw2);
+        f->addRow("New administrator password", pw);
+        f->addRow("Repeat the password", pw2);
     } else {
-        f->addRow("Password", pw);
+        f->addRow("Administrator password", pw);
     }
     v->addLayout(f);
     auto* err = new QLabel;
@@ -328,10 +328,10 @@ void LoginPage::adminLogin() {
     connect(bb, &QDialogButtonBox::accepted, &d, [&] {
         QString e;
         if (first) {
-            if (pw->text() != pw2->text()) e = "The passwords differ.";
+            if (pw->text() != pw2->text()) e = "Passwords differ. Type both again.";
             else if (!admin::setPassword(m_root, pw->text(), &e)) {}
         } else if (!admin::checkPassword(m_root, pw->text())) {
-            e = "Wrong password.";
+            e = "Wrong password. Type it again.";
             pw->selectAll();
         }
         if (!e.isEmpty()) {

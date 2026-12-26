@@ -66,7 +66,7 @@ QVector<Spec> specsFor(quint16 op, const QByteArray& theirs) {
     switch (op) {
     case 0x08: for (int k = 0; k < 3; ++k) v << Spec{k, 'b', QStringLiteral("port %1 state").arg(k + 1)}; break;
     case 0x0A: for (int k = 0; k < 3; ++k) v << Spec{4 * k, 'f', QStringLiteral("mass port %1 (g)").arg(k + 1)}; break;
-    case 0x0B: v << Spec{0, 'b', "port index"} << Spec{1, 'f', "warm free space (cm³)"} << Spec{5, 'f', "cold free space (cm³)"}; break;
+    case 0x0B: v << Spec{0, 'b', "port index"} << Spec{1, 'f', "warm free space (cm³ STP at 760 mmHg)"} << Spec{5, 'f', "cold free space (cm³ STP at 760 mmHg)"}; break;
     case 0x0C: v << Spec{0, 'b', "port index"} << Spec{1, 'f', "bath temperature (K)"} << Spec{5, 'f', "non-ideality (1/mmHg)"}; break;
     case 0x0D: v << Spec{0, 'b', "port index"} << Spec{1, 'f', "P0 (mmHg)"}; break;
     case 0x11:

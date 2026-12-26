@@ -27,6 +27,8 @@
 #include "core/session.h"
 #include "core/smp.h"
 
+#include "gui/remoteclient.h"
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
@@ -235,6 +237,7 @@ int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName("LibreSorb");
     QCoreApplication::setApplicationVersion(LIBRESORB_VERSION);
+    if (QCoreApplication::arguments().value(1) == "--remote") return sorbRemote(QCoreApplication::arguments().mid(2));
     const QStringList a = app.arguments().mid(1);
     const QString cmd = a.value(0);
     if (cmd == "shadow") return shadow(a);
@@ -307,7 +310,8 @@ int main(int argc, char** argv) {
                "       LibreSorbCLI shadow build --smp FILE.SMP [--smp …] [--port 1-3 …] [--mass G] [--out MSG.bin]\n"
                "       LibreSorbCLI shadow compare --smp FILE.SMP [--smp …] (--script MSG.bin | --recording SESSION) [--dir out] [--all]\n"
                "       LibreSorbCLI shadow degas --stages \"60 10 150; 120 5 45\" --station 1-6\n"
-               "       LibreSorbCLI version\n",
+               "       LibreSorbCLI version\n"
+               "       LibreSorbCLI --remote COMMAND   (drives the open window; --remote help lists the commands)\n",
                stderr);
     return 2;
 }

@@ -77,23 +77,44 @@ bool isSmartPrep(QSerialPort& p, int timeoutMs) {
 
 }  // namespace
 
+QStringList serialPorts() {
+    QStringList names;
+    if (qEnvironmentVariableIsSet("LIBRESORB_PORTS")) {
+        for (const QString& n : QString::fromLocal8Bit(qgetenv("LIBRESORB_PORTS")).split(';'))
+            if (!n.isEmpty()) names << n;
+        return names;
+    }
+    for (const QSerialPortInfo& i : QSerialPortInfo::availablePorts()) {
+        // RS-232 only (built-in ports and USB-RS232 adapters): not USB CDC devices (ttyACM, usbmodem: boards,
+        // modems) nor Bluetooth ports, which can hang on opening
+        const QString n = i.portName();
+        if (n.contains("Bluetooth", Qt::CaseInsensitive) || i.description().contains("Bluetooth", Qt::CaseInsensitive) ||
+            n.startsWith("ttyACM") || n.contains("usbmodem"))
+            continue;
+        names << n;
+    }
+    return names;
+}
+
+QString portIdentity(const QString& name) {
+    const QSerialPortInfo i(name);
+    if (!i.hasVendorIdentifier() || !i.hasProductIdentifier()) return {};
+    return QStringLiteral("%1:%2:%3").arg(i.vendorIdentifier(), 4, 16, QChar('0')).arg(i.productIdentifier(), 4, 16, QChar('0')).arg(i.serialNumber());
+}
+
 FoundPorts findInstrumentPorts(const QStringList& candidates, int timeoutMs) {
     FoundPorts r;
-    QStringList names = candidates;
-    if (names.isEmpty())
-        for (const QSerialPortInfo& i : QSerialPortInfo::availablePorts()) {
-            // RS-232 only (built-in ports and USB-RS232 adapters): not USB CDC devices (ttyACM, usbmodem: boards,
-            // modems) nor Bluetooth ports, which can hang on opening
-            const QString n = i.portName();
-            if (n.contains("Bluetooth", Qt::CaseInsensitive) || i.description().contains("Bluetooth", Qt::CaseInsensitive) ||
-                n.startsWith("ttyACM") || n.contains("usbmodem"))
-                continue;
-            names << n;
-        }
+    const QStringList names = candidates.isEmpty() ? serialPorts() : candidates;
     for (const QString& n : names) {
-        if (!r.tristar.isEmpty() && !r.smartprep.isEmpty()) break;
+        if (!r.tristar.isEmpty() && !r.smartprep.isEmpty()) {
+            r.answers << n + ": not asked";
+            continue;
+        }
         QSerialPort p;
-        if (!openPort(p, n)) continue;   // in use or gone
+        if (!openPort(p, n)) {   // in use or gone
+            r.answers << n + ": not asked, in use by another program or gone";
+            continue;
+        }
         r.checked << n;
         if (r.tristar.isEmpty() && isTriStar(p, timeoutMs)) r.tristar = n;
         else if (r.smartprep.isEmpty()) {
@@ -101,6 +122,7 @@ FoundPorts findInstrumentPorts(const QStringList& candidates, int timeoutMs) {
             if (isSmartPrep(p, timeoutMs)) r.smartprep = n;
         }
         p.close();
+        r.answers << n + (r.tristar == n ? ": TriStar 3000" : r.smartprep == n ? ": SmartPrep" : ": no answer from a TriStar 3000 or SmartPrep");
     }
     return r;
 }

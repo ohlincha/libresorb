@@ -7,7 +7,7 @@
 namespace sorb {
 
 // The assessment: plain statements a scientist would make about the measurement, each with what to do.
-// Thresholds: kMinTubeArea (N2 BET below about 1 m² in the tube is unreliable), 3 % for "the BET area stands".
+// Thresholds: kMinTubeArea (N₂ BET below about 1 m² in the tube is unreliable), 3 % for "the BET area stands".
 static constexpr double kMinTubeArea = 1.0;   // m²
 
 static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
@@ -26,15 +26,12 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
     double nmin = 0, nmax = 0;
     for (double v : r.adsN) nmin = std::min(nmin, v), nmax = std::max(nmax, v);
     if (!r.adsN.isEmpty() && (nmin < -0.01 || nmax <= 0)) {
-        warn(QStringLiteral("Negative quantities adsorbed (down to %1 cm³/g STP): the free space does not fit the tube "
-                            "(e.g. measured with another tube or filler rod), the system leaks, or there is almost no "
-                            "sample surface. These results are not usable; check the free space and the seals, and "
-                            "repeat.").arg(f(nmin, 3)));
+        warn(QStringLiteral("Quantity adsorbed negative (down to %1 cm³ STP per g): results not usable. Check the free space and the seals, then repeat the analysis.").arg(f(nmin, 3)));
         return out;
     }
     // 1. what the isotherm is
     if (t.isEmpty()) {
-        warn(k.notes.value(0) + " Measure up to P/P₀ 0.99 for a full assessment.");
+        warn(k.notes.value(0) + " Measure up to P/P₀ 0.99.");
     } else {
         info(k.summary() + ". " + k.reading);
     }
@@ -49,118 +46,100 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
                             : m.id == "clay"      ? QStringLiteral("clays lose interlayer and structural water")
                             : m.id == "cellulose" ? QStringLiteral("cellulose and lignin begin to change")
                                                   : QStringLiteral("ferrihydrite and goethite transform");
-        warn(QStringLiteral("Degassed at %1 °C, but %2 above about %3 °C: the surface measured may not be the sample's. "
-                            "Next time degas at a lower temperature for longer.")
+        warn(QStringLiteral("Degassed at %1 °C, but %2 above about %3 °C: BET area may be wrong. Degas below %3 °C, for longer.")
                  .arg(f(degasMax, 0), why, f(m.maxDegasC, 0)));
     }
     if (std::isfinite(degasMax) && m.minDegasC > 0 && degasMax < m.minDegasC)
-        warn(QStringLiteral("Degassed at %1 °C: zeolites hold water up to about 300 °C, so the micropore volume and area "
-                            "are probably low. Degas at 300–350 °C.").arg(f(degasMax, 0)));
+        warn(QStringLiteral("Degassed at %1 °C, zeolites hold water up to about 300 °C: micropore volume and BET area probably too low. Degas at 300 to 350 °C.").arg(f(degasMax, 0)));
     if (m.id == "carbon" && micro)
-        info("Carbons: N₂ at 77 K fills pores below about 0.7 nm too slowly to measure; CO₂ at 273 K measures them.");
+        info("Carbon: pores below about 0.7 nm are not measured with N₂ at 77 K. Measure them with CO₂ at 273 K.");
     else if (m.id == "zeolite")
-        info("Zeolites: N₂ interacts with the cations and diffuses slowly at 77 K; argon at 87 K gives more reliable "
-             "micropore sizes. There is no zeolite NLDFT kernel here: the NLDFT sizes are indicative.");
+        info("Zeolite: NLDFT pore widths are approximate (no zeolite kernel). Measure with argon at 87 K for micropore widths.");
     else if (m.id == "mof")
-        info("Frameworks: the area depends on the activation (solvent exchange, temperature); report it with the result. "
-             "There is no framework NLDFT kernel here: use the micropore volume rather than NLDFT sizes.");
+        info("MOF: NLDFT pore widths are approximate (no MOF kernel); use the micropore volume. Report the activation with the BET area.");
     else if (m.id == "clay")
-        info("Clays: the platelets give slit-shaped pores between them (an H3 loop); BJH and the cylindrical kernel give "
-             "indicative sizes only. Interlayer space is not reached by N2.");
+        info("Clay: BJH and NLDFT pore sizes are approximate (slit-shaped pores). The BET area does not include the interlayer space.");
     else if (m.id == "cellulose")
-        info("Cellulose: the area depends on how the sample was dried (air-dried fibres collapse; solvent exchange or "
-             "freeze-drying keep the surface); report the drying with the result.");
+        info("Cellulose: the BET area depends on the drying. Report the drying method with the BET area.");
     else if (m.id == "polymer" && r.closure.open)
-        info("Polymers can swell in N2: an open loop down to low pressure is then a property of the sample.");
+        info("Polymer: the open loop may be swelling of the sample in N₂.");
     // 2. surface in the tube
     const double mass = s.mass();
     if (r.bet.ok && mass > 0 && r.bet.area > 0) {
         const double tube = mass * r.bet.area;
         if (tube < kMinTubeArea)
-            warn(QStringLiteral("Only %1 m² of surface in the tube (%2 g × %3 m²/g): too little for a reliable N₂ "
-                                "measurement, which needs about %4 m² or more. Next time use at least %5 g, or measure "
-                                "with krypton.")
+            warn(QStringLiteral("Only %1 m² of sample surface in the tube (%2 g × %3 m²/g), at least %4 m² needed: BET area not reliable. Use at least %5 g, or measure with krypton.")
                      .arg(f(tube, 2), f(mass, 4), f(r.bet.area, 2), f(kMinTubeArea, 0),
                           f(std::ceil(kMinTubeArea / r.bet.area * 10.0) / 10.0, 1)));
         else
-            info(QStringLiteral("%1 m² of surface in the tube: enough for N2.").arg(f(tube, 1)));
+            info(QStringLiteral("%1 m² of sample surface in the tube: enough for N₂.").arg(f(tube, 1)));
     }
     // 3. the BET area
     if (r.bet.ok) {
         const calc::BetCheck& b = r.betCheck;
         if (r.bet.c <= 0) {
-            warn("BET C is negative: the BET range lies where micropores fill. Use the ISO 9277 range.");
+            warn("BET C negative: BET area not valid. Use the ISO 9277 range.");
         } else if (b.current.ok()) {
-            info(QStringLiteral("BET area %1 m²/g: the range meets the ISO 9277 consistency criteria.").arg(f(r.bet.area, 2)));
+            info(QStringLiteral("BET area %1 m²/g: BET range meets the ISO 9277 criteria.").arg(f(r.bet.area, 2)));
         } else if (b.best >= 0) {
             const calc::BetRange& g = b.valid[b.best];
             const double d = (g.area - r.bet.area) / r.bet.area;
-            QString why = "criterion " + b.current.failed();
+            QString why = (b.current.failed().contains(',') ? "criteria " : "criterion ") + b.current.failed();
             if (!b.current.c2) why += QStringLiteral(" (N(1 − P/P₀) rises only up to P/P₀ %1)").arg(f(b.riseEndX, 3));
             if (std::abs(d) <= 0.03)
-                info(QStringLiteral("BET area %1 m²/g. The range misses ISO 9277 %2, but ranges that meet the criteria give "
-                                    "%3 m²/g (%4 %): the area stands.")
+                info(QStringLiteral("BET area %1 m²/g is usable: BET range misses ISO 9277 %2, but a range that meets them gives %3 m²/g (%4 %).")
                          .arg(f(r.bet.area, 2), why, f(g.area, 2), QString::asprintf("%+.1f", 100 * d)));
             else
-                warn(QStringLiteral("The BET range misses ISO 9277 %1. Use P/P₀ %2–%3 (Use ISO 9277 range on the BET tab): "
-                                    "%4 m²/g instead of %5 m²/g.")
+                warn(QStringLiteral("BET range misses ISO 9277 %1. Use P/P₀ %2 to %3 (BET tab, Use ISO 9277 range): BET area %4 m²/g instead of %5 m²/g.")
                          .arg(why, f(g.lo, 3), f(g.hi, 3), f(g.area, 2), f(r.bet.area, 2)));
         } else {
-            warn("No BET range meets the ISO 9277 criteria: treat the BET area as approximate.");
+            warn("No BET range meets the ISO 9277 criteria. Report the BET area as approximate.");
         }
         if (r.bet.fit.n < 4)
-            warn(QStringLiteral("Only %1 points in the BET range: add points between P/P₀ 0.05 and 0.3.").arg(r.bet.fit.n));
+            warn(QStringLiteral("Only %1 points in the BET range. Measure more points between P/P₀ 0.05 and 0.3.").arg(r.bet.fit.n));
         if (r.bet.c > 0 && r.bet.c < 2)
-            warn("BET C below 2: weak interaction, the BET area is not reliable.");
+            warn("BET C below 2: BET area not reliable. Do not report it.");
     }
     // 4. micropores
     if (r.tplot.ok) {
         if (r.tplot.microporeVolume <= 0.0005)
-            info(QStringLiteral("No micropores: the t-plot micropore volume is %1 cm³/g (zero within error).")
+            info(QStringLiteral("No micropores: t-plot micropore volume %1 cm³/g, zero within the error.")
                      .arg(f(r.tplot.microporeVolume, 5)));
         else
             info(QStringLiteral("Micropores: t-plot micropore volume %1 cm³/g.").arg(f(r.tplot.microporeVolume, 4)));
     }
     if (micro && !r.adsX.isEmpty() && *std::min_element(r.adsX.begin(), r.adsX.end()) > 0.01)
-        warn("No points below P/P₀ 0.01: micropore sizes (Dubinin, DFT) need low-pressure points. Next time add "
-             "low-pressure dosing.");
+        warn("No points below P/P₀ 0.01: micropore widths (Dubinin, NLDFT) not reliable. Add low-pressure dosing.");
     // 5. pore sizes: BJH, honestly
     const bool loop = r.closure.hysteresis;
     if (!t.isEmpty()) {
         if ((t == "II" || t == "III") && !loop)
-            warn("BJH means little here: there are no mesopores to measure, so the BJH volume is essentially the total "
-                 "amount adsorbed near saturation, not a pore-size distribution. Wider pores (macropores) need mercury "
-                 "porosimetry or imaging.");
+            warn("No mesopores: do not report BJH pore sizes. Measure macropores with mercury porosimetry or imaging.");
         else if (micro)
-            warn("BJH does not apply to micropores (below 2 nm); use the micropore results (t-plot, αs, Dubinin).");
+            warn("BJH not valid for micropores (below 2 nm). Use the t-plot, αs or Dubinin results.");
         else if (r.closure.forced)
-            warn(QStringLiteral("The loop closes abruptly at P/P₀ %1 (cavitation limit): a BJH desorption peak near 4 nm "
-                                "is an artefact. Use BJH on the adsorption branch.").arg(f(r.closure.closeX, 2)));
+            warn(QStringLiteral("Loop closes abruptly at P/P₀ %1 (cavitation): the BJH desorption peak near 4 nm is not a pore size. Use the BJH adsorption branch.").arg(f(r.closure.closeX, 2)));
         else if (loop && r.closure.closeX > 0.8 && !r.adsN.isEmpty() &&
                  r.closure.maxGap < 0.15 * *std::max_element(r.adsN.begin(), r.adsN.end())) {
             const double x = r.closure.closeX;
             const double d = 2.0 * (calc::kelvinRadius(x, s.method.gas.adsorbateFactor) + calc::thickness(calc::Curve::Halsey, x)) / 10.0;
-            warn(QStringLiteral("A small loop closing at P/P₀ %1: condensation only in wide voids (above about %2 nm, from the "
-                                "Kelvin equation), such as the spaces between particles or fibres. BJH reaches these only at the "
-                                "edge of its range: read it as an indication, not a pore-size distribution.")
+            warn(QStringLiteral("Small loop, closes at P/P₀ %1: only pores wider than about %2 nm, such as voids between particles. Report BJH pore sizes as approximate.")
                      .arg(f(x, 2), f(d, 0)));
         } else if (loop && (k.hysteresis == "H3" || k.hysteresis == "H4"))
-            info(QStringLiteral("Loop %1: condensation between particles or in wide pores. BJH on the adsorption branch "
-                                "gives sizes; treat the desorption branch with care.").arg(k.hysteresis));
+            info(QStringLiteral("Loop %1: condensation between particles or in wide pores. Use the BJH adsorption branch.").arg(k.hysteresis));
         else if (t.startsWith("IV") || loop)
-            info("Mesopores: BJH (or KJS for silicas) gives the pore-size distribution.");
+            info("Mesopores: use BJH for the pore-size distribution (KJS thickness curve for silica).");
         if (!micro && t != "V" && !k.notSuited.isEmpty())
-            info("Not meaningful for this isotherm: " + k.notSuited.join(", ") + ".");
+            info("Not valid for this isotherm: " + k.notSuited.join(", ") + ".");
     }
     // 6. measurement
     if (r.closure.open)
-        warn(QStringLiteral("Desorption stays above adsorption down to P/P₀ %1: the sample swells, or the points were not at "
-                            "equilibrium. Next time use a longer equilibration interval (now %2 s).")
+        warn(QStringLiteral("Loop still open at P/P₀ %1: sample swells, or points not at equilibrium. Use an equilibration interval longer than %2 s.")
                  .arg(f(r.closure.closeX, 2)).arg(s.method.equilS));
     if (r.desX.isEmpty() && !t.isEmpty())
-        info("No desorption branch: the hysteresis is not known. Add desorption points if the pore shape matters.");
+        info("No desorption branch: hysteresis not known. Add desorption points for the pore shape.");
     if (!r.adsX.isEmpty() && *std::max_element(r.adsX.begin(), r.adsX.end()) < 0.95)
-        warn("The isotherm ends below P/P₀ 0.95: the total pore volume and the type are uncertain. Measure up to 0.99.");
+        warn("Isotherm ends below P/P₀ 0.95: total pore volume and isotherm type uncertain. Measure up to P/P₀ 0.99.");
     return out;
 }
 
@@ -178,7 +157,7 @@ QVector<Stated> compareStated(const Sample& s, const Report& r) {
                      near(r.adsX[r.betIdx.first()], b["from"].toDouble(), 1e-6) && near(r.adsX[r.betIdx.last()], b["to"].toDouble(), 1e-6);
     add("bet", "area_m2_g", "BET area", m2, r.bet.ok ? r.bet.area : NAN, bet);
     add("bet", "c", "BET C", {}, r.bet.ok ? r.bet.c : NAN, bet);
-    add("bet", "monolayer_cm3_g", "BET monolayer", QStringLiteral("cm³/g STP"), r.bet.ok ? r.bet.vm : NAN, bet);
+    add("bet", "monolayer_cm3_g", "BET monolayer", QStringLiteral("cm³ STP per g"), r.bet.ok ? r.bet.vm : NAN, bet);
     add("langmuir", "area_m2_g", "Langmuir area", m2, r.langmuir.ok ? r.langmuir.area : NAN, bet);
     const QString curve = t["curve"].toString() == "Harkins and Jura" ? "harkins-jura" : t["curve"].toString().toLower();
     const bool tp = curve == s.report.tCurve && near(s.report.tMin, t["from_A"].toDouble(), 1e-3) && near(s.report.tMax, t["to_A"].toDouble(), 1e-3);
@@ -208,15 +187,14 @@ static void assessStated(const Sample& s, Report* r) {
             differ << QStringLiteral("%1 (report %2, here %3)").arg(v.name).arg(v.stated, 0, 'g', 4).arg(v.ours, 0, 'g', 4);
     }
     if (!differ.isEmpty())
-        r->assessment << Report::Advice{true, QStringLiteral("The instrument's report gives other values with the same settings: %1. Check which "
-                                                             "points each used before reporting them.").arg(differ.join(", "))};
+        r->assessment << Report::Advice{true, QStringLiteral("Values differ from the instrument's report at the same settings: %1. Compare the points used.").arg(differ.join(", "))};
     if (!area || !std::isfinite(area->ours) || (area->same && !differ.filter("BET area").isEmpty())) return;
     const QJsonObject b = s.stated["bet"].toObject();
-    const QString there = QStringLiteral("The instrument's report gives a BET area of %1 m²/g").arg(area->stated, 0, 'g', 4);
+    const QString there = QStringLiteral("BET area in the instrument's report %1 m²/g").arg(area->stated, 0, 'g', 4);
     if (area->same)
-        r->assessment << Report::Advice{false, there + QStringLiteral(", as here (%1 m²/g, the same points).").arg(area->ours, 0, 'g', 4)};
+        r->assessment << Report::Advice{false, there + QStringLiteral(", here %1 m²/g from the same points.").arg(area->ours, 0, 'g', 4)};
     else if (b.contains("from"))
-        r->assessment << Report::Advice{false, there + QStringLiteral(" from P/P₀ %1–%2; the range used here gives %3 m²/g.")
+        r->assessment << Report::Advice{false, there + QStringLiteral(" from P/P₀ %1 to %2, here %3 m²/g from the BET range set.")
                                                            .arg(b["from"].toDouble(), 0, 'f', 3).arg(b["to"].toDouble(), 0, 'f', 3).arg(area->ours, 0, 'g', 4)};
 }
 
@@ -417,7 +395,7 @@ QJsonObject reportJson(const Sample& s, const Report& r) {
 }
 
 QByteArray isothermCsv(const Sample& s) {
-    QByteArray out = "branch,P/P0,P (mmHg),P0 (mmHg),quantity adsorbed (cm3/g STP),time (min),excluded\n";
+    QByteArray out = "branch,P/P0,P (mmHg),P0 (mmHg),quantity adsorbed (cm3 STP per g sample),time since the start of the analysis (min),excluded from the calculations\n";
     for (int i = 0; i < s.points.size(); ++i) {
         const Point& p = s.points[i];
         out += QStringLiteral("%1,%2,%3,%4,%5,%6,%7\n")
@@ -440,9 +418,11 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
     QByteArray out = "quantity,value,unit\n";
     out += "sample,\"" + QString(s.name).replace('"', "\"\"").toUtf8() + "\",\n";   // quoted: a name may hold a comma
     if (!s.uncertain.isEmpty()) out += "points uncertain,\"" + QString(s.uncertain).replace('"', "\"\"").toUtf8() + "\",\n";
-    out += row("mass", s.mass(), "g");
+    out += row(std::isnan(s.massDegassed) ? "sample mass before degas" : "degassed sample mass", s.mass(), "g");
     if (r.bet.ok) {
         out += row("BET surface area", r.bet.area, "m2/g");
+        out += row("BET range from P/P0", s.report.betLo, "");
+        out += row("BET range to P/P0", s.report.betHi, "");
         out += row("BET C", r.bet.c, "");
         out += row("BET correlation coefficient", r.bet.fit.r, "");
     }
@@ -482,7 +462,7 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
     for (const Stated& v : compareStated(s, r)) out += row(v.name + " in the instrument's report", v.stated, QString(v.unit).replace("²", "2").replace("³", "3"));
     out += "\n" + isothermCsv(s);
     if (r.bjh.ok) {
-        out += "\nBJH pore diameter range (nm),average diameter (nm),pore volume (cm3/g),cumulative volume (cm3/g),"
+        out += "\nBJH " + s.report.bjhBranch.toUtf8() + " pore diameter range (nm),average diameter (nm),pore volume (cm3/g),cumulative volume (cm3/g),"
                "dV/dlog(D) (cm3/g),pore area (m2/g),cumulative area (m2/g)\n";
         for (const calc::BjhRow& b : r.bjh.rows)
             out += QStringLiteral("%1 - %2,%3,%4,%5,%6,%7,%8\n")

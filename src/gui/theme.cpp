@@ -51,6 +51,7 @@ Theme Theme::light() {
 }
 
 const Theme& Theme::current() { return g_theme; }
+void Theme::use(const Theme& t) { g_theme = t; }
 
 QColor Theme::series(int i) const {
     const QColor more[] = {accent, blue, green, QColor("#E070C0"), QColor("#B7A3FF"), QColor("#E5D65B")};

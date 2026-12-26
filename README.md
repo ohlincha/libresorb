@@ -16,7 +16,7 @@ results can be trusted.
 | macOS 12 or later | `LibreSorb-…-macOS-universal.dmg`. See [first start on macOS](docs/install.md#macos-first-start) |
 | Debian 13, Ubuntu 24.04 | `.deb`, or `sudo apt install libresorb` from the [APT repository](https://ohlincha.github.io/apt) |
 
-To look around without an instrument, choose *Simulator* at the top left, or *File ▸ Load example samples*.
+To look around without an instrument, choose *Help ▸ Practice run* (a simulator), or *File ▸ Load example samples*.
 
 ## Instruments
 
@@ -25,7 +25,9 @@ To look around without an instrument, choose *Simulator* at the top left, or *Fi
 | TriStar 3000 | Analysis, three ports | RS-232 |
 | SmartPrep | Degassing, six stations | RS-232 |
 
-Choose *TriStar + SmartPrep* at the top left and press **Connect**. LibreSorb looks for both on the free serial ports.
+At the start LibreSorb asks only the ports the instruments used last, with status queries. **Find instrument** asks every serial port and lists what answered.
+
+`LibreSorbCLI --remote COMMAND` drives the open window from a script or an AI agent; `LibreSorbCLI --remote help` lists the commands. See [AGENTS.md](AGENTS.md).
 Close the manufacturer's software first: only one program can use a serial port.
 
 The TriStar also needs its calibration file, which comes with the manufacturer's software. How LibreSorb finds it, and what

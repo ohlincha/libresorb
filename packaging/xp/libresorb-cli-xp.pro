@@ -1,7 +1,7 @@
 # LibreSorbCLI for Windows XP (see libresorb-xp.pro)
 TEMPLATE = app
 TARGET = LibreSorbCLI
-QT = core serialport
+QT = core network serialport
 CONFIG += release static console
 CONFIG -= debug_and_release app_bundle
 ROOT = $$PWD/../..

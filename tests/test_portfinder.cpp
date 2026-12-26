@@ -1,31 +1,27 @@
-// Finding the instruments by themselves on virtual cables (socat pty pairs, Linux/macOS; skipped without socat):
+// Finding the instruments by themselves on virtual cables (pseudo-terminals, Linux/macOS):
 // one end answers as the TriStar 3000 (reset acknowledgement), one as the SmartPrep (serial number), one is silent.
 #include "core/portfinder.h"
 #include "core/tristar.h"
+#include "virtualcable.h"
 
 #include <QFile>
-#include <QProcess>
 #include <QSerialPort>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include <atomic>
+#include <memory>
 #include <thread>
+#include <vector>
 
 using namespace sorb;
 
 class TestPortFinder : public QObject {
     Q_OBJECT
     QTemporaryDir m_dir;
-    QString m_socat;
-    QList<QProcess*> m_cables;
+    std::vector<std::unique_ptr<VirtualCable>> m_cables;
     QString cable(const QString& name) {
-        auto* p = new QProcess(this);
-        p->start(m_socat, {"pty,raw,echo=0,link=" + m_dir.filePath(name + "-pc"), "pty,raw,echo=0,link=" + m_dir.filePath(name + "-dev")});
-        p->waitForStarted();
-        for (int i = 0; i < 50 && !QFile::exists(m_dir.filePath(name + "-dev")); ++i) QTest::qWait(50);
-        m_cables << p;
+        m_cables.emplace_back(new VirtualCable(m_dir.filePath(name + "-pc"), m_dir.filePath(name + "-dev")));
         return m_dir.filePath(name + "-pc");
     }
     // a device on the other end: answers whatever arrives with `reply` until stopped
@@ -45,15 +41,9 @@ class TestPortFinder : public QObject {
     }
 private slots:
     void initTestCase() {
-        m_socat = QStandardPaths::findExecutable("socat");
-        if (m_socat.isEmpty()) QSKIP("socat not installed");
+        if (!VirtualCable::available()) QSKIP("no pseudo-terminals on this system");
     }
-    void cleanupTestCase() {
-        for (QProcess* p : m_cables) {
-            p->kill();
-            p->waitForFinished();
-        }
-    }
+    void cleanup() { m_cables.clear(); }
 
     void findsBoth() {
         const QString silent = cable("silent"), sp = cable("smartprep"), ts = cable("tristar");

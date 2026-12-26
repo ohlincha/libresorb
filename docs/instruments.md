@@ -4,8 +4,9 @@
 
 ## Finding the instruments
 
-*Connect* sends one message to each free serial port, the one the instrument expects first, and keeps the port that answers. No port is
-opened before you press *Connect*, with one exception: when runs were left on the instruments, LibreSorb connects by itself at the start.
+At the start LibreSorb asks only the ports the instruments used last, with status queries. Nothing is sent to any other port,
+because another device may be connected there. **Find instrument** (command: `find-instrument`) sends one message to each serial port,
+the one the instrument expects first, keeps the port that answers and lists every port with what answered.
 
 ## Calibration
 

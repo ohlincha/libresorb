@@ -58,6 +58,20 @@ Conventions (as the analyser's own reports): N₂ cross-section 0.162 nm², mola
 liquid-density conversion 0.0015468, Kelvin adsorbate factor 9.53 Å; BJH on desorption includes the top
 adsorption point.
 
+## The open window
+
+`LibreSorbCLI --remote COMMAND [arguments]` drives the window of the same user on the same computer. Exit code: 0 done, 1 refused
+or a question, 2 no window. Start with `--remote help` (all commands, arguments, an example) and `--remote state`.
+
+- `degas`, `analysis`, `results` without arguments: the settings (with units) and buttons of the page. `results bet_from 0.05` sets one,
+  `results bet` presses a button, `degas stages 1 2 120` fills a cell (row 1, column 2).
+- `ok: false` with `choices`: one of them is the next command. A question of the program stays open in the window:
+  `--remote dialog` shows it, `--remote dialog yes` answers it. Never answer a question about runs without asking the operator.
+- `menu` lists all menu entries; `menu settings/appearance/dark` carries one out.
+- `export FILE.csv`, `report FILE.pdf`, `picture FILE.png`: an existing file needs `--replace`.
+- What the window refuses is refused here, too: rules 1 and 2 above hold.
+- `practice on`: the simulator, to try the commands without the instruments.
+
 ## Window
 
 The window must not need scrolling at 1536×864 (125 %). Screenshots for checks:

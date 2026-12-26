@@ -7,6 +7,8 @@
 // file-session.png). LIBRESORB_SHOT_USER=folder|admin signs in first; LIBRESORB_OPEN=FILE.SMP opens a sample file.
 #include "core/session.h"
 #include "gui/mainwindow.h"
+#include "gui/remote.h"
+#include <cstdio>
 #include "gui/theme.h"
 
 #include <QGuiApplication>
@@ -102,7 +104,12 @@ int main(int argc, char** argv) {
     if (const QString scr = qEnvironmentVariable("LIBRE_SCREEN"); !scr.isEmpty())   // demonstrations: on this screen
         for (QScreen* sc : QGuiApplication::screens())
             if (sc->name() == scr) w.move(sc->availableGeometry().topLeft() + QPoint(40, 40));
-    if (!cl.isSet(demo)) w.takeUpRuns();   // a demo never opens a port
+    if (!cl.isSet(demo)) {   // a demo never opens a port
+        w.takeUpRuns();
+        if (!qEnvironmentVariableIsSet("LIBRESORB_SHOT")) QTimer::singleShot(300, &w, [&w] { w.lookForInstruments(); });
+    }
+    QString why;   // LibreSorbCLI --remote
+    if (!w.remote()->listen(&why)) std::fprintf(stderr, "%s\n", qPrintable(why));
     const bool touring = cl.isSet(demo) && cl.isSet(tour);
     if (touring) {   // signed in and on the analysis before the window first appears (no sign-in page, no Degas view)
         w.setDemoFromStart(true);

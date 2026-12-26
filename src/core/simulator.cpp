@@ -272,7 +272,7 @@ bool SimAnalyser::pause(int port, QString* error) {
     }
     m_run[port - 1].paused = true;
     m_st.ports[port - 1].paused = true;
-    emit step(port, "Paused");
+    emit step(port, "Analysis paused");
     emit changed();
     return true;
 }
@@ -284,7 +284,7 @@ bool SimAnalyser::resume(int port, QString* error) {
     }
     m_run[port - 1].paused = false;
     m_st.ports[port - 1].paused = false;
-    emit step(port, "Resumed");
+    emit step(port, "Analysis resumed");
     emit changed();
     return true;
 }
@@ -312,7 +312,7 @@ bool SimAnalyser::finish(int port, QString* error) {
     p.total = r.next;
     p.point = r.next;
     p.target = NAN;
-    emit step(port, QStringLiteral("Finished after %1 points").arg(r.next));
+    emit step(port, QStringLiteral("Analysis finished after %1 points").arg(r.next));
     enter(port - 1, Phase::Finishing, 240, "Lowering the dewar, warming the sample");
     updateStep(port - 1);
     emit changed();
@@ -405,7 +405,7 @@ void SimAnalyser::stepRun(int port, double dt) {
     case Phase::FreeSpace: {
         const double warm = 7.6 + m_rng.generateDouble() * 0.2, cold = 23.6 + m_rng.generateDouble() * 0.6;
         emit freeSpace(port + 1, warm, cold);
-        emit step(port + 1, QStringLiteral("Free space measured: warm %1 cm³, cold %2 cm³").arg(warm, 0, 'f', 2).arg(cold, 0, 'f', 2));
+        emit step(port + 1, QStringLiteral("Free space of the tube, cm³ STP at 760 mmHg: %1 warm (room temperature), %2 cold (bath temperature)").arg(warm, 0, 'f', 2).arg(cold, 0, 'f', 2));
         [[fallthrough]];
     }
     case Phase::Cooling:

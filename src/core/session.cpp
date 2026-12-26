@@ -133,12 +133,12 @@ void Session::disconnectInstruments() {
         // by the sample's own instrument: one kept from an earlier connection, not saved yet, is no simulated run
         const bool real = s.status == Status::Analysing ? s.instrument != "simulator" : s.degasInstrument != "simulator";
         if ((s.status == Status::Analysing || s.status == Status::Degassing) && real) {
-            s.note(s.status == Status::Analysing ? "LibreSorb disconnected: the analysis goes on in the TriStar"
+            s.note(s.status == Status::Analysing ? "LibreSorb disconnected. Analysis continues in the TriStar"
                                                  : "LibreSorb disconnected: the degas goes on in the SmartPrep");
             s.save();
         } else if (s.status == Status::Analysing || s.status == Status::Degassing) {
             s.status = s.status == Status::Analysing ? Status::Stopped : (s.hasData() ? Status::Stopped : Status::New);
-            s.note(s.status == Status::Stopped ? "Run ended: the instrument was disconnected" : "Degas ended: the degasser was disconnected");
+            s.note(s.status == Status::Stopped ? "Analysis ended: TriStar disconnected" : "Degas ended: SmartPrep disconnected");
             s.save();
         }
     }
@@ -206,7 +206,7 @@ void Session::closeStaleRuns() {
         if (s.status == Status::Analysing || s.status == Status::Degassing) {
             const bool degas = s.status == Status::Degassing;
             s.status = degas ? Status::New : Status::Stopped;
-            s.note(degas ? "Degas record closed: the program was closed during degas"
+            s.note(degas ? "Degas record closed: LibreSorb was closed during the degas"
                          : "Analysis record closed: the program was closed during the analysis");
             s.save();
         }
@@ -324,7 +324,7 @@ bool Session::persist(const QString& id) {
         m_unsaved.remove(id);
     } else if (!m_unsaved.contains(id)) {   // said once; saved again with the next change or before the sign-off
         m_unsaved.insert(id);
-        emit message(e + " (tried again every half minute; the instrument keeps the points until they are saved)", true);
+        emit message(e + ". Saving is tried again every 30 s; the points stay in the instrument", true);
         QTimer::singleShot(kSaveAgain, this, &Session::saveAgain);
     }
     emit sampleChanged(id);
@@ -545,7 +545,7 @@ bool Session::startAnalyses(const QVector<QPair<Sample*, int>>& runs, QString* e
 bool Session::skipAnalysis(int port, QString* error) {
     if (!m_analyser || !m_analyser->skip(port, error)) return false;
     if (Sample* s = live(m_portSample.value(port))) {
-        s->note("Wait skipped");
+        s->note("Analysis: wait skipped");
         persist(s->id);
     }
     emit event({{"kind", "skip"}, {"text", QStringLiteral("Wait skipped on port %1").arg(port)}});
@@ -567,7 +567,7 @@ bool Session::clearPort(int port, QString* error) {
 bool Session::finishAnalysis(int port, QString* error) {
     if (!m_analyser || !m_analyser->finish(port, error)) return false;
     if (Sample* s = live(m_portSample.value(port))) {
-        s->note(QStringLiteral("Finished early after %1 points").arg(s->points.size()));
+        s->note(QStringLiteral("Analysis finished early after %1 points").arg(s->points.size()));
         persist(s->id);
     }
     emit event({{"kind", "finish"}, {"text", QStringLiteral("Analysis finished early on port %1").arg(port)}});
@@ -577,7 +577,7 @@ bool Session::finishAnalysis(int port, QString* error) {
 bool Session::pauseAnalysis(int port, QString* error) {
     if (!m_analyser || !m_analyser->pause(port, error)) return false;
     if (Sample* s = live(m_portSample.value(port))) {
-        s->note("Paused");
+        s->note("Analysis paused");
         persist(s->id);
     }
     emit event({{"kind", "pause"}, {"text", QStringLiteral("Analysis paused on port %1").arg(port)}});
@@ -587,7 +587,7 @@ bool Session::pauseAnalysis(int port, QString* error) {
 bool Session::resumeAnalysis(int port, QString* error) {
     if (!m_analyser || !m_analyser->resume(port, error)) return false;
     if (Sample* s = live(m_portSample.value(port))) {
-        s->note("Resumed");
+        s->note("Analysis resumed");
         persist(s->id);
     }
     emit event({{"kind", "resume"}, {"text", QStringLiteral("Analysis resumed on port %1").arg(port)}});
@@ -693,9 +693,9 @@ bool Session::confirmRun(int port, bool own, QString* error) {
         Sample s;
         if (!findSample(id, &s) || s.status == Status::Analysing) continue;
         if (std::any_of(kept.begin(), kept.end(), [&](const Sample& k) { return k.port == s.port; })) s.note(QStringLiteral("The points received are not this sample's: kept as \"Points not from %1\"").arg(s.name));
-        for (const QPointF& q : s.p0Readings) s.note(QStringLiteral("Not this sample's: P₀ %1 mmHg after %2 min").arg(QString::number(q.y(), 'g', 9)).arg(QString::number(q.x(), 'g', 9)));
+        for (const QPointF& q : s.p0Readings) s.note(QStringLiteral("Not this sample's: P₀ %1 mmHg, %2 min after the start of the analysis").arg(QString::number(q.y(), 'g', 9)).arg(QString::number(q.x(), 'g', 9)));
         if (s.method.freeSpace == "measured" && std::isfinite(s.coldFs))
-            s.note(QStringLiteral("Not this sample's: free space warm %1 cm³, cold %2 cm³").arg(QString::number(s.warmFs, 'g', 9)).arg(QString::number(s.coldFs, 'g', 9)));
+            s.note(QStringLiteral("Not this sample's: free space, cm³ STP at 760 mmHg: %1 warm (room temperature), %2 cold (bath temperature)").arg(QString::number(s.warmFs, 'g', 9)).arg(QString::number(s.coldFs, 'g', 9)));
         s.points.clear();
         s.p0Readings.clear();
         s.warmFs = s.coldFs = NAN;

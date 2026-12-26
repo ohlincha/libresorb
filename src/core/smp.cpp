@@ -295,7 +295,7 @@ double quantityAdsorbed(double p, double dosed, double warm, double cold, double
     if (!(mass > 0) || std::isnan(warm) || std::isnan(cold)) return NAN;
     const double T = bathK > 0 ? bathK : 77.3;
     const double C = std::isnan(nonideality) ? 0 : nonideality;
-    // the cold zone's volume: none to correct for at room temperature (the free spaces are then the same)
+    // the gas in the cold zone at 760 mmHg (cm³ STP): none to correct for at room temperature (the free spaces are then the same)
     const double vabt = std::abs(1 - T / 298.0) > 1e-6 ? (cold - warm) / (1 - T / 298.0) : 0.0;
     return (dosed - p / 760.0 * (cold + p * vabt * C)) / mass;
 }

@@ -570,12 +570,15 @@ void SerialAnalyser::adopt(int port, const Sample& sample) {
     p.step = "Taken up again: waiting for the instrument";
     p.canSkip = true;
     // paused from here before the program closed: Resume, not Pause (the status does not show it)
-    for (int k = int(sample.log.size()) - 1; k >= 0; --k)
-        if (sample.log[k].text == "Paused" || sample.log[k].text == "Resumed") {
-            p.paused = sample.log[k].text == "Paused";
+    for (int k = int(sample.log.size()) - 1; k >= 0; --k) {
+        const QString& t = sample.log[k].text;   // up to 0.9.20 without "Analysis"
+        const bool paused = t == "Analysis paused" || t == "Paused";
+        if (paused || t == "Analysis resumed" || t == "Resumed") {
+            p.paused = paused;
             break;
         }
-    emit message(QStringLiteral("TriStar: following the run on port %1 again (%2)").arg(port).arg(sample.name), false);
+    }
+    emit message(QStringLiteral("TriStar: following the analysis on port %1 again (%2)").arg(port).arg(sample.name), false);
     emit changed();
 }
 
@@ -696,7 +699,7 @@ bool SerialAnalyser::skip(int port, QString* error) {
     if (!m_control) emit shadow(QStringLiteral("skip, port %1").arg(port), cmd::portMessage(cmd::kSkip, port));
     if (!controlReady(error) || !runningOn(port, error)) return false;
     if (!sendMessage(1, cmd::portMessage(cmd::kSkip, port))) return false;
-    emit step(port, "Skip sent");
+    emit step(port, "Analysis: skip sent to the TriStar");
     return true;
 }
 
@@ -705,7 +708,7 @@ bool SerialAnalyser::pause(int port, QString* error) {
     if (!controlReady(error) || !runningOn(port, error)) return false;
     if (!sendMessage(1, cmd::portMessage(cmd::kSuspend, port))) return false;
     m_st.ports[port - 1].paused = true;
-    emit step(port, "Paused");
+    emit step(port, "Analysis paused");
     emit changed();
     return true;
 }
@@ -715,7 +718,7 @@ bool SerialAnalyser::resume(int port, QString* error) {
     if (!controlReady(error) || !runningOn(port, error)) return false;
     if (!sendMessage(1, cmd::portMessage(cmd::kResume, port))) return false;
     m_st.ports[port - 1].paused = false;
-    emit step(port, "Resumed");
+    emit step(port, "Analysis resumed");
     emit changed();
     return true;
 }
@@ -752,7 +755,7 @@ bool SerialAnalyser::stop(int port, QString* error) {
     PortState& p = m_st.ports[port - 1];
     p.step = "Stopping: the instrument evacuates the port";
     p.canSkip = p.paused = false;
-    emit step(port, "Stop sent");
+    emit step(port, "Analysis: stop sent to the TriStar");
     emit changed();
     return true;
 }
@@ -849,7 +852,7 @@ void SerialAnalyser::tick() {
                 m_haltedAt = now;
                 m_st.connected = false;
                 m_st.note = "No answer: check the cable and that the instrument is on (retrying)";
-                emit message("No answer from the TriStar to a link reset; retrying every 15 s", true);
+                emit message("No answer from the TriStar. Asked again every 15 s", true);
                 emit changed();
             } else {
                 reset();
@@ -1040,7 +1043,7 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
                 emit changed();
             } else if (!run.p0BadNoted) {   // asked again after 30 s
                 run.p0BadNoted = true;
-                emit step(r.port, "The P₀ read back is not usable yet: asked again");
+                emit step(r.port, "P₀ from the TriStar not usable yet, asked again");
             }
         }
         nextQuery();
@@ -1052,13 +1055,13 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
         const double warm = f32(msg, 2), cold = f32(msg, 8);
         if (m_verify || (i >= 0 && i < kPorts && (m_run[i].whose == Run::Compare || m_run[i].whose == Run::Pending))) return;
         if (i >= 0 && i < kPorts && m_run[i].active && !(warm > 0 && cold > 0 && std::isfinite(warm) && std::isfinite(cold))) {
-            if (!m_run[i].fsRetryAt) emit step(i + 1, "The free space read back is not usable yet: asked again");
+            if (!m_run[i].fsRetryAt) emit step(i + 1, "Free space from the TriStar not usable yet, asked again");
             m_run[i].fsRetryAt = QDateTime::currentMSecsSinceEpoch() + 5000;
         } else if (i >= 0 && i < kPorts && m_run[i].active) {
             m_run[i].warm = warm;
             m_run[i].cold = cold;
             emit freeSpace(i + 1, m_run[i].warm, m_run[i].cold);
-            emit step(i + 1, QStringLiteral("Free space: warm %1 cm³, cold %2 cm³").arg(m_run[i].warm, 0, 'f', 4).arg(m_run[i].cold, 0, 'f', 4));
+            emit step(i + 1, QStringLiteral("Free space of the tube, cm³ STP at 760 mmHg: %1 warm (room temperature), %2 cold (bath temperature)").arg(m_run[i].warm, 0, 'f', 4).arg(m_run[i].cold, 0, 'f', 4));
         }
         nextQuery();
         return;
@@ -1286,7 +1289,7 @@ void SerialAnalyser::onPoint(const PointReply& rp) {
             p0 = r.p0;
         } else if (!r.p0Noted) {
             r.p0Noted = true;
-            emit step(rp.port, QStringLiteral("P₀ not read back: P/P₀ uses %1 mmHg (P and the gas dosed are kept)").arg(p0));
+            emit step(rp.port, QStringLiteral("No P₀ from the TriStar: P/P₀ calculated with P₀ %1 mmHg").arg(p0));
         }
     }
     r.lastMinutes = rp.minutes;

@@ -1,10 +1,16 @@
-// The window with the instrument menu: files only at the start (no port opened), the instruments are connected only with
-// Connect, the simulator runs an analysis and a run in progress asks before the menu leaves it.
+// The window with the instrument menu: at the start only the ports used last are asked, the others only with
+// "Find instrument", the simulator runs an analysis and a run in progress asks before the menu leaves it.
 #include "faketristar.h"
+#include "virtualcable.h"
 
 #include "core/session.h"
-#include "gui/instrumentmenu.h"
+#include "gui/remote.h"
+#include "gui/remoteclient.h"
+#include <QMenuBar>
+#include "gui/loginpage.h"
 #include "gui/mainwindow.h"
+#include <QFileDialog>
+#include <QLineEdit>
 #include "gui/theme.h"
 
 #include <QAbstractButton>
@@ -12,14 +18,21 @@
 #include <QMessageBox>
 #include <QLabel>
 #include <QListWidget>
-#include <QProcess>
 #include <QPushButton>
-#include <QStandardPaths>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QDialogButtonBox>
+#include <QDirIterator>
+#include <QPlainTextEdit>
 #include <QtTest>
+#include <atomic>
 #include <memory>
+#ifdef Q_OS_LINUX
+#include <fcntl.h>
+#include <stdlib.h>
+#include <unistd.h>
+#endif
 
 using namespace sorb;
 
@@ -39,7 +52,6 @@ class TestWindow : public QObject {
         w->show();
         return w;
     }
-    static InstrumentMenu* menu(MainWindow& w) { return static_cast<InstrumentMenu*>(w.findChild<QComboBox*>("instrumentMenu")); }
     static QPushButton* connectButton(MainWindow& w) { return w.findChild<QPushButton*>("connectBtn"); }
     static void answerNextQuestion(QMessageBox::StandardButton b, int ms = 200) {
         QTimer::singleShot(ms, qApp, [b] {
@@ -48,27 +60,17 @@ class TestWindow : public QObject {
     }
 
 private slots:
-    void filesOnlyAtTheStart() {
+    void notConnectedAtTheStart() {
         std::unique_ptr<MainWindow> w(window());
-        QCOMPARE(menu(*w)->itemText(0), QString("Files only"));
-        QCOMPARE(menu(*w)->itemText(menu(*w)->count() - 1), QString("Simulator"));
-        QVERIFY(menu(*w)->filesOnly());
-        QVERIFY(!connectButton(*w)->isVisible());
+        QCOMPARE(connectButton(*w)->text(), QString("Find instrument"));
         QVERIFY(!w->session()->analyser() && !w->session()->degasser());
         w->showView(1);   // the analysis page's button follows when it is shown
         for (QPushButton* b : w->findChildren<QPushButton*>("measure"))
             if (b->text().startsWith("Start")) QVERIFY2(!b->isEnabled(), qPrintable(b->text()));
     }
-    void theInstrumentsNeedConnect() {
-        std::unique_ptr<MainWindow> w(window());
-        menu(*w)->choose("tristar-smartprep");
-        QVERIFY(connectButton(*w)->isVisible());
-        QCOMPARE(connectButton(*w)->text(), QString("Connect"));
-        QVERIFY(!w->session()->analyser() && !w->session()->degasser());
-    }
     void theSimulatorRuns() {
         std::unique_ptr<MainWindow> w(window());
-        menu(*w)->choose(InstrumentMenu::simulatorKey());
+        w->setPractice(true);
         QVERIFY(w->session()->simulated());
         QVERIFY(!connectButton(*w)->isVisible());
         Sample s = w->session()->newSample("SBA-15");
@@ -77,12 +79,10 @@ private slots:
         QVERIFY2(w->session()->startDegas(s, 1, &e), qPrintable(e));
         QVERIFY(w->session()->degasser()->state().stations[0].busy());
         answerNextQuestion(QMessageBox::No);
-        menu(*w)->choose(InstrumentMenu::filesKey());   // a run in progress: asked, refused
-        QVERIFY(menu(*w)->simulator());
+        w->setPractice(false);   // a run in progress: asked, refused
         QVERIFY(w->session()->simulated());
         answerNextQuestion(QMessageBox::Yes, 1300);   // (the window refreshes twice meanwhile)
-        menu(*w)->choose("tristar-smartprep");
-        QCOMPARE(menu(*w)->key(), QString("tristar-smartprep"));
+        w->setPractice(false);
         QVERIFY(connectButton(*w)->isVisible());
         QVERIFY(!w->session()->analyser() && !w->session()->degasser());
     }
@@ -91,7 +91,7 @@ private slots:
         Theme::apply(qobject_cast<QApplication*>(QCoreApplication::instance()), "light");
         std::unique_ptr<MainWindow> w(window());
         w->resize(1536, 864);
-        menu(*w)->choose(InstrumentMenu::simulatorKey());
+        w->setPractice(true);
         Session* s = w->session();
         s->setSimSpeed(0);
         w->showView(0);
@@ -143,20 +143,268 @@ private slots:
         for (QPushButton* m : w->findChildren<QPushButton*>("measure"))
             if (m->isVisible()) QVERIFY(!m->isEnabled());
     }
-    void theLastChoiceIsSelectedAgain() {
-        const QString f = ini(), data = m_dir.filePath("data");
-        std::unique_ptr<MainWindow> w(window(f, data));
-        menu(*w)->choose("tristar-smartprep");
-        w.reset(window(f, data));
-        QCOMPARE(menu(*w)->key(), QString("tristar-smartprep"));
-        QVERIFY(!w->session()->analyser() && !w->session()->degasser());   // selected, not connected
-        menu(*w)->choose(InstrumentMenu::simulatorKey());
-        QVERIFY(w->session()->simulated());
-        w.reset(window(f, data));   // never the simulator
-        QCOMPARE(menu(*w)->key(), QString("tristar-smartprep"));
-        menu(*w)->choose(InstrumentMenu::filesKey());
-        w.reset(window(f, data));
-        QVERIFY(menu(*w)->filesOnly());
+    void oldSettingsStart() {   // with the former instrument menu's "Files only"
+        const QString f = ini();
+        QSettings(f, QSettings::IniFormat).setValue("gui/instrument_menu", "files");
+        std::unique_ptr<MainWindow> w(window(f, m_dir.filePath("data")));
+        QVERIFY(connectButton(*w)->isVisible() && !w->session()->simulated());
+    }
+    void everyControlHasACommand() {
+        std::unique_ptr<MainWindow> w(window());
+        const QStringList none = w->remote()->uncovered();
+        QVERIFY2(none.isEmpty(), qPrintable(none.join("\n")));
+    }
+#ifdef Q_OS_LINUX
+    // Three devices on pseudo-terminals: the SmartPrep's port used last, one never used, one that does not answer.
+    // Before "Find instrument" nothing may arrive at a port not used before.
+    void noUnknownPortIsAskedAtTheStart_data() {
+        QTest::addColumn<bool>("known");
+        QTest::newRow("no port known") << false;
+        QTest::newRow("one port known") << true;
+    }
+    void noUnknownPortIsAskedAtTheStart() {
+        QFETCH(bool, known);
+        struct Pty {
+            int fd = -1;
+            QString name;
+            QByteArray got, reply;
+        } p[3];
+        for (Pty& x : p) {
+            x.fd = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+            QVERIFY(x.fd >= 0 && !grantpt(x.fd) && !unlockpt(x.fd));
+            x.name = QString::fromLocal8Bit(ptsname(x.fd));
+        }
+        p[2].reply = "0451;";   // a SmartPrep's serial number
+        QTimer device;
+        QObject::connect(&device, &QTimer::timeout, [&p] {
+            for (Pty& x : p) {
+                char b[256];
+                const ssize_t n = ::read(x.fd, b, sizeof b);
+                if (n <= 0) continue;
+                x.got += QByteArray(b, int(n));
+                if (!x.reply.isEmpty()) QCOMPARE(::write(x.fd, x.reply.constData(), size_t(x.reply.size())), ssize_t(x.reply.size()));
+            }
+        });
+        device.start(20);
+        qputenv("LIBRESORB_PORTS", QStringList{p[0].name, p[1].name, p[2].name}.join(';').toLocal8Bit());
+        const QString f = ini();
+        if (known) QSettings(f, QSettings::IniFormat).setValue("instruments/tristar", p[0].name);
+        std::unique_ptr<MainWindow> w(window(f, m_dir.filePath("ports" + QString::number(known))));
+        w->lookForInstruments();   // as main does at the start
+        QTest::qWait(2500);
+        QCOMPARE(!p[0].got.isEmpty(), known);
+        QVERIFY2(p[1].got.isEmpty() && p[2].got.isEmpty(), "a port not used before was asked at the start");
+        QCOMPARE(w->findChild<QLabel*>("link")->text(), QString("Not connected."));
+        QCOMPARE(connectButton(*w)->text(), QString("Find instrument"));
+        // the click; the finder blocks, so the devices answer from another thread
+        device.stop();
+        std::atomic_bool stop{false};
+        std::unique_ptr<QThread> t(QThread::create([&p, &stop] {
+            while (!stop) {
+                for (Pty& x : p) {
+                    char b[256];
+                    const ssize_t n = ::read(x.fd, b, sizeof b);
+                    if (n <= 0) continue;
+                    x.got += QByteArray(b, int(n));
+                    if (!x.reply.isEmpty() && ::write(x.fd, x.reply.constData(), size_t(x.reply.size())) < 0) return;
+                }
+                QThread::msleep(10);
+            }
+        }));
+        t->start();
+        QTimer closer;   // a warning would block
+        QObject::connect(&closer, &QTimer::timeout, [] { if (auto* q = QApplication::activeModalWidget()) q->close(); });
+        closer.start(300);
+        connectButton(*w)->click();
+        stop = true;
+        t->wait();
+        const QStringList ports = w->findChild<QLabel*>("link")->toolTip().split('\n');
+        for (Pty& x : p) {
+            QVERIFY(!x.got.isEmpty());
+            ::close(x.fd);
+        }
+        qunsetenv("LIBRESORB_PORTS");
+        QCOMPARE(ports.size(), 4);
+        QVERIFY2(ports[1].startsWith(p[0].name + ": no answer") && ports[2].startsWith(p[1].name + ": no answer") && ports[3] == p[2].name + ": SmartPrep", qPrintable(ports.join('|')));
+        QCOMPARE(QSettings(f, QSettings::IniFormat).value("instruments/smartprep").toString(), p[2].name);
+    }
+#endif
+    // Every dialog, opened as from the window: each control has a name for `dialog NAME`; a password is never in the answer
+    void everyDialogControlHasAName() {
+        std::unique_ptr<MainWindow> w(window());
+        QStringList seen, bad;
+        const QString secret = "s3cret-word";
+        int opened = 0;   // each time another "Change…" of the administration
+        QVector<QPushButton*> change;
+        QTimer t;
+        const QString shots = qEnvironmentVariable("LIBRESORB_DIALOG_SHOTS");
+        connect(&t, &QTimer::timeout, [&] {
+            QWidget* d = QApplication::activeModalWidget();
+            if (!d) return;
+            const auto look = [&](const QString& part) {
+                for (auto* e : d->findChildren<QLineEdit*>()) if (e->echoMode() != QLineEdit::Normal) e->setText(secret);
+                seen << d->windowTitle();
+                if (!shots.isEmpty()) d->grab().save(shots + '/' + d->windowTitle().remove(' ').remove('?') + part + ".png");
+                if (!qobject_cast<QFileDialog*>(d)) bad << w->remote()->unnamed(d);
+                const QByteArray a = QJsonDocument(w->remote()->shown(d)).toJson();
+                if (a.contains(secret.toUtf8())) bad << d->windowTitle() + ": the password is in the answer";
+            };
+            look(QString::number(seen.size()));
+            if (d->windowTitle() == "Administration" && opened < 6 && ++opened % 2) {   // looked at once, a dialog on top, closed
+                change.clear();
+                for (auto* b : d->findChildren<QPushButton*>())
+                    if (b->text().startsWith("Change")) change << b;
+                if (opened / 2 < change.size()) {
+                    QPushButton* b = change[opened / 2];
+                    return QTimer::singleShot(0, b, [b] { b->click(); });   // seen by the next tick
+                }
+            }
+            d->close();
+        });
+        t.start(150);
+        w->session()->setUser("Admin", "guest", true);
+        for (int i = 0; i < 5; ++i) w->openAdmin(i);
+        w->openMethodEditor();
+        w->findChild<LoginPage*>()->askNewUser();
+        w->findChild<LoginPage*>()->askAdministrator();
+        w->exportPdf();
+        w->exportCsv();
+        w->chooseCalibration();
+        w->reportProblem();
+        t.stop();
+        qInfo("%s", qPrintable(seen.join(", ")));
+        for (const char* n : {"Administration", "Administrator password", "Analysis method", "New user", "Administrator", "TriStar calibration file", "Report a problem"})
+            QVERIFY2(seen.contains(n), n);
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+        for (auto* l : w->findChildren<QLabel*>()) QVERIFY(!l->text().contains(secret));
+    }
+    // Each export opens its dialog and writes the file chosen there
+    void exportsWritten() {
+        std::unique_ptr<MainWindow> w(window(ini(), m_dir.filePath("export-data")));
+        w->openSampleFile(QFileInfo(QDir(QFINDTESTDATA("../resources/examples")).entryInfoList({"*.json"}, QDir::Files).value(0)).filePath());
+        w->showView(2);
+        QVERIFY(!w->session()->samples().isEmpty());
+        w->selectResult(w->session()->samples().first().id, 0);
+        QString file;
+        QStringList titles;
+        QTimer t;
+        connect(&t, &QTimer::timeout, [&] {
+            auto* d = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if (!d) return;
+            titles << d->windowTitle();
+            d->findChild<QLineEdit*>()->setText(file);
+            QMetaObject::invokeMethod(d, "accept");
+        });
+        t.start(100);
+        const auto written = [&](const char* name, void (MainWindow::*save)()) {
+            file = m_dir.filePath(name);
+            (w.get()->*save)();
+            QFile f(file);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const QByteArray csv = written("out.csv", &MainWindow::exportCsv), pdf = written("out.pdf", &MainWindow::exportPdf);
+        t.stop();
+        if (qEnvironmentVariableIsSet("LIBRESORB_DIALOG_SHOTS")) QFile::copy(m_dir.filePath("out.pdf"), qEnvironmentVariable("LIBRESORB_DIALOG_SHOTS") + "/out.pdf");
+        QCOMPARE(titles.size(), 2);
+        QVERIFY(csv.contains("BET surface area,") && csv.contains("quantity adsorbed (cm3 STP per g sample)"));
+        QVERIFY(pdf.startsWith("%PDF") && pdf.size() > 5000);
+    }
+    // The administrator's password set, typed wrong and typed right: in no log, neither on the screen nor in the data folder
+    void passwordInNoLog() {
+        const QString data = m_dir.filePath("password-data"), secret = "secret-word-71", wrong = "wrong-word-72";
+        std::unique_ptr<MainWindow> w(window(ini(), data));
+        auto* page = w->findChild<LoginPage*>();
+        page->reload(data, "TriStar 3000 and SmartPrep");
+        int asked = 0, ticks = 0;
+        QTimer t;
+        connect(&t, &QTimer::timeout, [&] {
+            auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!d) return;
+            if (++ticks > 20) return d->reject();
+            ++asked;
+            for (auto* e : d->findChildren<QLineEdit*>()) e->setText(asked == 2 ? wrong : secret);
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        t.start(100);
+        page->askAdministrator();   // sets it
+        page->askAdministrator();   // wrong, then right
+        t.stop();
+        QCOMPARE(asked, 3);
+        QVERIFY(admin::checkPassword(data, secret));
+        QVERIFY(w->session()->isAdmin());
+        w->session()->problem("a note");
+        for (auto* e : w->findChildren<QPlainTextEdit*>()) QVERIFY(!e->toPlainText().contains(secret) && !e->toPlainText().contains(wrong));
+        int files = 0;
+        QDirIterator it(data, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            QFile f(it.next());
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QByteArray all = f.readAll();
+            QVERIFY2(!all.contains(secret.toUtf8()) && !all.contains(wrong.toUtf8()), qPrintable(f.fileName()));
+            ++files;
+        }
+        QVERIFY(files >= 2);   // the password's hash and the usage log
+    }
+    void drivenFromOutside() {
+        qputenv("LIBRESORB_REMOTE", m_dir.filePath("remote").toLocal8Bit());
+        std::unique_ptr<MainWindow> w(window(ini(), m_dir.filePath("remote-data")));
+        QString why;
+        QVERIFY2(w->remote()->listen(&why), qPrintable(why));
+        QStringList bad;   // the client in its own thread, as another program: a question blocks this one
+        std::unique_ptr<QThread> client(QThread::create([&] {
+#define CHECK(x) if (!(x)) bad << QStringLiteral(#x)
+        QLocalSocket s;
+        s.connectToServer(sorbSocketName());
+        CHECK(s.waitForConnected(3000));
+        const auto send = [&](const QStringList& a) {
+            s.write(QJsonDocument(QJsonObject{{"cmd", a[0]}, {"args", QJsonArray::fromStringList(a.mid(1))}, {"cwd", m_dir.path()}}).toJson(QJsonDocument::Compact) + '\n');
+            while (!s.canReadLine() && s.waitForReadyRead(8000)) {}
+            return QJsonDocument::fromJson(s.readLine()).object();
+        };
+        CHECK(send({"help"})["commands"].toArray().size() == w->remote()->commands().size());
+        CHECK(!send({"nothing"})["ok"].toBool());
+        for (const QFileInfo& f : QDir(QFINDTESTDATA("../resources/examples")).entryInfoList({"*.json"}, QDir::Files)) CHECK(send({"open", f.filePath()})["ok"].toBool());
+        const QJsonObject r = send({"results"});
+        CHECK(r["ok"].toBool());
+        CHECK(!r["settings"].toObject()["samples"].toObject()["lines"].toArray().isEmpty());
+        CHECK(send({"results", "samples", r["settings"].toObject()["samples"].toObject()["lines"].toArray()[0].toString()})["ok"].toBool());
+        CHECK(send({"results", "bet"})["ok"].toBool());
+        CHECK(send({"results", "bet_from", "0.06"})["settings"].toObject()["bet_from"].toString().startsWith("0.06"));
+        CHECK(!send({"results", "bet_from", "seven"})["ok"].toBool());
+        CHECK(!send({"values"})["values"].toArray().isEmpty());
+        CHECK(send({"export", "a.csv"})["ok"].toBool());
+        CHECK(!send({"export", "a.csv"})["ok"].toBool());   // exists
+        CHECK(send({"export", "a.csv", "--replace"})["ok"].toBool());
+        CHECK(send({"report", "a.pdf"})["ok"].toBool());
+        CHECK(send({"picture", "a.png"})["ok"].toBool());
+        CHECK(send({"practice", "on"})["practice_run"].toBool());
+        // the method sheet: every control in it has a name
+        CHECK(send({"menu", "methods/analysis-method-of-the-selected-port"})["ok"].toBool());
+        const QJsonObject d = send({"dialog"});
+        for (const QString& k : d["settings"].toObject().keys()) CHECK(!k.isEmpty() && !k.startsWith('-'));
+        CHECK(!send({"signout"})["ok"].toBool());   // a dialog is open
+        CHECK(send({"dialog", "close"})["ok"].toBool());
+        // a run, and the program's question answered from outside
+        QMetaObject::invokeMethod(w.get(), [&] {
+            Sample x = w->session()->newSample("Alumina");
+            x.massBefore = 0.1;
+            QString e;
+            w->session()->startDegas(x, 1, &e);
+        }, Qt::BlockingQueuedConnection);
+        const QJsonObject ask = send({"practice", "off"});
+        CHECK(!ask["ok"].toBool() && ask["choices"].toArray().contains("dialog no"));
+        CHECK(send({"dialog", "no"})["practice_run"].toBool());
+        s.write(QByteArray((1 << 20) + 10, 'x'));   // too long: said once
+        while (!s.canReadLine() && s.waitForReadyRead(8000)) {}
+        CHECK(s.readLine().contains("too long"));
+#undef CHECK
+        }));
+        QEventLoop loop;
+        connect(client.get(), &QThread::finished, &loop, &QEventLoop::quit);
+        client->start();
+        loop.exec();
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+        qunsetenv("LIBRESORB_REMOTE");
     }
     void runsLeftOnTheInstrumentsAreTakenUp_data() {
         QTest::addColumn<QString>("instrument");
@@ -196,11 +444,10 @@ private slots:
         }
         std::unique_ptr<MainWindow> w(window(f, data));
         QCOMPARE(w->session()->analyser() != nullptr, connects);
-        QCOMPARE(menu(*w)->key(), connects ? QString("tristar-smartprep") : InstrumentMenu::filesKey());
         if (!connects) return;
         QVERIFY(!w->session()->simulated());
         QCOMPARE(w->session()->sampleOnPort(2), id);
-        QCOMPARE(connectButton(*w)->text(), QString("Disconnect"));
+        QCOMPARE(connectButton(*w)->text(), QString("Find instrument"));   // still trying the port, but no answer yet
         QVERIFY(!QSettings(f, QSettings::IniFormat).contains("gui/instrument_menu"));   // the user's choice is as it was
     }
 
@@ -214,14 +461,10 @@ private slots:
     }
     void whosePoints() {
         QFETCH(QString, click);
-        const QString socat = QStandardPaths::findExecutable("socat");
-        if (socat.isEmpty()) QSKIP("socat not installed");
+        if (!VirtualCable::available()) QSKIP("no pseudo-terminals on this system");
         const QString a = m_dir.filePath("a"), b = m_dir.filePath("b");
-        QFile::remove(a);
-        QFile::remove(b);
-        QProcess cable;
-        cable.start(socat, {"pty,raw,echo=0,link=" + a, "pty,raw,echo=0,link=" + b});
-        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(a) && QFile::exists(b), 5000);
+        const VirtualCable cable(a, b);
+        QVERIFY(cable.ok());
         FakeTriStar tri(b);
         QVERIFY(tri.open());
         tri.run = 4;
@@ -311,8 +554,6 @@ private slots:
             }
         }
         w.reset();
-        cable.kill();
-        cable.waitForFinished();
     }
     // File > Open sample files: a report saved as an Excel file opens; one without an isotherm says what was expected
     void opensExcelReports() {

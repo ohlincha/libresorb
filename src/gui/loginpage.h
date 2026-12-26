@@ -17,6 +17,9 @@ public:
     void reload(const QString& dataRoot, const QString& instrument);   // the list, the last user and their notes
     bool eventFilter(QObject* o, QEvent* e) override;
 
+    void askNewUser() { newUser(); }
+    void askAdministrator() { adminLogin(); }
+
 signals:
     void signIn(const sorb::User& user, bool admin);
 

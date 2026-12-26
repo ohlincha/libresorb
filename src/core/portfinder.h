@@ -10,7 +10,14 @@ namespace sorb {
 struct FoundPorts {
     QString tristar, smartprep;
     QStringList checked;   // the ports tried
+    QStringList answers;   // one line per port: "COM1: no answer", "COM3: TriStar 3000", "COM4: in use, not asked"
 };
+
+// The RS-232 ports of this computer (built in, or USB-RS232 adapters), none of them opened. LIBRESORB_PORTS (names, ';')
+// replaces the list: for tests on virtual ports.
+QStringList serialPorts();
+// The adapter behind a port name ("0403:6001:A50285BI"; empty: built in or unknown): the same name can be another adapter's
+QString portIdentity(const QString& name);
 
 // candidates: the ports to try (empty: every serial port on the computer); timeoutMs per question
 FoundPorts findInstrumentPorts(const QStringList& candidates = {}, int timeoutMs = 1200);

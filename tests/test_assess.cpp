@@ -105,7 +105,7 @@ private slots:
         const Report r = computeReport(s);
         bool found = false;
         for (const Report::Advice& a : r.assessment)
-            if (a.warn && a.text.contains("of surface in the tube")) found = true;
+            if (a.warn && a.text.contains("of sample surface in the tube")) found = true;
         QVERIFY(found);
     }
 

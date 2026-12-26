@@ -33,10 +33,13 @@ class QStackedWidget;
 class QTableWidget;
 class QTimer;
 class ClickFrame;
-class InstrumentMenu;
+class QAction;
+class Remote;
 class Dot;
 class LoginPage;
 class XYPlot;
+class TestWindow;
+
 namespace sorb {
 class Session;
 class UsageRecorder;
@@ -49,6 +52,9 @@ class MainWindow : public QMainWindow {
 public:
     MainWindow(const QString& settingsFile, const QString& dataRoot, QWidget* parent = nullptr);
     void takeUpRuns();   // at the start, not in a demo: connects when runs were left on the instruments
+    void lookForInstruments();   // at the start, not in a demo
+    void setPractice(bool on);   // Help > Practice run
+    Remote* remote() const { return m_remote; }
     ~MainWindow() override;
     sorb::Session* session() const { return m_session; }
     QVariant setting(const QString& key, const QVariant& def = QVariant()) const;
@@ -73,6 +79,9 @@ protected:
     bool eventFilter(QObject* o, QEvent* e) override;
 
 private:
+    friend class ::TestWindow;
+    friend class Remote;
+    Remote* m_remote = nullptr;   // commands from outside
     // building
     QWidget* buildHeader();
     QWidget* buildDegas();
@@ -94,13 +103,15 @@ private:
     // actions
     void onSignIn(const sorb::User& u, bool admin);
     void signOut(const QString& how);
-    void detectInstruments();
     void openInstruments(const QString& tristar, const QString& smartprep);
     void connectInstruments();
-    bool onInstrumentChosen(const QString& to);
+    void useCalibration(const QString& file);
     void chooseCalibration();          // Instrument ▸ Calibration file…
     void connectSimulator();
-    void connectAsked();                  // Connect: searches the serial ports
+    void connectAsked();                  // Find instrument: asks the serial ports
+    void disconnectAsked();
+    bool instrumentAnswers() const;
+    QString portUsedLast(const char* key) const;
     int runsInProgress() const;
     bool confirmEndRuns(const QString& what);
     void startDegas();
@@ -110,11 +121,14 @@ private:
     void loadAnalysisMethods();
     void importSmp();
     void importSmpFolder();
+    void importFolder(const QString& dir);
     void importFiles(const QStringList& files, bool keepMethods = false);
     void loadExamples();
     void keepUsedMethod(const QString& kind, const QString& name, const QJsonObject& m);
     void exportCsv();
+    void exportCsvTo(const QString& path);
     void exportPdf();
+    void exportPdfTo(const QString& path);
     void reportProblem();
     void about();
     void activity(const QString& text, bool error = false);
@@ -134,14 +148,15 @@ private:
     bool m_signedIn = false;
     QString m_resumeSlug;   // signed out automatically: this user finds everything as they left it
     void clearForNextUser();
+    QStringList m_portAnswers;   // the last search: each port and what answered
     QString m_connectError;   // the last connection's problem, if any
     QMenu* m_stationMenu = nullptr;    // Instrument ▸ Degas station (an operator signed in)
     QMap<int, sorb::Sample> m_ready;   // ports loaded and waiting to start together (analysers that start all ports at once)
 
     // header
-    InstrumentMenu* m_instrument = nullptr;   // files only, the instruments, or the simulator
+    QLabel* m_link = nullptr;                 // "Connected to", "Not connected"
+    QAction* m_practice = nullptr;            // Help > Practice run: the simulator
     QPushButton* m_connect = nullptr;
-    bool m_choosing = false;                  // a choice in the menu is being carried out
     Dot *m_tsDot = nullptr, *m_spDot = nullptr;
     QLabel *m_tsState = nullptr, *m_spState = nullptr, *m_sim = nullptr;
     QPushButton* m_userChip = nullptr;
@@ -236,6 +251,7 @@ private:
     sorb::Sample m_ref;                     // its data
     bool loadRef();
     QStackedWidget* m_resSettings = nullptr;   // the settings of the plot shown
+    QLabel* m_resSetTitle = nullptr;
     sorb::Sample m_res;
     sorb::Report m_report;
     bool m_resLoading = false;

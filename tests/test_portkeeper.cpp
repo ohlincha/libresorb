@@ -1,10 +1,9 @@
-// The self-reconnecting serial port on a virtual cable (socat pty pair, Linux/macOS; skipped without socat):
-// the cable "pulled" (socat killed) must give lost(), and "plugged back" (socat restarted) opened() again.
+// The self-reconnecting serial port on a virtual cable (two pseudo-terminals, Linux/macOS):
+// the cable "pulled" must give lost(), and "plugged back" opened() again.
 #include "core/portkeeper.h"
+#include "virtualcable.h"
 
-#include <QProcess>
 #include <QSignalSpy>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -13,27 +12,15 @@ using namespace sorb;
 class TestPortKeeper : public QObject {
     Q_OBJECT
     QTemporaryDir m_dir;
-    QString m_socat;
-    QProcess* cable() {
-        auto* p = new QProcess(this);
-        p->start(m_socat, {"pty,raw,echo=0,link=" + m_dir.filePath("a"), "pty,raw,echo=0,link=" + m_dir.filePath("b")});
-        p->waitForStarted();
-        for (int i = 0; i < 50 && !QFile::exists(m_dir.filePath("a")); ++i) QTest::qWait(50);
-        return p;
-    }
-    static void pull(QProcess* p) {
-        p->kill();
-        p->waitForFinished();
-        delete p;
-    }
+    VirtualCable* cable() { return new VirtualCable(m_dir.filePath("a"), m_dir.filePath("b")); }
+    static void pull(VirtualCable* c) { delete c; }
 private slots:
     void initTestCase() {
-        m_socat = QStandardPaths::findExecutable("socat");
-        if (m_socat.isEmpty()) QSKIP("socat not installed");
+        if (!VirtualCable::available()) QSKIP("no pseudo-terminals on this system");
     }
 
     void reopensAfterPull() {
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         PortKeeper k(m_dir.filePath("a"), 19200);
         QSignalSpy opened(&k, &PortKeeper::opened), lost(&k, &PortKeeper::lost);
         QString e;
@@ -55,7 +42,7 @@ private slots:
         QString e;
         QVERIFY(!k.open(&e));   // no cable yet
         QVERIFY(!e.isEmpty());
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         QTRY_VERIFY_WITH_TIMEOUT(opened.count() == 1, 15000);
         pull(c);
         k.close();

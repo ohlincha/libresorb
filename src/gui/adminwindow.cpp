@@ -174,9 +174,9 @@ void AdminWindow::showTab(int i) {
 // ---------------------------------------------------------------- usage log
 
 QWidget* AdminWindow::buildUsage() {
-    m_usage = table({"Start", "End", "Duration", "User", "Group", "Runs", "Ended", "Samples / notes"});
+    m_usage = table({"Signed in", "Signed out", "Duration (h:mm)", "User", "Group", "Analyses and degases started", "Ended by", "Samples, notes"});
     m_usage->setCursor(Qt::PointingHandCursor);
-    m_usage->setToolTip("Click a session to see its log. Green: normal; orange: warnings; red: errors.");
+    m_usage->setToolTip("Click a session for its log. Green: no warnings. Orange: warnings. Red: errors.");
     m_usage->setSortingEnabled(true);
     m_usage->setIconSize(QSize(12, 12));
     connect(m_usage, &QTableWidget::cellClicked, this, [this](int r) {
@@ -218,9 +218,9 @@ void AdminWindow::reload() {
         m_usage->insertRow(i);
         QStringList notes;
         for (const QString& p : r.problems) notes << "⚠ “" + p + "”";
-        if (r.errors) notes << QStringLiteral("%1 error%2").arg(r.errors).arg(r.errors == 1 ? "" : "s");
+        if (r.errors) notes << QStringLiteral("%1 error%2 in the log").arg(r.errors).arg(r.errors == 1 ? "" : "s");
         for (const QString& n : r.notes) notes << n;
-        const QString ended = !r.ended.isEmpty() ? r.ended : QStringLiteral("signed in or not signed out");
+        const QString ended = !r.ended.isEmpty() ? r.ended : QStringLiteral("no sign-out recorded");
         const int level = r.level();
         auto* start = sortCell(r.start.toString("yyyy-MM-dd HH:mm"), double(qtcompat::secsSinceEpoch(r.start)));
         start->setIcon(levelDot(level));
@@ -270,14 +270,14 @@ void AdminWindow::filterUsage() {
         m_usage->setRowHidden(i, !show);
         if (show) ++n, minutes += r.minutes();
     }
-    m_usageTotal->setText(QStringLiteral("%1 session%2 · %3 h:mm in total").arg(n).arg(n == 1 ? "" : "s", hmm(minutes)));
+    m_usageTotal->setText(QStringLiteral("%1 session%2 listed, total duration %3 (h:mm)").arg(n).arg(n == 1 ? "" : "s", hmm(minutes)));
 }
 
 void AdminWindow::openSession(const UsageRow& r) {
     QDialog d(this);
     d.setWindowTitle("Session log");
     auto* v = new QVBoxLayout(&d);
-    auto* title = new QLabel(QStringLiteral("<b>%1</b>%2 · %3–%4 · %5").arg(r.user.toHtmlEscaped(),
+    auto* title = new QLabel(QStringLiteral("<b>%1</b>%2, signed in %3 to %4, log file %5").arg(r.user.toHtmlEscaped(),
                              r.group.isEmpty() ? QString() : " (" + r.group.toHtmlEscaped() + ")",
                              r.start.toString("yyyy-MM-dd HH:mm"), r.end.toString("HH:mm"), r.log.toHtmlEscaped()));
     title->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -312,7 +312,7 @@ void AdminWindow::openSession(const UsageRow& r) {
         if (l >= 2) ++nErr;
         else if (l == 1) ++nWarn;
     }
-    counts->setText(QStringLiteral("%1 error%2 · %3 warning%4").arg(nErr).arg(nErr == 1 ? "" : "s").arg(nWarn).arg(nWarn == 1 ? "" : "s"));
+    counts->setText(QStringLiteral("%1 error%2, %3 warning%4 in this session").arg(nErr).arg(nErr == 1 ? "" : "s").arg(nWarn).arg(nWarn == 1 ? "" : "s"));
     firstErr->setEnabled(nErr > 0);
     auto firstErrorLine = std::make_shared<int>(-1);
     auto fill = [=] {
@@ -339,7 +339,7 @@ void AdminWindow::openSession(const UsageRow& r) {
             ++line;
         }
         if (line == 0) text->setPlainText(ev.isEmpty() ? QStringLiteral("This session's log is not in the logs folder.")
-                                                       : QStringLiteral("Nothing to show."));
+                                                       : QStringLiteral("No entries of this kind."));
         text->moveCursor(QTextCursor::Start);
     };
     auto goFirstError = [=] {

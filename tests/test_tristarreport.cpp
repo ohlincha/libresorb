@@ -230,7 +230,7 @@ private slots:
         QCOMPARE(v[0].key, QString("bet.area_m2_g"));
         QVERIFY(v[0].same && std::abs(v[0].difference()) < 0.01);
         bool said = false;
-        for (const Report::Advice& a : r.assessment) said = said || a.text.contains("as here");
+        for (const Report::Advice& a : r.assessment) said = said || a.text.contains("from the same points");
         QVERIFY(said);
         // another range: said, not called a disagreement
         Sample other = Sample::fromJson(s.toJson());

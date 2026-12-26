@@ -133,7 +133,7 @@ Long messages: type, u32 total length, then the bytes in parts of 1024. The scri
 |---|---|---|
 | `0A` | 3 × f32 | sample mass per port (g; 1.0 for unused ports) |
 | `08` | 3 × u8 | port state: 3 = in analysis (start), 4 = finished (after the end) |
-| `0B` | u8 port index (0–2), f32 warm, f32 cold | entered free space (cm³), one per port |
+| `0B` | u8 port index (0–2), f32 warm, f32 cold | entered free space (the gas that fills the tube at 760 mmHg, cm³ STP), one per port |
 | `0C` | u8 port index, f32 bath T (K), f32 non-ideality (1/mmHg), f32 0 | bath and gas, one per port |
 | `0D` | u8 port index, f32 | P0 estimate (mmHg), one per port |
 | `11` | 70 bytes: port mask (+0), rates f32 per port (+7), 50.0 (+19), unrestricted-from f32 per port (+23), time u32 s (+49), stage (+53) | evacuate |

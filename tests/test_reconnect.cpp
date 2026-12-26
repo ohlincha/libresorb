@@ -1,6 +1,7 @@
-// The SmartPrep driver against a fake degasser on a virtual cable (socat; skipped without it): it connects, notices
+// The SmartPrep driver against a fake degasser on a virtual cable (virtualcable.h): it connects, notices
 // silence, recovers when the degasser answers again, and reconnects after the cable is pulled and plugged back.
 #include "faketristar.h"
+#include "virtualcable.h"
 
 #include "core/smartprep.h"
 #include "core/tristar.h"
@@ -18,10 +19,8 @@
 #include <QtEndian>
 #include <cstring>
 
-#include <QProcess>
 #include <QSerialPort>
 #include <QSignalSpy>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -122,23 +121,20 @@ public:
 };
 
 
+// the packages are built and tested as root, for whom no folder is locked
+static bool writesEverywhere() {
+#ifdef Q_OS_UNIX
+    return ::geteuid() == 0;
+#else
+    return false;
+#endif
+}
+
 class TestReconnect : public QObject {
     Q_OBJECT
     QTemporaryDir m_dir;
-    QString m_socat;
-    QProcess* cable() {
-        QFile::remove(m_dir.filePath("a"));
-        auto* p = new QProcess(this);
-        p->start(m_socat, {"pty,raw,echo=0,link=" + m_dir.filePath("a"), "pty,raw,echo=0,link=" + m_dir.filePath("b")});
-        p->waitForStarted();
-        for (int i = 0; i < 50 && !QFile::exists(m_dir.filePath("b")); ++i) QTest::qWait(50);
-        return p;
-    }
-    static void pull(QProcess* p) {
-        p->kill();
-        p->waitForFinished();
-        delete p;
-    }
+    VirtualCable* cable() { return new VirtualCable(m_dir.filePath("a"), m_dir.filePath("b")); }
+    static void pull(VirtualCable* c) { delete c; }
     static QByteArray testCalibration() {
         QByteArray cal(67, 0);
         for (int i = 0; i < 67; ++i) cal[i] = char(i * 7);
@@ -155,7 +151,7 @@ class TestReconnect : public QObject {
     }
     // a driver with control and a calibration, connected to a fresh fake instrument
     struct Rig {
-        QProcess* cable;
+        VirtualCable* cable;
         FakeTriStar* dev;
         tristar::SerialAnalyser* a;
     };
@@ -226,7 +222,7 @@ class TestReconnect : public QObject {
     }
     struct Dev {   // the fake instrument on its cable, for a Session
         TestReconnect* t;
-        QProcess* cable;
+        VirtualCable* cable;
         FakeTriStar tri;
         explicit Dev(TestReconnect* t) : t(t), cable(t->cable()), tri(t->m_dir.filePath("b")) { tri.open(); }
         ~Dev() {
@@ -247,12 +243,11 @@ private slots:
         }
     }
     void initTestCase() {
-        m_socat = QStandardPaths::findExecutable("socat");
-        if (m_socat.isEmpty()) QSKIP("socat not installed");
+        if (!VirtualCable::available()) QSKIP("no pseudo-terminals on this system");
     }
 
     void triStarRecovers() {
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeTriStar(m_dir.filePath("b"));
         QVERIFY(dev->open());
         tristar::SerialAnalyser a(m_dir.filePath("a"));
@@ -289,7 +284,7 @@ private slots:
     }
 
     void smartPrepRecovers() {
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
         QVERIFY(dev->open());
         smartprep::SerialDegasser d(m_dir.filePath("a"));
@@ -317,7 +312,7 @@ private slots:
 
     // An analysis running on the TriStar (started elsewhere): no start, and port commands only for a real port
     void triStarBusyRefusesStart() {
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeTriStar(m_dir.filePath("b"));
         QVERIFY(dev->open());
         tristar::SerialAnalyser a(m_dir.filePath("a"));
@@ -349,7 +344,7 @@ private slots:
     // start message, the free space and points read back as their counts grow, port 3 cancelled (bit mask 04) while
     // port 1 goes on, the sign-off (11) once the instrument reports the end, and the quantity adsorbed computed here
     void triStarRun() {
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeTriStar(m_dir.filePath("b"));
         QVERIFY(dev->open());
         tristar::SerialAnalyser a(m_dir.filePath("a"));
@@ -415,7 +410,7 @@ private slots:
     // Switched on: EXE starts the degasser's program (as the manufacturer's software); the start and end flags are
     // cleared with CLR, and a finished programme (flag F) is complete at once
     void smartPrepStartUpAndFlags() {
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
         dev->app = false;
         QVERIFY(dev->open());
@@ -452,7 +447,7 @@ private slots:
     // Stop: the station is stopped only when the SmartPrep acknowledges CAN; a lost CAN is sent again; the
     // station shows cooling (busy) and then Stopped, until cleared
     void smartPrepStopAcknowledged() {
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
         QVERIFY(dev->open());
         smartprep::SerialDegasser d(m_dir.filePath("a"));
@@ -757,6 +752,7 @@ private slots:
 
     // The points cannot be put aside (a full or read-only disk): nothing is removed, and the answer can be given again
     void notOursButDiskFull() {
+        if (writesEverywhere()) QSKIP("an administrator can write to a locked folder");
         Dev d(this);
         d.tri.run = 4;
         d.tri.state[0] = 4;
@@ -856,6 +852,7 @@ private slots:
 
     // Disconnected and connected again with an ended port's points not saved: they are not forgotten
     void unsavedPointsOutliveADisconnection() {
+        if (writesEverywhere()) QSKIP("an administrator can write to a locked folder");
         Dev d(this);
         d.tri.run = 1;
         d.tri.state[0] = d.tri.state[1] = 3;
@@ -1189,6 +1186,7 @@ private slots:
     // The points could not be saved (a full or read-only disk): no sign-off, the instrument keeps its copy until
     // they are saved
     void sessionSignOffWaitsForSave() {
+        if (writesEverywhere()) QSKIP("an administrator can write to a locked folder");
         QTemporaryDir root;
         QFile cal(root.filePath("TEST.CAL"));
         QVERIFY(cal.open(QIODevice::WriteOnly));
@@ -1196,7 +1194,7 @@ private slots:
         head += QByteArray(8, 0) + QByteArray(1, 1);
         cal.write(head + testCalibration());
         cal.close();
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeTriStar(m_dir.filePath("b"));
         QVERIFY(dev->open());
         {
@@ -1233,6 +1231,7 @@ private slots:
 
     // A port that ends while the other goes on, its last point not saved: the sign-off waits for it all the same
     void signOffWaitsForAnEarlierPortsSave() {
+        if (writesEverywhere()) QSKIP("an administrator can write to a locked folder");
         Dev d(this);
         d.tri.run = 1;
         d.tri.state[0] = d.tri.state[1] = 3;
@@ -1265,7 +1264,7 @@ private slots:
     // A start that never reaches the degasser does not leave the station "in use"; a garbled version answer does not
     // restart the degasser's program; a degas taken up again that was cancelled (K) is not complete
     void smartPrepLostStart() {
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
         dev->garbledQry = true;
         dev->dropDeg = 1;
@@ -1304,7 +1303,7 @@ private slots:
     // over when the heater goes off; Stop then changes nothing; the gas goes off and the sample comes off while the
     // station cools; the next degas waits until the SmartPrep calls the station free
     void smartPrepCoolingBehindAnOldFlag() {
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
         dev->station[0] = " 26  20CIMK0 3";
         QVERIFY(dev->open());
@@ -1383,7 +1382,7 @@ private slots:
         QFETCH(QByteArray, heating);
         QFETCH(QByteArray, off);
         QFETCH(bool, complete);
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
         dev->station[3] = heating;
         QVERIFY(dev->open());
@@ -1442,7 +1441,7 @@ private slots:
         QFETCH(int, minutes);
         QFETCH(bool, complete);
         const auto reset = qScopeGuard([] { g_clockShift = 0; });
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
         QTemporaryDir root;
         QScopedPointer<Session> ses(new Session(root.path()));
@@ -1505,7 +1504,7 @@ private slots:
         const QDateTime begin(QDate(2026, 1, 15), at);
         g_clockShift = QDateTime::currentDateTime().secsTo(begin);
         QVERIFY(std::abs(QDateTime::currentDateTime().secsTo(begin)) <= 2);   // Qt sees the moved clock
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
         dev->station[0] = "149 150OD0S2MK0 3";           // K of an earlier cancel: only the time tells
         dev->station[1] = "149 150OD0S30MK0 3";
@@ -1555,7 +1554,7 @@ private slots:
 
     // The heating ended while the link was away, or while LibreSorb was closed (adopt); the station still cools
     void smartPrepReconnectsWhileCooling() {
-        QProcess* c = cable();
+        VirtualCable* c = cable();
         auto* dev = new FakeSmartPrep(m_dir.filePath("b"));
         dev->station[0] = "149 150OD0S1MK0 3";           // the last minute
         dev->station[1] = dev->station[2] = "100  20OCMK0 3";

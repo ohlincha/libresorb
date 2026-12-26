@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 0.9.21 (26 December 2026)
+
+- `LibreSorbCLI --remote COMMAND` drives the open window: pages, settings, analyses, exports, menus, dialogs, pictures. `--remote help` lists the commands; answers are JSON.
+- "Files only" and the instrument menu are gone: files always open. At the start LibreSorb asks only the serial ports the instruments used last. **Find instrument** asks the others and lists what answered.
+- Every number says what it is and of what: mass before degas or degassed, BET range and points, BJH branch, what a remaining time ends in.
+- Free space is named for what it is: the amount of gas that fills the tube at 760 mmHg, in cm³ STP. No calculation changed.
+- Assessments in short sentences: what was found, what to do.
+- PDF report: light plots, no cut names.
+- CSV export: clearer headings (mass, adsorbed quantity, time, left-out points, BJH branch) and the BET range. Columns and numbers as before.
+- Every control in every dialog has a name for `--remote`.
+- The simulator is *Help ▸ Practice run*.
+
 ## 0.9.20 (25 December 2026)
 
 Opens the reports of the TriStar 3000 software saved as Excel (.XLS, .xlsx), with its BET area, C, t-plot and BJH values beside LibreSorb's own; a file without an isotherm, or with numbers that cannot be read for certain, is refused with the reason.

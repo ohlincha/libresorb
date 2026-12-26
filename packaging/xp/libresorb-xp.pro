@@ -1,7 +1,7 @@
 # LibreSorb for Windows XP: Qt 5.6 (static, 32-bit), built with qmake. Use packaging/xp/build-xp.sh.
 TEMPLATE = app
 TARGET = LibreSorb
-QT += core gui widgets serialport
+QT += core gui widgets network serialport
 CONFIG += release static
 CONFIG -= debug_and_release
 ROOT = $$PWD/../..

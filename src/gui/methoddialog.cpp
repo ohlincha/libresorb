@@ -77,6 +77,7 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
     auto* top = new QHBoxLayout;
     top->addWidget(new QLabel("Name"));
     m_name = new QLineEdit;
+    m_name->setProperty("field", QStringLiteral("name"));
     top->addWidget(m_name, 1);
     v->addLayout(top);
 
@@ -97,8 +98,11 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
     m_fsMode->addItem("Entered", "entered");
     m_fsMode->addItem("Calculated (from the sample density)", "calculated");
     fs->addRow("Free space", m_fsMode);
-    fs->addRow("Warm", m_warm = dspin(0, 200, 4, "cm³"));
-    fs->addRow("Cold", m_cold = dspin(0, 400, 4, "cm³"));
+    fs->addRow("Warm", m_warm = dspin(0, 200, 4, "cm³ STP"));
+    m_warm->setToolTip("Gas in the tube at 760 mmHg, tube at room temperature");
+    fs->addRow("Cold", m_cold = dspin(0, 400, 4, "cm³ STP"));
+    for (auto* b : {m_warm, m_cold}) b->setMinimumWidth(142), b->setMaximumWidth(142);   // the unit is longer than elsewhere
+    m_cold->setToolTip("Gas in the tube at 760 mmHg, sample end at the bath temperature");
     fs->addRow("Evacuate after", m_fsEvacH = dspin(0, 100, 2, "h"));
     fs->addRow("", m_lowerDewar = new QCheckBox("Lower the dewar"));
     auto* outRow = new QHBoxLayout;
@@ -171,7 +175,7 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
     m_table->verticalHeader()->setDefaultSectionSize(28);
     m_table->verticalHeader()->hide();
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
-    for (int c = 0; c < 6; ++c) m_table->setColumnWidth(c, c == 0 ? 58 : c == 1 ? 62 : 38);
+    for (int c = 0; c < 6; ++c) m_table->setColumnWidth(c, c == 0 ? 72 : c == 1 ? 54 : 36);
     m_table->horizontalHeader()->setStretchLastSection(true);
     m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_table->setMinimumWidth(300);
