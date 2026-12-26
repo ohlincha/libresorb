@@ -1992,7 +1992,7 @@ void MainWindow::refreshAnalysis() {
                                       .arg(statusLabel(smp.status, smp.start.isValid()))
                                       .arg(smp.points.size())
                                       .arg(smp.start.toString("d MMM HH:mm"), smp.end.toString("d MMM HH:mm"))
-                                      .arg(r.bet.ok ? QStringLiteral("\nBET surface area %1 m²/g").arg(r.bet.area, 0, 'f', 2) : QString()));
+                                      .arg(r.bet.valid ? QStringLiteral("\nBET surface area %1 m²/g").arg(r.bet.area, 0, 'f', 2) : r.betFault().isEmpty() ? QString() : "\nBET surface area: " + r.betFault()));
         }
     }
     if (page == 1 && have) {
@@ -2228,6 +2228,9 @@ void MainWindow::updateAdvice(int tab) {
             text += QStringLiteral("<p style='margin:0 0 6px 0'>%1&nbsp;&nbsp;%2</p>")
                         .arg(a.warn ? "→" : "•", a.text.toHtmlEscaped());
         if (!text.isEmpty()) text = "<p style='margin:0 0 6px 0'><b>Assessment</b></p>" + text;
+    } else if (!r.onlyN2.isEmpty() && (tab == TabTplot || tab == TabAlphaS || tab == TabMp || tab == TabBjh || tab == TabNldft)) {
+        text = r.onlyN2;
+        level = "no";
     } else if (k.notSuited.contains(name)) {
         text = QStringLiteral("Not suited to this isotherm (%1). See the assessment on the Isotherm tab.").arg(k.summary());
         level = "no";
@@ -2303,12 +2306,13 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
     auto unit = [](double v, int dec, const QString& u) { return std::isfinite(v) ? QStringLiteral("%1 %2").arg(v, 0, 'f', dec).arg(u) : QStringLiteral("–"); };
     auto dubinin = [&](const calc::Dubinin& d, const QString& name) {
         if (!d.ok) return row(name, "fewer than 2 points");
-        row(name + " micropore volume", QStringLiteral("%1 ± %2 cm³/g").arg(d.volume, 0, 'f', 4).arg(d.volumeErr, 0, 'f', 4));
+        row(name + " micropore volume", std::isfinite(d.volumeErr) ? QStringLiteral("%1 ± %2 cm³/g").arg(d.volume, 0, 'f', 4).arg(d.volumeErr, 0, 'f', 4)
+                                                                  : unit(d.volume, 4, "cm³/g (2 points: no error estimate)"));
         row(name + " equivalent surface area", unit(d.area, 2, "m²/g"));
         row(name + " characteristic energy", unit(d.energy, 3, "kJ/mol"));
         row(name + " micropore capacity", unit(d.capacity, 2, "cm³/g STP"));
         if (d.astakhov) {
-            row(name + QStringLiteral(" exponent%1").arg(m_res.report.daOptimise ? " (optimised)" : ""), QString::number(d.exponent, 'f', 4));
+            row(name + QStringLiteral(" exponent%1").arg(d.optimised ? " (optimised)" : ""), QString::number(d.exponent, 'f', 4));
             row(name + " mean pore width (Medek)", unit(d.meanWidthNm, 3, "nm"));
             row(name + " modal pore width (Medek)", unit(d.modeWidthNm, 3, "nm"));
             row(name + " largest dV/dW", unit(d.maxDvdD, 4, "cm³/g·nm"));
@@ -2316,12 +2320,14 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
         row(name + " fit", QStringLiteral("%1 points, r = %2").arg(d.fit.n).arg(std::abs(d.fit.r), 0, 'f', 5));
     };
     auto mp = [&] {
+        if (!r.onlyN2.isEmpty()) return row("MP method", "only for N₂ at 77 K");
         if (!r.mp.ok) return row("MP method", "fewer than 2 points");
         row("MP micropore volume", unit(r.mp.cumVolume, 4, "cm³/g"));
         row("MP micropore area", unit(r.mp.cumArea, 2, "m²/g"));
         row("MP external area", unit(r.mp.rows.last().remaining, 2, "m²/g"));
     };
     auto alpha = [&] {
+        if (!r.onlyN2.isEmpty()) return row("αs", "only for N₂ at 77 K");
         if (!r.alphaS.ok) return row("αs", "fewer than 2 points");
         row("αs external area", unit(r.alphaS.externalArea, 2, "m²/g"));
         row("αs micropore volume", unit(r.alphaS.microporeVolume, 5, "cm³/g"));
@@ -2355,9 +2361,12 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
             row("NLDFT modal pore width", unit(n.modeNm, 2, "nm"));
         }
     }
+    if (!r.bet.ok && !r.betFault().isEmpty()) row("BET surface area", r.betFault());
     if (r.bet.ok) {
-        row("BET surface area", QStringLiteral("%1 ± %2 m²/g").arg(r.bet.area, 0, 'f', 2).arg(r.bet.areaErr, 0, 'f', 2));
-        row("± means", "standard error");
+        const bool err = r.bet.valid && std::isfinite(r.bet.areaErr);
+        row("BET surface area", err ? QStringLiteral("%1 ± %2 m²/g").arg(r.bet.area, 0, 'f', 2).arg(r.bet.areaErr, 0, 'f', 2)
+                                    : unit(r.bet.area, 2, "m²/g") + (r.bet.valid ? QString() : ", " + r.betFault()));
+        row("± means", err ? "standard error" : r.bet.valid ? "2 points: no error estimate" : "–");
         row("BET range, P/P₀", QStringLiteral("%1 to %2").arg(m_res.report.betLo, 0, 'f', 3).arg(m_res.report.betHi, 0, 'f', 3));
         row("BET points", QString::number(r.bet.fit.n));
         row("BET C", num(r.bet.c, 1));
@@ -2372,6 +2381,7 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
     if (r.tpv.ok) row(QStringLiteral("Total pore volume, P/P₀ %1").arg(r.tpv.x, 0, 'f', 3), unit(r.tpv.volume, 4, "cm³/g"));
     if (std::isfinite(r.avgPoreWidthNm)) row("Average pore width 4V/A (total V, BET A)", unit(r.avgPoreWidthNm, 2, "nm"));
     const QString br = ", " + m_res.report.bjhBranch;
+    if (!r.onlyN2.isEmpty()) row("t-plot, BJH", "only for N₂ at 77 K");
     if (r.bjh.ok) {
         row("BJH pore volume" + br, unit(r.bjh.cumVolume, 4, "cm³/g"));
         row("BJH pore area" + br, unit(r.bjh.cumArea, 2, "m²/g"));
@@ -2475,7 +2485,7 @@ void MainWindow::drawCompare(int tab) {
             case TabIsotherm:
                 for (int i = 0; i < r.adsX.size(); ++i) a.pts << QPointF(r.adsX[i], r.adsN[i]);
                 for (int i = 0; i < r.desX.size(); ++i) d.pts << QPointF(r.desX[i], r.desN[i]);
-                value = r.bet.ok ? unit(r.bet.area, 1, "m²/g") : QStringLiteral("–");
+                value = r.bet.valid ? unit(r.bet.area, 1, "m²/g") : QStringLiteral("–");
                 break;
             case TabTplot:
                 a.line = false;
@@ -2619,6 +2629,7 @@ void MainWindow::refreshResult() {
         a.line = false;
         for (int i = 0; i < r.adsX.size(); ++i) {
             if (r.adsX[i] > (bet ? 0.5 : 0.6)) continue;
+            if (!(r.adsX[i] > 0 && r.adsN[i] > 0)) continue;   // no transform
             const double xv = bet ? r.adsX[i] : r.adsP[i];
             const double yv = bet ? r.adsX[i] / ((1 - r.adsX[i]) * r.adsN[i]) : r.adsP[i] / r.adsN[i];
             a.pts << QPointF(xv, yv);
@@ -2629,7 +2640,7 @@ void MainWindow::refreshResult() {
         if (bet) {
             m_resPlot->setLabels("Relative pressure P/P₀", "1/[Q(P₀/P − 1)] (g/cm³ STP)");
             m_resPlot->setBand(m_res.report.betLo, m_res.report.betHi, true);
-            if (r.bet.ok) {
+            if (r.bet.fit.ok) {
                 m_resPlot->setFitLine(r.bet.fit.slope, r.bet.fit.intercept, m_res.report.betLo, m_res.report.betHi);
                 m_resFit->setText(QStringLiteral("BET fit: P/P₀ %1 to %2, %3 points, correlation r = %4").arg(m_res.report.betLo, 0, 'f', 2).arg(m_res.report.betHi, 0, 'f', 2).arg(r.bet.fit.n).arg(r.bet.fit.r, 0, 'f', 5));
             }

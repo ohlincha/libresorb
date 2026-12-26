@@ -65,7 +65,7 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
         info("Polymer: the open loop may be swelling of the sample in N₂.");
     // 2. surface in the tube
     const double mass = s.mass();
-    if (r.bet.ok && mass > 0 && r.bet.area > 0) {
+    if (r.bet.valid && mass > 0 && r.bet.area > 0) {
         const double tube = mass * r.bet.area;
         if (tube < kMinTubeArea)
             warn(QStringLiteral("Only %1 m² of sample surface in the tube (%2 g × %3 m²/g), at least %4 m² needed: BET area not reliable. Use at least %5 g, or measure with krypton.")
@@ -75,10 +75,22 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
             info(QStringLiteral("%1 m² of sample surface in the tube: enough for N₂.").arg(f(tube, 1)));
     }
     // 3. the BET area
+    auto betNotValid = [&] {
+        const calc::BetCheck& b = r.betCheck;
+        const QString what = r.bet.ok ? QStringLiteral("BET C not positive") : QStringLiteral("BET line: slope + intercept not positive");
+        if (b.best >= 0) {
+            const calc::BetRange& g = b.valid[b.best];
+            warn(what + QStringLiteral(": BET area not valid. Use P/P₀ %1 to %2 (BET tab, Use ISO 9277 range): BET area %3 m²/g.")
+                            .arg(f(g.lo, 3), f(g.hi, 3), f(g.area, 2)));
+        } else {
+            warn(what + QStringLiteral(": BET area not valid. Set a BET range that ends at a lower P/P₀; if there are too few points, measure more below P/P₀ 0.1."));
+        }
+    };
+    if (!r.bet.ok && r.betIdx.size() >= 2) betNotValid();
     if (r.bet.ok) {
         const calc::BetCheck& b = r.betCheck;
-        if (r.bet.c <= 0) {
-            warn("BET C negative: BET area not valid. Use the ISO 9277 range.");
+        if (!r.bet.valid) {
+            betNotValid();
         } else if (b.current.ok()) {
             info(QStringLiteral("BET area %1 m²/g: BET range meets the ISO 9277 criteria.").arg(f(r.bet.area, 2)));
         } else if (b.best >= 0) {
@@ -112,7 +124,9 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
         warn("No points below P/P₀ 0.01: micropore widths (Dubinin, NLDFT) not reliable. Add low-pressure dosing.");
     // 5. pore sizes: BJH, honestly
     const bool loop = r.closure.hysteresis;
-    if (!t.isEmpty()) {
+    if (!r.onlyN2.isEmpty()) {
+        info("t-plot, αs, MP, BJH, NLDFT: " + r.onlyN2.left(1).toLower() + r.onlyN2.mid(1));
+    } else if (!t.isEmpty()) {
         if ((t == "II" || t == "III") && !loop)
             warn("No mesopores: do not report BJH pore sizes. Measure macropores with mercury porosimetry or imaging.");
         else if (micro)
@@ -198,6 +212,21 @@ static void assessStated(const Sample& s, Report* r) {
                                                            .arg(b["from"].toDouble(), 0, 'f', 3).arg(b["to"].toDouble(), 0, 'f', 3).arg(area->ours, 0, 'g', 4)};
 }
 
+QString Report::betFault() const {
+    if (betIdx.size() < 2) return adsX.isEmpty() ? QString() : QStringLiteral("fewer than 2 points in the BET range");
+    if (!bet.ok) return QStringLiteral("no BET area: slope + intercept not positive");
+    return bet.valid ? QString() : QStringLiteral("not valid: BET C not positive");
+}
+
+// The thickness curves, the Kelvin factor and the NLDFT kernels are for nitrogen near its boiling point.
+static QString onlyForN2(const Adsorptive& g) {
+    const QString f = g.formula.trimmed().toUpper();
+    const bool n2 = f.isEmpty() || f == "N2" || f == QStringLiteral("N₂") || f == "NITROGEN";
+    if (n2 && std::abs(g.bathK - 77.35) <= 3) return {};
+    return QStringLiteral("Not calculated for %1 at %2 K: thickness curves, Kelvin factor and NLDFT kernels are for N₂ at 77 K.")
+        .arg(n2 ? QStringLiteral("N₂") : g.formula.trimmed()).arg(g.bathK, 0, 'f', 1);
+}
+
 Report computeReport(const Sample& s) {
     Report r;
     for (int i = 0; i < s.points.size(); ++i) {
@@ -217,7 +246,7 @@ Report computeReport(const Sample& s) {
     const double csa = s.method.gas.csa, den = s.method.gas.density;
     QVector<double> bx, bn, bp;
     for (int i = 0; i < r.adsX.size(); ++i)
-        if (r.adsX[i] >= o.betLo - 1e-9 && r.adsX[i] <= o.betHi + 1e-9) {
+        if (r.adsX[i] >= o.betLo - 1e-9 && r.adsX[i] <= o.betHi + 1e-9 && r.adsX[i] > 0 && r.adsX[i] < 1 && r.adsN[i] > 0) {
             r.betIdx << i;
             bx << r.adsX[i];
             bn << r.adsN[i];
@@ -228,8 +257,11 @@ Report computeReport(const Sample& s) {
         r.single = calc::betSinglePoint(bx, bn, csa, 0.3);
         r.langmuir = calc::langmuir(bp, bn, csa);
     }
-    r.tplot = calc::tplot(r.adsX, r.adsN, calc::curveFromName(o.tCurve), o.tMin, o.tMax,
-                          r.bet.ok ? r.bet.area : NAN, den);
+    r.onlyN2 = onlyForN2(s.method.gas);
+    const bool n2 = r.onlyN2.isEmpty();
+    if (n2)
+        r.tplot = calc::tplot(r.adsX, r.adsN, calc::curveFromName(o.tCurve), o.tMin, o.tMax,
+                              r.bet.valid ? r.bet.area : NAN, den);
     // total pore volume: the adsorption point nearest to the chosen P/P0, if one is within 0.01
     calc::PoreVolume tpv = calc::totalPoreVolume(r.adsX, r.adsN, o.tpvAt, den);
     if (tpv.ok && std::abs(tpv.x - o.tpvAt) <= 0.01) r.tpv = tpv;
@@ -247,12 +279,12 @@ Report computeReport(const Sample& s) {
         }
     }
     const bool kjs = calc::curveFromName(o.bjhCurve) == calc::Curve::Kjs;
-    if (fx.size() >= 3)
+    if (n2 && fx.size() >= 3)
         r.bjh = calc::bjh(fx, fn, des ? calc::Branch::Desorption : calc::Branch::Adsorption,
                           calc::curveFromName(o.bjhCurve), o.bjhMinNm * 10, o.bjhMaxNm * 10,
                           kjs ? calc::kjsKelvinFactor(s.method.gas.bathK) : s.method.gas.adsorbateFactor, 0.0, den,
                           kjs ? calc::kKjsOffset : 0.0);
-    if (r.tpv.ok && r.bet.ok && r.bet.area > 0) r.avgPoreWidthNm = 4.0 * r.tpv.volume / r.bet.area * 1e3;
+    if (r.tpv.ok && r.bet.valid && r.bet.area > 0) r.avgPoreWidthNm = 4.0 * r.tpv.volume / r.bet.area * 1e3;
     // micropores: Dubinin on the points in its range, MP up to its P/P0, alpha-s on all adsorption points
     QVector<double> dx, dn, mx, mn;
     for (int i = 0; i < r.adsX.size(); ++i) {
@@ -266,8 +298,8 @@ Report computeReport(const Sample& s) {
     const double bath = s.method.gas.bathK;
     r.dr = calc::dubinin(dx, dn, false, 2.0, false, o.dubBeta, bath, csa, den);
     r.da = calc::dubinin(dx, dn, true, o.daExponent, o.daOptimise, o.dubBeta, bath, csa, den);
-    r.mp = calc::mpMethod(mx, mn, calc::curveFromName(o.mpCurve), 0.2, den);
-    r.alphaS = calc::alphaS(r.adsX, r.adsN, calc::curveFromName(o.asCurve), o.asLo, o.asHi, den);
+    if (n2) r.mp = calc::mpMethod(mx, mn, calc::curveFromName(o.mpCurve), 0.2, den);
+    if (n2) r.alphaS = calc::alphaS(r.adsX, r.adsN, calc::curveFromName(o.asCurve), o.asLo, o.asHi, den);
     // reading the isotherm: BET C over the usual range (not the chosen one), loop, type
     r.betCheck = calc::betConsistency(r.adsX, r.adsN, r.betIdx, csa);
     QVector<double> sx, sn;
@@ -298,6 +330,12 @@ QString nldftKernelFor(const Sample& s, const Report& r) {
 
 nldft::Result computeNldft(const Sample& s, const Report& r) {
     const QString id = nldftKernelFor(s, r);
+    if (!r.onlyN2.isEmpty()) {
+        nldft::Result e;
+        e.kernel = id;
+        e.error = r.onlyN2;
+        return e;
+    }
     const nldft::Kernel* k = nldft::builtinKernel(id);
     if (!k) {
         nldft::Result e;
@@ -324,8 +362,10 @@ QJsonObject reportJson(const Sample& s, const Report& r) {
     QJsonObject o{{"sample", s.name}, {"id", s.id}, {"mass_g", jv(s.mass())}, {"material", s.material}, {"points", int(s.points.size())},
                   {"settings", s.report.toJson()}};
     if (r.bet.ok)
-        o["bet"] = QJsonObject{{"area_m2_g", r.bet.area}, {"area_err_m2_g", jv(r.bet.areaErr)}, {"c", jv(r.bet.c)},
+        o["bet"] = QJsonObject{{"area_m2_g", r.bet.area}, {"area_err_m2_g", jv(r.bet.areaErr)}, {"c", jv(r.bet.c)}, {"valid", r.bet.valid},
                                {"monolayer_cm3_g", r.bet.vm}, {"r", jv(r.bet.fit.r)}, {"points", r.bet.fit.n}};
+    if (const QString e = r.betFault(); !e.isEmpty()) o["bet_note"] = e;
+    if (!r.onlyN2.isEmpty()) o["pore_sizes_note"] = r.onlyN2;
     if (r.single.ok) o["single_point"] = QJsonObject{{"area_m2_g", r.single.area}, {"x", r.single.x}};
     if (r.langmuir.ok)
         o["langmuir"] = QJsonObject{{"area_m2_g", r.langmuir.area}, {"b_per_mmHg", jv(r.langmuir.b)}, {"r", jv(r.langmuir.fit.r)}};
@@ -426,6 +466,8 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
         out += row("BET C", r.bet.c, "");
         out += row("BET correlation coefficient", r.bet.fit.r, "");
     }
+    if (const QString e = r.betFault(); !e.isEmpty()) out += "BET surface area note,\"" + e.toUtf8() + "\",\n";
+    if (!r.onlyN2.isEmpty()) out += "t-plot alpha-s MP BJH NLDFT note,\"" + r.onlyN2.toUtf8() + "\",\n";
     if (r.single.ok) out += row(QStringLiteral("single point area at P/P0 %1").arg(r.single.x, 0, 'f', 3), r.single.area, "m2/g");
     if (r.langmuir.ok) out += row("Langmuir surface area", r.langmuir.area, "m2/g");
     if (r.tplot.ok) {

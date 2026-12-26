@@ -24,6 +24,9 @@ struct Report {
     calc::Mp mp;
     calc::AlphaS alphaS;
     double avgPoreWidthNm = NAN;   // 4V/A (BET)
+    QString onlyN2;                 // why there is no t-plot, αs, MP, BJH or NLDFT; empty for N2 at 77 K
+    // why the BET area is not one, for the place where the number stands; empty when it is
+    QString betFault() const;
     calc::BetCheck betCheck;        // ISO 9277 criteria for the BET range, and the ranges meeting them
     calc::Closure closure;          // the hysteresis loop and where it closes
     calc::Classification iupac;     // isotherm and hysteresis type, methods suited
