@@ -10,7 +10,7 @@ Results that could be wrong without a word are now right, or say so. Isotherms m
 - BET C not positive: the area says "not valid", and the assessment gives the range to use. Points with N ≤ 0 are left out of the BET and Langmuir fits; one of them could make the area "nan".
 - A BET or Dubinin line through two points: "no error estimate" instead of ± 0. The Dubinin–Astakhov exponent is optimised from three points on.
 - A P/P₀ measured twice no longer spoils the MP result, nor the search for the ISO 9277 range.
-- BJH: points that a file lists in another order than measured are sorted first.
+- BJH: points that a file lists in another order than measured are sorted first, also a whole branch listed backwards.
 - Help ▸ Methods and references: which points and intervals BJH uses, what the ± of the BET area means.
 
 ## 0.9.21 (26 December 2026)

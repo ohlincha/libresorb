@@ -77,7 +77,7 @@ static QVector<Report::Advice> assess(const Sample& s, const Report& r) {
     // 3. the BET area
     auto betNotValid = [&] {
         const calc::BetCheck& b = r.betCheck;
-        const QString what = r.bet.ok ? QStringLiteral("BET C not positive") : QStringLiteral("BET line: slope + intercept not positive");
+        const QString what = r.bet.ok ? QStringLiteral("BET C not positive") : r.bet.fit.ok ? QStringLiteral("BET line: slope + intercept not positive") : QStringLiteral("No BET line: all points at the same P/P₀");
         if (b.best >= 0) {
             const calc::BetRange& g = b.valid[b.best];
             warn(what + QStringLiteral(": BET area not valid. Use P/P₀ %1 to %2 (BET tab, Use ISO 9277 range): BET area %3 m²/g.")
@@ -214,6 +214,7 @@ static void assessStated(const Sample& s, Report* r) {
 
 QString Report::betFault() const {
     if (betIdx.size() < 2) return adsX.isEmpty() ? QString() : QStringLiteral("fewer than 2 points in the BET range");
+    if (!bet.fit.ok) return QStringLiteral("no BET line: all points at the same P/P₀");
     if (!bet.ok) return QStringLiteral("no BET area: slope + intercept not positive");
     return bet.valid ? QString() : QStringLiteral("not valid: BET C not positive");
 }

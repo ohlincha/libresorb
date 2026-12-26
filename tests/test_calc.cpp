@@ -183,6 +183,23 @@ private slots:
         QVector<double> rx, rn;
         for (int k : {3, 9, 0, 5, 1, 7, 2, 8, 6, 4}) rx << x[k], rn << n[k];
         QCOMPARE(bjh(rx, rn).cumVolume, a.cumVolume);
+        {   // rising in small steps: out of order as well
+            QVector<double> dx, dn;
+            for (int i = 0; i <= 118; ++i) dx << 0.99 - 0.005 * i, dn << 100 + 300 / (1 + std::exp((0.7 - dx.last()) / 0.02)) + 20 * dx.last();
+            const Bjh down = bjh(dx, dn), up = bjh(QVector<double>(dx.rbegin(), dx.rend()), QVector<double>(dn.rbegin(), dn.rend()));
+            QVERIFY(down.ok && up.ok);
+            QCOMPARE(up.cumVolume, down.cumVolume);
+        }
+        {   // three points at two pressures: every exponent fits, none is reported as optimised
+            const Dubinin d = dubinin({0.001, 0.001, 0.01}, {50, 50.5, 80}, true, 2, true, 0.33, 77.35, 0.162, 0.0015468);
+            QVERIFY(!d.optimised);
+        }
+        {   // a pressure measured twice at the maximum of N(1 - x), the second a little lower: the rise ends there
+            const QVector<double> px{0.05, 0.1, 0.15, 0.2, 0.2, 0.25, 0.3};
+            QVector<double> pn{17, 18, 19, 20, 19.5, 19.8, 18};
+            for (int i = 0; i < pn.size(); ++i) pn[i] /= 1 - px[i];
+            QCOMPARE(betConsistency(px, pn, {0, 1, 2, 3}, 0.162).riseEndX, 0.2);
+        }
         QCOMPARE(bjh(rx, rn, Branch::Adsorption).cumVolume, bjh(QVector<double>(x.rbegin(), x.rend()), QVector<double>(n.rbegin(), n.rend()), Branch::Adsorption).cumVolume);
     }
 

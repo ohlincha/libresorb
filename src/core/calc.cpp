@@ -213,7 +213,8 @@ void selectDecreasing(const QVector<double>& x, const QVector<double>& n, bool p
 // own small steps back stay as they are: the point rules above are made for them.
 static void sortFalling(QVector<double>* x, QVector<double>* n) {
     bool ordered = true;
-    for (int i = 1; i < x->size(); ++i) ordered = ordered && !((*x)[i] > (*x)[i - 1] + 0.02);
+    double low = x->isEmpty() ? 0 : x->first();   // against the lowest so far: a rising list with small steps is out of order, too
+    for (double v : *x) ordered = ordered && !(v > low + 0.02), low = std::min(low, v);
     if (ordered) return;
     QVector<QPair<double, double>> p;
     for (int i = 0; i < x->size(); ++i) p << qMakePair((*x)[i], (*n)[i]);
@@ -332,7 +333,10 @@ Dubinin dubinin(const QVector<double>& x, const QVector<double>& n, bool astakho
             d.lv << std::log10(n[i]);
         }
     if (d.x.size() < 2) return d;
-    d.optimised = astakhov && optimise && d.x.size() > 2;   // a line through two points fits with every exponent
+    QVector<double> pressures = d.x;
+    std::sort(pressures.begin(), pressures.end());
+    pressures.erase(std::unique(pressures.begin(), pressures.end(), [](double a, double b) { return b - a < 1e-9; }), pressures.end());
+    d.optimised = astakhov && optimise && pressures.size() > 2;   // a line through two pressures fits with every exponent
     auto fit = [&](double e) {
         QVector<double> a;
         for (double v : lp1) a << std::pow(v, e);
