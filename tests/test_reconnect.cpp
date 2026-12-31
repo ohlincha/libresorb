@@ -425,6 +425,8 @@ private slots:
         s.id = "s1";
         s.name = "silica";
         QVERIFY2(d.start(1, s, &e), qPrintable(e));
+        QVERIFY(d.state().stations[0].pending && !d.state().stations[0].heating());   // started, not heating yet: a run
+        QVERIFY(!d.state().stations[1].pending);
         QTRY_VERIFY_WITH_TIMEOUT(dev->commands.contains("DEG0" + QByteArray::number(s.degas.stages.size())) ||
                                      std::any_of(dev->commands.begin(), dev->commands.end(), [](const QByteArray& x) { return x.startsWith("DEG0"); }),
                                  5000);
@@ -432,6 +434,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(dev->commands.contains("CLR0"), 5000);
         dev->station[0] = " 60  20OCMF1";             // the end flag
         QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 5000);
+        QVERIFY(!d.state().stations[0].pending);      // ended: no run any more
         QCOMPARE(done.at(0).at(1).toBool(), true);
         QCOMPARE(d.state().stations[0].phase, StationPhase::Cool);   // complete, still cooling
         QCOMPARE(done.at(0).at(2).toString(), QString("Heating finished, cooling"));
@@ -1290,6 +1293,7 @@ private slots:
         QCOMPARE(ended.at(1).at(0).toInt(), 1);
         QCOMPARE(ended.at(1).at(1).toBool(), false);
         QCOMPARE(d.state().stations[0].phase, StationPhase::Free);
+        QVERIFY(!d.state().stations[0].pending);      // a start that never arrived is no run in progress
         QVERIFY(!dev->commands.contains("EXE"));
         QVERIFY2(d.start(1, s, &e), qPrintable(e));   // the station is free again
         QTRY_COMPARE_WITH_TIMEOUT(d.state().stations[0].phase, StationPhase::Soak, 5000);

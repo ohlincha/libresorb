@@ -84,14 +84,27 @@ private slots:
         QString e;
         QVERIFY2(w->session()->startDegas(s, 1, &e), qPrintable(e));
         QVERIFY(w->session()->degasser()->state().stations[0].busy());
-        answerNextQuestion(QMessageBox::No, 1300);   // (the window refreshes twice meanwhile: the menu stays on Simulator)
+        QString shownWhileAsked, asked;
+        QTimer::singleShot(1300, qApp, [&] {   // (the window refreshes twice meanwhile: the menu stays on Simulator)
+            shownWhileAsked = menu->currentText();
+            if (auto* q = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) asked = q->text(), q->button(QMessageBox::No)->click();
+        });
         menu->choose("instruments");   // a run in progress: asked, refused
+        QCOMPARE(shownWhileAsked, QString("Simulator"));   // never the one asked for before the answer
+        QVERIFY2(asked.contains("the points measured stay saved") && !asked.contains("marked as stopped"), qPrintable(asked));
         QVERIFY(w->session()->simulated());
         QCOMPARE(menu->key(), QString("simulator"));
         QCOMPARE(menu->currentText(), QString("Simulator"));
+        w->showView(0);   // the station card shows the sample; then another page in front
+        w->showView(1);
         answerNextQuestion(QMessageBox::Yes, 1300);
         menu->choose("instruments");
         QVERIFY(!w->session()->simulated());
+        for (QLabel* l : w->findChildren<QLabel*>())   // the page not shown no longer shows the simulator's station (remote state)
+            QVERIFY2(!l->text().contains(" · SBA-15"), qPrintable(l->objectName() + ": " + l->text()));   // (station titles: "1 · name")
+        Sample saved;   // a degas without analysis points: saved as a new sample again (as the question says, nothing else)
+        QVERIFY(w->session()->findSample(s.id, &saved));
+        QVERIFY(saved.status != Status::Degassing && saved.status != Status::Analysing);
         QCOMPARE(menu->currentText(), QString("TriStar 3000 + SmartPrep"));
         QVERIFY(connectButton(*w)->isVisible());
         QVERIFY(!w->findChild<QLabel*>("simBanner")->isVisible());

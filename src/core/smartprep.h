@@ -47,7 +47,11 @@ public:
     bool simulated() const override { return false; }
     bool canControl() const override { return m_control; }
     void setControl(bool on);   // off: each command is built, logged (shadow) and refused
-    DegasserState state() const override { return m_st; }
+    DegasserState state() const override {
+        DegasserState s = m_st;
+        for (int i = 0; i < kStations; ++i) s.stations[i].pending = m_prog[i].active && !s.stations[i].heating();
+        return s;
+    }
     bool start(int station, const Sample& sample, QString* error) override;
     bool skip(int station, QString* error) override;
     bool stop(int station, QString* error) override;

@@ -111,6 +111,7 @@ struct StationState {
     StationPhase ended = StationPhase::Free;
     char flag = '0';                     // the SmartPrep's flag: 0 none, S started, F finished, K skipped or cancelled
     bool gas = false;                    // gas flow valve open
+    bool pending = false;                // a degas of ours started (or taken up again) that has not heated yet
     bool heating() const { return phase == StationPhase::Ramp || phase == StationPhase::Soak; }
     bool busy() const { return phase == StationPhase::Ramp || phase == StationPhase::Soak || phase == StationPhase::Cool; }
 };

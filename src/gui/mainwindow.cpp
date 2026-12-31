@@ -232,6 +232,15 @@ MainWindow::MainWindow(const QString& settingsFile, const QString& dataRoot, QWi
     connect(m_session, &Session::instrumentsChanged, this, [this] {
         m_ready.clear();   // loaded ports belong to the connection they were loaded on
         refresh();
+        // both device pages and the sample in Results as they are now (also the pages not shown: the remote state
+        // reads them), so that nothing of the instruments left stays on show or is saved again
+        if (m_views->currentIndex() != 0) refreshDegas();
+        if (m_views->currentIndex() != 1) refreshAnalysis();
+        Sample fresh;
+        if (!m_res.id.isEmpty() && m_session->findSample(m_res.id, &fresh)) {
+            fresh.report = m_res.report;
+            m_res = fresh;
+        }
     });
     connect(m_session, &Session::message, this, [this](const QString& t, bool err) {
         statusBar()->showMessage(t, err ? 15000 : 6000);
@@ -2198,7 +2207,12 @@ void MainWindow::saveReportSettings() {
     r.fRatioRef = m_fRef->currentData().toString();
     m_res.material = m_resMaterial->currentData().toString();
     QString e;
-    Sample s = m_res;
+    Sample s = m_res;   // the report settings on the sample as saved now (its run may have ended meanwhile)
+    if (Sample fresh; m_session->findSample(m_res.id, &fresh)) {
+        fresh.report = m_res.report;
+        fresh.material = m_res.material;
+        s = fresh;
+    }
     if (!m_session->saveSample(s, &e)) statusBar()->showMessage(e, 8000);
     refreshResult();
 }
@@ -3363,14 +3377,10 @@ void MainWindow::openAdmin(int tab) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
-    int runs = 0;
-    if (m_session->analyser())
-        for (const PortState& p : m_session->analyser()->state().ports) runs += p.busy();
-    if (m_session->degasser())
-        for (const StationState& s : m_session->degasser()->state().stations) runs += s.heating();
+    const int runs = runsInProgress();
     // the data are saved after every point; the question is only whether the runs may go on without LibreSorb
     const QString text = m_session->simulated()
-                             ? QStringLiteral("Simulated degas and analysis runs in progress: %1. Quit? They will be marked as stopped.").arg(runs)
+                             ? QStringLiteral("Simulated degas and analysis runs in progress: %1. Quit? They end now; the points measured stay saved.").arg(runs)
                              : QStringLiteral("Degas and analysis runs in progress: %1. They continue on the instruments; LibreSorb fetches the "
                                               "points measured meanwhile when it is started again. Quit?").arg(runs);
     if (runs && !qEnvironmentVariableIsSet("LIBRESORB_SHOT") && QMessageBox::question(this, "Quit", text) != QMessageBox::Yes) {
@@ -3447,12 +3457,14 @@ void MainWindow::openInstruments(const QString& a, const QString& d) {
     refresh();
 }
 
+// Runs that switching or quitting ends here: analyses (also one started by other software, followed here) and degas
+// programmes, also one started but not heating yet.
 int MainWindow::runsInProgress() const {
     int n = 0;
     if (m_session->analyser())
-        for (const PortState& p : m_session->analyser()->state().ports) n += p.busy();
+        for (const PortState& p : m_session->analyser()->state().ports) n += p.busy() || p.elsewhere;
     if (m_session->degasser())
-        for (const StationState& st : m_session->degasser()->state().stations) n += st.heating();
+        for (const StationState& st : m_session->degasser()->state().stations) n += st.heating() || st.pending;
     return n;
 }
 
@@ -3460,7 +3472,7 @@ bool MainWindow::confirmEndRuns(const QString& what) {
     const int n = runsInProgress();
     if (!n) return true;
     const QString text = m_session->simulated()
-        ? QStringLiteral("Simulated degas and analysis runs in progress: %1. %2? They will be marked as stopped.").arg(n).arg(what)
+        ? QStringLiteral("Simulated degas and analysis runs in progress: %1. %2? They end now; the points measured stay saved.").arg(n).arg(what)
         : QStringLiteral("Degas and analysis runs in progress: %1. %2? They continue on the instruments; LibreSorb fetches the points measured "
                          "meanwhile when it connects again.").arg(n).arg(what);
     return QMessageBox::question(this, what, text) == QMessageBox::Yes;
@@ -3471,11 +3483,15 @@ bool MainWindow::confirmEndRuns(const QString& what) {
 bool MainWindow::setSimulator(bool on) {
     const QScopedValueRollback<bool> choosing(m_choosing, true);
     bool done = on == m_session->simulated();
-    if (!done && confirmEndRuns(on ? QStringLiteral("Change to the simulator") : QStringLiteral("Leave the simulator"))) {
-        m_session->disconnectInstruments();
-        m_connectError.clear();
-        if (on) connectSimulator();
-        done = true;
+    if (!done) {
+        m_instrument->select(on ? "instruments" : "simulator", false);   // the menu shows what is in use until the answer
+        if (confirmEndRuns(on ? QStringLiteral("Change to the simulator") : QStringLiteral("Leave the simulator"))) {
+            m_session->disconnectInstruments();
+            m_connectError.clear();
+            if (on) connectSimulator();
+            done = true;
+            m_instrument->select(on ? "simulator" : "instruments", false);
+        }
     }
     m_choosing = false;
     refresh();
