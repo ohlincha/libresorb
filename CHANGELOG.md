@@ -2,7 +2,7 @@
 
 Newest first.
 
-## Unreleased
+## 0.9.23 (31 December 2026)
 
 - The instrument menu is back at the top left: **TriStar 3000 + SmartPrep** or **Simulator**. Every start is on the instruments, also when the
   simulator was used last. Help > Practice run is gone. Files open always.
