@@ -50,7 +50,7 @@ public:
     std::function<void(const QString &key)> remember;
     // at the start: the choice kept last time. It connects nothing, and a detected instrument still goes before it.
     void restore(const QString &key) {
-        if (byHand_ || findData(key) < 0) return;   // ("files" and "simulator" of older versions: the first instrument)
+        if (byHand_ || key == QLatin1String("simulator") || findData(key) < 0) return;   // ("files" and "simulator" of older versions: the first instrument)
         base_ = key;
         put(key);
     }
@@ -125,7 +125,7 @@ protected:
 
 private:
     void keep(const QString &key) {
-        if (key == base_) return;
+        if (key == base_ || key == QLatin1String("simulator")) return;   // (never kept for the next start)
         base_ = key;
         if (remember) remember(key);
     }

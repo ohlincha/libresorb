@@ -196,6 +196,19 @@ private slots:
         QVERIFY(w->session()->analyser() && !w->session()->simulated());
         QCOMPARE(instrumentMenu(*w)->currentText(), QString("TriStar 3000 + SmartPrep"));
     }
+    void theMenuNeverKeepsTheSimulator() {   // the shared control itself, whatever the program does with it
+        InstrumentMenu m({{"a", "A"}, {"b", "B"}, {"simulator", "Simulator"}});
+        QStringList kept;
+        m.remember = [&](const QString& k) { kept << k; };
+        m.restore("simulator");
+        QCOMPARE(m.key(), QString("a"));
+        m.choose("b");
+        m.choose("simulator");
+        QCOMPARE(m.key(), QString("simulator"));
+        QCOMPARE(kept, QStringList{"b"});
+        m.select("simulator");
+        QCOMPARE(kept, QStringList{"b"});
+    }
     void everyControlHasACommand() {
         std::unique_ptr<MainWindow> w(window());
         const QStringList none = w->remote()->uncovered();
