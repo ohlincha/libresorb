@@ -16,7 +16,7 @@ results can be trusted.
 | macOS 12 or later | `LibreSorb-…-macOS-universal.dmg`. See [first start on macOS](docs/install.md#macos-first-start) |
 | Debian 13, Ubuntu 24.04 | `.deb`, or `sudo apt install libresorb` from the [APT repository](https://ohlincha.github.io/apt) |
 
-To look around without an instrument, choose *Help ▸ Practice run* (a simulator), or *File ▸ Load example samples*.
+To look around without an instrument, choose *Simulator* in the instrument menu at the top left, or *File ▸ Load example samples*.
 
 ## Instruments
 

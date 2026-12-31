@@ -2,6 +2,12 @@
 
 Newest first.
 
+## Unreleased
+
+- The instrument menu is back at the top left: **TriStar 3000 + SmartPrep** or **Simulator**. Every start is on the instruments, also when the
+  simulator was used last. Help > Practice run is gone. Files open always.
+- Command line: `simulator on` and `simulator off` replace `practice`; `state` says `simulator`.
+
 ## 0.9.22 (26 December 2026)
 
 Results that could be wrong without a word are now right, or say so. Isotherms measured with nitrogen at 77 K, in order and with a positive BET C, give the same numbers as before.

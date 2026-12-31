@@ -55,6 +55,7 @@
 #include <QPushButton>
 #include <QRegularExpressionValidator>
 #include <QScopedValueRollback>
+#include "instrumentmenu.h"
 #include <QSerialPortInfo>
 #include <QSet>
 #include <QSettings>
@@ -405,10 +406,6 @@ void MainWindow::buildMenus() {
     QMenu* help = menuBar()->addMenu("&Help");
     help->addAction("Instructions", this, [this] { showHelp("instructions", "Using LibreSorb"); })
         ->setShortcut(QKeySequence::HelpContents);
-    m_practice = help->addAction("Practice run");
-    m_practice->setCheckable(true);
-    m_practice->setToolTip("The simulator instead of the instruments");
-    connect(m_practice, &QAction::triggered, this, &MainWindow::setPractice);
     help->addAction("Methods and references", this, [this] { showHelp("methods", "Methods and references"); });
     help->addSeparator();
     help->addAction("Report a problem…", this, &MainWindow::reportProblem);
@@ -424,6 +421,10 @@ QWidget* MainWindow::buildHeader() {
     l->setSpacing(8);
     l->addWidget(new LogoMark);
     l->addWidget(label("LibreSorb", "brand"));
+    // the instrument menu: the TriStar and SmartPrep, or the simulator (only by hand: never kept for the next start)
+    m_instrument = new InstrumentMenu({{"instruments", QStringLiteral("TriStar 3000 + SmartPrep")}, {"simulator", QStringLiteral("Simulator")}});
+    m_instrument->chosen = [this](const QString& to, const QString&) { return setSimulator(to == "simulator"); };
+    l->addWidget(m_instrument);
     m_link = label({}, "muted");   // "Connected to", then the instruments; "Not connected"
     m_link->setObjectName("link");
     l->addWidget(m_link);
@@ -454,7 +455,7 @@ QWidget* MainWindow::buildHeader() {
     };
     pill("TriStar 3000", &m_tsDot, &m_tsState);
     pill("SmartPrep", &m_spDot, &m_spState);
-    m_sim = new QLabel("PRACTICE RUN: SIMULATOR");
+    m_sim = new QLabel("SIMULATOR");
     m_sim->setObjectName("simBanner");
     m_sim->setToolTip("Simulated degas stations and analysis ports");
     l->addWidget(m_sim);
@@ -1638,8 +1639,8 @@ void MainWindow::refreshHeader() {
     m_link->setText(answers ? "Connected to" : "Not connected.");
     m_link->setToolTip(m_portAnswers.isEmpty() ? QString() : "Serial ports asked:\n" + m_portAnswers.join('\n'));
     m_link->setVisible(!practice);
-    m_practice->setChecked(practice);
-    m_practice->setEnabled(m_signedIn);
+    if (!m_choosing) m_instrument->select(practice ? "simulator" : "instruments", false);   // (not while its question is open)
+    m_instrument->setEnabled(m_signedIn);
     m_connect->setVisible(!practice);
     m_connect->setText(answers ? "Disconnect" : "Find instrument");
     m_connect->setToolTip(answers ? QString() : "Asks every serial port for a TriStar 3000 and a SmartPrep");
@@ -3465,14 +3466,20 @@ bool MainWindow::confirmEndRuns(const QString& what) {
     return QMessageBox::question(this, what, text) == QMessageBox::Yes;
 }
 
-// Help > Practice run. Runs take hours, so it asks first when some are in progress.
-void MainWindow::setPractice(bool on) {
-    if (on != m_session->simulated() && confirmEndRuns(on ? QStringLiteral("Start a practice run") : QStringLiteral("End the practice run"))) {
+// The instrument menu: Simulator, or back to the TriStar and SmartPrep (Find instrument connects). Runs take hours, so it
+// asks first when some are in progress; false: not changed.
+bool MainWindow::setSimulator(bool on) {
+    const QScopedValueRollback<bool> choosing(m_choosing, true);
+    bool done = on == m_session->simulated();
+    if (!done && confirmEndRuns(on ? QStringLiteral("Change to the simulator") : QStringLiteral("Leave the simulator"))) {
         m_session->disconnectInstruments();
         m_connectError.clear();
         if (on) connectSimulator();
+        done = true;
     }
+    m_choosing = false;
     refresh();
+    return done;
 }
 
 void MainWindow::connectAsked() {

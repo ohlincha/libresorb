@@ -4,6 +4,7 @@
 #include "core/users.h"
 #include "gui/loginpage.h"
 #include "gui/mainwindow.h"
+#include "gui/instrumentmenu.h"
 #include "gui/plot.h"
 #include "gui/remoteclient.h"
 #include "gui/theme.h"
@@ -227,7 +228,7 @@ QJsonObject Remote::state() const {
     MainWindow& w = *m_w;
     if (QWidget* d = QApplication::activeModalWidget()) return question(d);
     const bool in = w.m_stack->currentIndex() == 1;
-    QJsonObject o{{"signed_in", in}, {"user", w.m_session->userName()}, {"connection", w.m_session->simulated() ? u("Practice run: simulator") : w.m_link->text()}, {"tristar", w.m_session->analyser() ? w.m_tsState->toolTip() : u("not connected")}, {"smartprep", w.m_session->degasser() ? w.m_spState->toolTip() : u("not connected")}, {"practice_run", w.m_session->simulated()},
+    QJsonObject o{{"signed_in", in}, {"user", w.m_session->userName()}, {"connection", w.m_session->simulated() ? u("Simulator") : w.m_link->text()}, {"tristar", w.m_session->analyser() ? w.m_tsState->toolTip() : u("not connected")}, {"smartprep", w.m_session->degasser() ? w.m_spState->toolTip() : u("not connected")}, {"simulator", w.m_session->simulated()},
                   {"connection_error", w.m_connectError}, {"data_folder", w.m_session->dataRoot()}, {"runs_in_progress", w.runsInProgress()}};
     if (!in) return o;
     const int v = w.m_views->currentIndex();
@@ -368,21 +369,21 @@ Remote::Remote(MainWindow* w) : QObject(w), m_w(w), m_watch(new QTimer(this)) {
         return ok(state());
     });
     add("find-instrument", "", "Asks every serial port for a TriStar 3000 and a SmartPrep and connects; lists the ports and what answered", "find-instrument", [this](const QStringList&) {
-        if (m_w->m_session->simulated()) return no("A practice run is open.", {"practice off"});
+        if (m_w->m_session->simulated()) return no("The simulator is chosen.", {"simulator off"});
         if (!m_w->instrumentAnswers()) m_w->connectAsked();
         QJsonObject o = state();
         o["serial_ports"] = QJsonArray::fromStringList(m_w->m_portAnswers);
         return ok(o);
     });
     add("disconnect", "", "Ends the connection; runs go on at the instruments", "disconnect", [this](const QStringList&) {
-        if (m_w->m_session->simulated()) return no("A practice run is open.", {"practice off"});
+        if (m_w->m_session->simulated()) return no("The simulator is chosen.", {"simulator off"});
         if (!m_w->m_session->analyser() && !m_w->m_session->degasser()) return no("Not connected.", {"find-instrument"});
         m_w->disconnectAsked();
         return ok(state());
     });
-    add("practice", "on|off", "Help > Practice run: the simulator instead of the instruments", "practice on", [this](const QStringList& a) {
-        if (a.value(0) != "on" && a.value(0) != "off") return no("on or off?", {"practice on", "practice off"});
-        m_w->setPractice(a[0] == "on");
+    add("simulator", "on|off", "Instrument menu: Simulator (on) or TriStar 3000 + SmartPrep (off)", "simulator on", [this](const QStringList& a) {
+        if (a.value(0) != "on" && a.value(0) != "off") return no("on or off?", {"simulator on", "simulator off"});
+        if (!m_w->setSimulator(a[0] == "on")) return no("Not changed: the runs go on.", {"simulator " + a[0]});
         return ok(state());
     });
     add("menu", "[ENTRY]", "All menu entries; or carries one out", "menu settings/appearance/dark", [this](const QStringList& a) {
@@ -533,7 +534,7 @@ void Remote::bind() {
     for (const auto& x : own) if (x.first) x.first->setProperty("field", u(x.second));
     const auto scope = [this](const QString& c, QWidget* s) { for (const Named& x : controls(s, true)) if (!x.name.isEmpty()) x.w->setProperty("command", c + ' ' + x.name); };
     scope("degas", w.m_views->widget(0)), scope("analysis", w.m_views->widget(1)), scope("results", w.m_views->widget(2)), scope("login", w.m_login);
-    const std::pair<QWidget*, const char*> other[] = {{w.m_connect, "find-instrument"}, {w.m_userChip, "signout"}, {w.m_viewGroup->button(0), "degas"}, {w.m_viewGroup->button(1), "analysis"},
+    const std::pair<QWidget*, const char*> other[] = {{w.m_connect, "find-instrument"}, {w.m_instrument, "simulator"}, {w.m_userChip, "signout"}, {w.m_viewGroup->button(0), "degas"}, {w.m_viewGroup->button(1), "analysis"},
         {w.m_viewGroup->button(2), "results"}, {w.m_activity, "log"}, {w.m_log, "log"}};
     for (const auto& x : other) if (x.first) x.first->setProperty("command", u(x.second));
     for (auto* b : w.m_logDock->titleBarWidget()->findChildren<QPushButton*>()) b->setProperty("command", "menu instrument/traffic-log");

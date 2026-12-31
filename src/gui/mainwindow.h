@@ -53,7 +53,7 @@ public:
     MainWindow(const QString& settingsFile, const QString& dataRoot, QWidget* parent = nullptr);
     void takeUpRuns();   // at the start, not in a demo: connects when runs were left on the instruments
     void lookForInstruments();   // at the start, not in a demo
-    void setPractice(bool on);   // Help > Practice run
+    bool setSimulator(bool on);   // the instrument menu: Simulator or the instruments; false: refused at the question about runs
     Remote* remote() const { return m_remote; }
     ~MainWindow() override;
     sorb::Session* session() const { return m_session; }
@@ -155,7 +155,8 @@ private:
 
     // header
     QLabel* m_link = nullptr;                 // "Connected to", "Not connected"
-    QAction* m_practice = nullptr;            // Help > Practice run: the simulator
+    class InstrumentMenu* m_instrument = nullptr;   // the instrument menu: TriStar 3000 + SmartPrep, or Simulator
+    bool m_choosing = false;                  // the instrument menu's question is open
     QPushButton* m_connect = nullptr;
     Dot *m_tsDot = nullptr, *m_spDot = nullptr;
     QLabel *m_tsState = nullptr, *m_spState = nullptr, *m_sim = nullptr;

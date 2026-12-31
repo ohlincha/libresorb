@@ -9,6 +9,7 @@
 #include <QMenuBar>
 #include "gui/loginpage.h"
 #include "gui/mainwindow.h"
+#include "gui/instrumentmenu.h"
 #include <QFileDialog>
 #include <QLineEdit>
 #include "gui/theme.h"
@@ -53,6 +54,7 @@ class TestWindow : public QObject {
         return w;
     }
     static QPushButton* connectButton(MainWindow& w) { return w.findChild<QPushButton*>("connectBtn"); }
+    static InstrumentMenu* instrumentMenu(MainWindow& w) { return dynamic_cast<InstrumentMenu*>(w.findChild<QComboBox*>("instrumentMenu")); }
     static void answerNextQuestion(QMessageBox::StandardButton b, int ms = 200) {
         QTimer::singleShot(ms, qApp, [b] {
             if (auto* q = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) q->button(b)->click();
@@ -70,20 +72,29 @@ private slots:
     }
     void theSimulatorRuns() {
         std::unique_ptr<MainWindow> w(window());
-        w->setPractice(true);
+        InstrumentMenu* menu = instrumentMenu(*w);
+        QVERIFY(menu && menu->isEnabled());
+        QCOMPARE(menu->currentText(), QString("TriStar 3000 + SmartPrep"));
+        menu->choose("simulator");
         QVERIFY(w->session()->simulated());
         QVERIFY(!connectButton(*w)->isVisible());
+        QVERIFY(w->findChild<QLabel*>("simBanner")->isVisible());
         Sample s = w->session()->newSample("SBA-15");
         s.massBefore = 0.1;
         QString e;
         QVERIFY2(w->session()->startDegas(s, 1, &e), qPrintable(e));
         QVERIFY(w->session()->degasser()->state().stations[0].busy());
-        answerNextQuestion(QMessageBox::No);
-        w->setPractice(false);   // a run in progress: asked, refused
+        answerNextQuestion(QMessageBox::No, 1300);   // (the window refreshes twice meanwhile: the menu stays on Simulator)
+        menu->choose("instruments");   // a run in progress: asked, refused
         QVERIFY(w->session()->simulated());
-        answerNextQuestion(QMessageBox::Yes, 1300);   // (the window refreshes twice meanwhile)
-        w->setPractice(false);
+        QCOMPARE(menu->key(), QString("simulator"));
+        QCOMPARE(menu->currentText(), QString("Simulator"));
+        answerNextQuestion(QMessageBox::Yes, 1300);
+        menu->choose("instruments");
+        QVERIFY(!w->session()->simulated());
+        QCOMPARE(menu->currentText(), QString("TriStar 3000 + SmartPrep"));
         QVERIFY(connectButton(*w)->isVisible());
+        QVERIFY(!w->findChild<QLabel*>("simBanner")->isVisible());
         QVERIFY(!w->session()->analyser() && !w->session()->degasser());
     }
     // A station after its heating: gas off, then Clear, without Stop. LIBRESORB_PICTURES=folder keeps pictures
@@ -91,7 +102,7 @@ private slots:
         Theme::apply(qobject_cast<QApplication*>(QCoreApplication::instance()), "light");
         std::unique_ptr<MainWindow> w(window());
         w->resize(1536, 864);
-        w->setPractice(true);
+        w->setSimulator(true);
         Session* s = w->session();
         s->setSimSpeed(0);
         w->showView(0);
@@ -148,6 +159,29 @@ private slots:
         QSettings(f, QSettings::IniFormat).setValue("gui/instrument_menu", "files");
         std::unique_ptr<MainWindow> w(window(f, m_dir.filePath("data")));
         QVERIFY(connectButton(*w)->isVisible() && !w->session()->simulated());
+    }
+    // The simulator is chosen only by hand: never at the start, also when it was used last; the instruments used last are asked
+    void theSimulatorIsNotKept() {
+        const QString f = ini();
+        QSettings(f, QSettings::IniFormat).setValue("gui/instrument_menu", "simulator");   // kept by an older version
+        {
+            std::unique_ptr<MainWindow> w(window(f, m_dir.filePath("data")));
+            QVERIFY(!w->session()->simulated());
+            QCOMPARE(instrumentMenu(*w)->key(), QString("instruments"));
+            instrumentMenu(*w)->choose("simulator");
+            QVERIFY(w->session()->simulated());
+        }
+        const QString port = m_dir.filePath("port-kept");   // a file, not a serial port: opened, nothing is sent
+        QFile file(port);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QSettings(f, QSettings::IniFormat).setValue("instruments/tristar", port);
+        std::unique_ptr<MainWindow> w(window(f, m_dir.filePath("data")));
+        QVERIFY(!w->session()->simulated());
+        QCOMPARE(instrumentMenu(*w)->key(), QString("instruments"));
+        QVERIFY(connectButton(*w)->isVisible());
+        w->lookForInstruments();   // as main does
+        QVERIFY(w->session()->analyser() && !w->session()->simulated());
+        QCOMPARE(instrumentMenu(*w)->currentText(), QString("TriStar 3000 + SmartPrep"));
     }
     void everyControlHasACommand() {
         std::unique_ptr<MainWindow> w(window());
@@ -377,7 +411,9 @@ private slots:
         CHECK(send({"export", "a.csv", "--replace"})["ok"].toBool());
         CHECK(send({"report", "a.pdf"})["ok"].toBool());
         CHECK(send({"picture", "a.png"})["ok"].toBool());
-        CHECK(send({"practice", "on"})["practice_run"].toBool());
+        CHECK(!send({"simulator", "maybe"})["ok"].toBool());
+        CHECK(send({"simulator", "on"})["simulator"].toBool());
+        CHECK(send({"state"})["connection"].toString() == "Simulator");
         // the method sheet: every control in it has a name
         CHECK(send({"menu", "methods/analysis-method-of-the-selected-port"})["ok"].toBool());
         const QJsonObject d = send({"dialog"});
@@ -391,9 +427,9 @@ private slots:
             QString e;
             w->session()->startDegas(x, 1, &e);
         }, Qt::BlockingQueuedConnection);
-        const QJsonObject ask = send({"practice", "off"});
+        const QJsonObject ask = send({"simulator", "off"});
         CHECK(!ask["ok"].toBool() && ask["choices"].toArray().contains("dialog no"));
-        CHECK(send({"dialog", "no"})["practice_run"].toBool());
+        CHECK(send({"dialog", "no"})["simulator"].toBool());
         s.write(QByteArray((1 << 20) + 10, 'x'));   // too long: said once
         while (!s.canReadLine() && s.waitForReadyRead(8000)) {}
         CHECK(s.readLine().contains("too long"));

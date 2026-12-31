@@ -70,7 +70,7 @@ or a question, 2 no window. Start with `--remote help` (all commands, arguments,
 - `menu` lists all menu entries; `menu settings/appearance/dark` carries one out.
 - `export FILE.csv`, `report FILE.pdf`, `picture FILE.png`: an existing file needs `--replace`.
 - What the window refuses is refused here, too: rules 1 and 2 above hold.
-- `practice on`: the simulator, to try the commands without the instruments.
+- `simulator on`: the simulator, to try the commands without the instruments.
 
 ## Window
 
