@@ -396,7 +396,7 @@ QJsonObject reportJson(const Sample& s, const Report& r) {
     if (r.bjhCorrected.ok)
         o["bjh_corrected"] = QJsonObject{{"branch", s.report.bjhBranch}, {"volume_cm3_g", r.bjhCorrected.cumVolume},
                                          {"area_m2_g", r.bjhCorrected.cumArea}, {"average_diameter_nm", jv(r.bjhCorrected.avgDiameter / 10)},
-                                         {"as", "corrected (last step: film from the thickness curve)"}};
+                                         {"as", "corrected (last step: film from the thickness curve)"}, {"small_pores", bjhSmallPores(s, r.bjhCorrected)}};
     if (std::isfinite(r.betAreaIsoKr)) o["bet_area_kr_iso9277_m2_g"] = r.betAreaIsoKr;
     auto dub = [](const calc::Dubinin& d) {
         QJsonObject j{{"micropore_volume_cm3_g", jv(d.volume)}, {"micropore_volume_err_cm3_g", jv(d.volumeErr)},
@@ -498,14 +498,14 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
     }
     if (r.tpv.ok) out += row(QStringLiteral("total pore volume at P/P0 %1").arg(r.tpv.x, 0, 'f', 3), r.tpv.volume, "cm3/g");
     if (r.bjh.ok) {
-        out += row("BJH " + s.report.bjhBranch + " pore volume, as the TriStar", r.bjh.cumVolume, "cm3/g");
-        out += row("BJH " + s.report.bjhBranch + " pore area, as the TriStar", r.bjh.cumArea, "m2/g");
-        out += row("BJH " + s.report.bjhBranch + " average diameter (4V/A), as the TriStar", r.bjh.avgDiameter / 10, "nm");
+        out += row("BJH " + s.report.bjhBranch + " pore volume (as the TriStar)", r.bjh.cumVolume, "cm3/g");
+        out += row("BJH " + s.report.bjhBranch + " pore area (as the TriStar)", r.bjh.cumArea, "m2/g");
+        out += row("BJH " + s.report.bjhBranch + " average diameter 4V/A (as the TriStar)", r.bjh.avgDiameter / 10, "nm");
     }
     if (r.bjhCorrected.ok) {
-        out += row("BJH " + s.report.bjhBranch + " pore volume, corrected", r.bjhCorrected.cumVolume, "cm3/g");
-        out += row("BJH " + s.report.bjhBranch + " pore area, corrected", r.bjhCorrected.cumArea, "m2/g");
-        out += row("BJH " + s.report.bjhBranch + " average diameter (4V/A), corrected", r.bjhCorrected.avgDiameter / 10, "nm");
+        out += row("BJH " + s.report.bjhBranch + " pore volume (corrected)", r.bjhCorrected.cumVolume, "cm3/g");
+        out += row("BJH " + s.report.bjhBranch + " pore area (corrected)", r.bjhCorrected.cumArea, "m2/g");
+        out += row("BJH " + s.report.bjhBranch + " average diameter 4V/A (corrected)", r.bjhCorrected.avgDiameter / 10, "nm");
     }
     if (std::isfinite(r.betAreaIsoKr)) out += row("BET area with Kr 0.202 nm2 (ISO 9277)", r.betAreaIsoKr, "m2/g");
     if (r.dr.ok) {

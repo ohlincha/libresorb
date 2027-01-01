@@ -237,7 +237,7 @@ private slots:
         QVERIFY(j["bjh"].toObject()["as"].toString().contains("TriStar") && j["bjh_corrected"].toObject()["volume_cm3_g"].toDouble() > 0);
         QVERIFY(j["bjh"].toObject()["small_pores"].toString().contains("20–30 %"));
         const QByteArray csv = reportCsv(s, r);
-        QVERIFY(csv.contains("pore volume, corrected") && csv.contains("BJH desorption corrected pore diameter range"));
+        QVERIFY(csv.contains("pore volume (corrected),") && csv.contains("BJH desorption corrected pore diameter range"));
         s.report.bjhCurve = "kjs";
         QVERIFY(bjhSmallPores(s, r.bjh).isEmpty());
         // krypton with the TriStar's 0.210 nm²: the BET area also with ISO 9277's 0.202

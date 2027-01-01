@@ -2399,14 +2399,20 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
     if (std::isfinite(r.avgPoreWidthNm)) row("Average pore width 4V/A (total V, BET A)", unit(r.avgPoreWidthNm, 2, "nm"));
     const QString br = ", " + m_res.report.bjhBranch;
     if (!r.onlyN2.isEmpty()) row("t-plot, BJH", "only for N₂ at 77 K");
-    if (r.bjh.ok) {   // as the TriStar · corrected (the last step's film from the thickness curve)
-        const bool c = r.bjhCorrected.ok;
-        auto both = [&](double a, double b, int dec, const char* u) { return unit(a, dec, u) + (c ? QStringLiteral(" · ") + unit(b, dec, u) : QString()); };
-        if (c) row("BJH" + br, "as the TriStar · corrected");
-        row(c ? QStringLiteral("BJH pore volume") : "BJH pore volume" + br, both(r.bjh.cumVolume, r.bjhCorrected.cumVolume, 4, "cm³/g"));
+    if (r.bjh.ok || r.bjhCorrected.ok) {   // as the TriStar · corrected (the last step's film from the thickness curve)
+        const bool t = r.bjh.ok, c = r.bjhCorrected.ok;
+        auto both = [&](double a, double b, int dec, const char* u) {
+            QStringList v;
+            if (t) v << unit(a, dec, u);
+            if (c) v << unit(b, dec, u);
+            return v.join(QStringLiteral(" · "));
+        };
+        row("BJH" + br, t && c ? QStringLiteral("as the TriStar · corrected") : t ? QStringLiteral("as the TriStar") : QStringLiteral("corrected"));
+        row("BJH pore volume", both(r.bjh.cumVolume, r.bjhCorrected.cumVolume, 4, "cm³/g"));
         row("BJH pore area", both(r.bjh.cumArea, r.bjhCorrected.cumArea, 2, "m²/g"));
         row("BJH mean diameter 4V/A", both(r.bjh.avgDiameter / 10, r.bjhCorrected.avgDiameter / 10, 2, "nm"));
-        if (const QString small = bjhSmallPores(m_res, r.bjh); !small.isEmpty()) row("BJH sizes", small);
+        if (!bjhSmallPores(m_res, r.bjh).isEmpty() || !bjhSmallPores(m_res, r.bjhCorrected).isEmpty())
+            row("BJH sizes below 10 nm", "≈20–30 % too small");   // (IUPAC 2015; Help)
     }
     if (std::isfinite(r.betAreaIsoKr)) row("BET area, Kr 0.202 nm² (ISO 9277)", unit(r.betAreaIsoKr, 2, "m²/g"));
     if (all) {
@@ -2521,10 +2527,12 @@ void MainWindow::drawCompare(int tab) {
                     if (std::isfinite(r.alphaS.alpha[i]) && r.adsX[i] <= 0.9) a.pts << QPointF(r.alphaS.alpha[i], r.adsN[i]);
                 value = r.alphaS.ok ? unit(r.alphaS.microporeVolume, 4, "cm³/g") : QStringLiteral("–");
                 break;
-            case TabBjh:
+            case TabBjh:   // as the TriStar solid, corrected dashed
                 for (const calc::BjhRow& b : r.bjh.rows) a.pts << QPointF(b.dAvg / 10, b.dVdlogD);
-                std::sort(a.pts.begin(), a.pts.end(), [](const QPointF& p, const QPointF& q) { return p.x() < q.x(); });
-                value = r.bjh.ok ? unit(r.bjh.cumVolume, 4, "cm³/g") : QStringLiteral("–");
+                for (const calc::BjhRow& b : r.bjhCorrected.rows) d.pts << QPointF(b.dAvg / 10, b.dVdlogD);
+                for (XYPlot::Series* x : {&a, &d}) std::sort(x->pts.begin(), x->pts.end(), [](const QPointF& p, const QPointF& q) { return p.x() < q.x(); });
+                value = (r.bjh.ok ? unit(r.bjh.cumVolume, 4, "cm³/g") : QStringLiteral("–")) + QStringLiteral(" · ") +
+                        (r.bjhCorrected.ok ? unit(r.bjhCorrected.cumVolume, 4, "cm³/g") : QStringLiteral("–"));
                 break;
             case TabNldft: {
                 const nldft::Result& n = nldftFor(s, r);
@@ -2553,7 +2561,7 @@ void MainWindow::drawCompare(int tab) {
         m_resPlot->setNote({});
         m_resPlot->setSeries(ser);
         static const QHash<int, QString> what{{TabIsotherm, "BET area"}, {TabTplot, "t-plot micropore volume"},
-                                              {TabAlphaS, "αs micropore volume"}, {TabBjh, "BJH pore volume"},
+                                              {TabAlphaS, "αs micropore volume"}, {TabBjh, "BJH pore volume, as the TriStar (solid) · corrected (dashed)"},
                                               {TabNldft, "NLDFT pore volume, modal pore width"}, {TabFRatio, "f-ratio at P/P₀ 0.1"}};
         m_resFit->setText(QStringLiteral("%1 samples · %2").arg(list.size()).arg(what.value(tab)));
     }
