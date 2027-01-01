@@ -2399,11 +2399,16 @@ QVector<QPair<QString, QString>> MainWindow::resultRows(int tab, bool all) const
     if (std::isfinite(r.avgPoreWidthNm)) row("Average pore width 4V/A (total V, BET A)", unit(r.avgPoreWidthNm, 2, "nm"));
     const QString br = ", " + m_res.report.bjhBranch;
     if (!r.onlyN2.isEmpty()) row("t-plot, BJH", "only for N₂ at 77 K");
-    if (r.bjh.ok) {
-        row("BJH pore volume" + br, unit(r.bjh.cumVolume, 4, "cm³/g"));
-        row("BJH pore area" + br, unit(r.bjh.cumArea, 2, "m²/g"));
-        row("BJH mean diameter 4V/A" + br, unit(r.bjh.avgDiameter / 10, 2, "nm"));
+    if (r.bjh.ok) {   // as the TriStar · corrected (the last step's film from the thickness curve)
+        const bool c = r.bjhCorrected.ok;
+        auto both = [&](double a, double b, int dec, const char* u) { return unit(a, dec, u) + (c ? QStringLiteral(" · ") + unit(b, dec, u) : QString()); };
+        if (c) row("BJH" + br, "as the TriStar · corrected");
+        row(c ? QStringLiteral("BJH pore volume") : "BJH pore volume" + br, both(r.bjh.cumVolume, r.bjhCorrected.cumVolume, 4, "cm³/g"));
+        row("BJH pore area", both(r.bjh.cumArea, r.bjhCorrected.cumArea, 2, "m²/g"));
+        row("BJH mean diameter 4V/A", both(r.bjh.avgDiameter / 10, r.bjhCorrected.avgDiameter / 10, 2, "nm"));
+        if (const QString small = bjhSmallPores(m_res, r.bjh); !small.isEmpty()) row("BJH sizes", small);
     }
+    if (std::isfinite(r.betAreaIsoKr)) row("BET area, Kr 0.202 nm² (ISO 9277)", unit(r.betAreaIsoKr, 2, "m²/g"));
     if (all) {
         iso9277();
         alpha();
@@ -2737,13 +2742,16 @@ void MainWindow::refreshResult() {
         break;
     }
     case TabBjh: {
-        a.label = "dV/dlog(D)";
+        a.label = "as the TriStar";
+        d.label = "corrected";
+        d.dashed = true;
         for (const calc::BjhRow& b : r.bjh.rows) a.pts << QPointF(b.dAvg / 10, b.dVdlogD);
-        std::sort(a.pts.begin(), a.pts.end(), [](const QPointF& p, const QPointF& q) { return p.x() < q.x(); });
+        for (const calc::BjhRow& b : r.bjhCorrected.rows) d.pts << QPointF(b.dAvg / 10, b.dVdlogD);
+        for (XYPlot::Series* x : {&a, &d}) std::sort(x->pts.begin(), x->pts.end(), [](const QPointF& p, const QPointF& q) { return p.x() < q.x(); });
         m_resPlot->setLogX(true);
         m_resPlot->setLabels("Pore diameter (nm)", "dV/dlog(D) (cm³/g)");
         m_resPlot->setPlaceholder("No BJH result: the branch needs at least three points with condensation.");
-        m_resPlot->setSeries({a});
+        m_resPlot->setSeries({a, d});
         if (r.bjh.ok) m_resFit->setText(QStringLiteral("BJH from %1, %2 diameter intervals").arg(m_bjhBranch->currentText().toLower()).arg(r.bjh.rows.size()));
         break;
     }

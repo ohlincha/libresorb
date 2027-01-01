@@ -223,7 +223,7 @@ static void sortFalling(QVector<double>* x, QVector<double>* n) {
 }
 
 Bjh bjh(QVector<double> x, QVector<double> n, Branch branch, Curve curve, double dmin, double dmax, double a, double f,
-        double density, double radiusOffset) {
+        double density, double radiusOffset, bool filmFromCurve) {
     Bjh res;
     if (branch == Branch::Adsorption) {
         std::reverse(x.begin(), x.end());
@@ -257,7 +257,7 @@ Bjh bjh(QVector<double> x, QVector<double> n, Branch branch, Curve curve, double
         bool haveNew = false;
         Group ng{};
         double rk1 = 0;
-        if (!groups.isEmpty() && vd > dv) {
+        if (!groups.isEmpty() && vd > dv && !(filmFromCurve && pr[i + 1] == 0.0)) {
             double saw = 0;
             for (const Group& g : groups) saw += M_PI * g.lp * g.davg * 1e-8;
             dtw = dv * 1e8 / saw;

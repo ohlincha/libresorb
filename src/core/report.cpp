@@ -257,6 +257,9 @@ Report computeReport(const Sample& s) {
         r.bet = calc::bet(bx, bn, csa);
         r.single = calc::betSinglePoint(bx, bn, csa, 0.3);
         r.langmuir = calc::langmuir(bp, bn, csa);
+        // krypton: no generally valid cross-section (IUPAC 2015: 0.17–0.23 nm² in use); ISO 9277 lists 0.202 nm²
+        if (s.method.gas.formula.compare(QLatin1String("Kr"), Qt::CaseInsensitive) == 0 && r.bet.ok && csa > 0 && std::abs(csa - 0.202) > 1e-6)
+            r.betAreaIsoKr = r.bet.area * 0.202 / csa;
     }
     r.onlyN2 = onlyForN2(s.method.gas);
     const bool n2 = r.onlyN2.isEmpty();
@@ -281,10 +284,11 @@ Report computeReport(const Sample& s) {
     }
     const bool kjs = calc::curveFromName(o.bjhCurve) == calc::Curve::Kjs;
     if (n2 && fx.size() >= 3)
-        r.bjh = calc::bjh(fx, fn, des ? calc::Branch::Desorption : calc::Branch::Adsorption,
-                          calc::curveFromName(o.bjhCurve), o.bjhMinNm * 10, o.bjhMaxNm * 10,
-                          kjs ? calc::kjsKelvinFactor(s.method.gas.bathK) : s.method.gas.adsorbateFactor, 0.0, den,
-                          kjs ? calc::kKjsOffset : 0.0);
+        for (bool corrected : {false, true})
+            (corrected ? r.bjhCorrected : r.bjh) =
+                calc::bjh(fx, fn, des ? calc::Branch::Desorption : calc::Branch::Adsorption, calc::curveFromName(o.bjhCurve), o.bjhMinNm * 10,
+                          o.bjhMaxNm * 10, kjs ? calc::kjsKelvinFactor(s.method.gas.bathK) : s.method.gas.adsorbateFactor, 0.0, den,
+                          kjs ? calc::kKjsOffset : 0.0, corrected);
     if (r.tpv.ok && r.bet.valid && r.bet.area > 0) r.avgPoreWidthNm = 4.0 * r.tpv.volume / r.bet.area * 1e3;
     // micropores: Dubinin on the points in its range, MP up to its P/P0, alpha-s on all adsorption points
     QVector<double> dx, dn, mx, mn;
@@ -359,6 +363,16 @@ QJsonObject nldftJson(const nldft::Result& n) {
             {"distribution_columns", "width nm, dV/dlog w cm3/g, V cm3/g, wall area m2/g"}, {"distribution", dist}};
 }
 
+QString bjhSmallPores(const Sample& s, const calc::Bjh& b) {
+    if (!b.ok || s.report.bjhCurve.compare(QLatin1String("kjs"), Qt::CaseInsensitive) == 0) return {};
+    const calc::BjhRow* top = nullptr;
+    for (const calc::BjhRow& row : b.rows)
+        if (std::isfinite(row.dVdlogD) && (!top || row.dVdlogD > top->dVdlogD)) top = &row;
+    if (!top || top->dAvg >= 100) return {};
+    return QStringLiteral("Most pores below 10 nm: BJH (Kelvin equation) gives such diameters about 20–30 % too small (IUPAC 2015); "
+                          "NLDFT gives better sizes when its kernel suits the material.");
+}
+
 QJsonObject reportJson(const Sample& s, const Report& r) {
     QJsonObject o{{"sample", s.name}, {"id", s.id}, {"mass_g", jv(s.mass())}, {"material", s.material}, {"points", int(s.points.size())},
                   {"settings", s.report.toJson()}};
@@ -377,7 +391,13 @@ QJsonObject reportJson(const Sample& s, const Report& r) {
     if (r.tpv.ok) o["total_pore_volume"] = QJsonObject{{"volume_cm3_g", r.tpv.volume}, {"x", r.tpv.x}};
     if (r.bjh.ok)
         o["bjh"] = QJsonObject{{"branch", s.report.bjhBranch}, {"volume_cm3_g", r.bjh.cumVolume},
-                               {"area_m2_g", r.bjh.cumArea}, {"average_diameter_nm", jv(r.bjh.avgDiameter / 10)}};
+                               {"area_m2_g", r.bjh.cumArea}, {"average_diameter_nm", jv(r.bjh.avgDiameter / 10)},
+                               {"as", "the TriStar (last step: film thinned by the volume left)"}, {"small_pores", bjhSmallPores(s, r.bjh)}};
+    if (r.bjhCorrected.ok)
+        o["bjh_corrected"] = QJsonObject{{"branch", s.report.bjhBranch}, {"volume_cm3_g", r.bjhCorrected.cumVolume},
+                                         {"area_m2_g", r.bjhCorrected.cumArea}, {"average_diameter_nm", jv(r.bjhCorrected.avgDiameter / 10)},
+                                         {"as", "corrected (last step: film from the thickness curve)"}};
+    if (std::isfinite(r.betAreaIsoKr)) o["bet_area_kr_iso9277_m2_g"] = r.betAreaIsoKr;
     auto dub = [](const calc::Dubinin& d) {
         QJsonObject j{{"micropore_volume_cm3_g", jv(d.volume)}, {"micropore_volume_err_cm3_g", jv(d.volumeErr)},
                       {"capacity_cm3_g_stp", jv(d.capacity)}, {"area_m2_g", jv(d.area)}, {"energy_kj_mol", jv(d.energy)},
@@ -478,10 +498,16 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
     }
     if (r.tpv.ok) out += row(QStringLiteral("total pore volume at P/P0 %1").arg(r.tpv.x, 0, 'f', 3), r.tpv.volume, "cm3/g");
     if (r.bjh.ok) {
-        out += row("BJH " + s.report.bjhBranch + " pore volume", r.bjh.cumVolume, "cm3/g");
-        out += row("BJH " + s.report.bjhBranch + " pore area", r.bjh.cumArea, "m2/g");
-        out += row("BJH " + s.report.bjhBranch + " average diameter (4V/A)", r.bjh.avgDiameter / 10, "nm");
+        out += row("BJH " + s.report.bjhBranch + " pore volume, as the TriStar", r.bjh.cumVolume, "cm3/g");
+        out += row("BJH " + s.report.bjhBranch + " pore area, as the TriStar", r.bjh.cumArea, "m2/g");
+        out += row("BJH " + s.report.bjhBranch + " average diameter (4V/A), as the TriStar", r.bjh.avgDiameter / 10, "nm");
     }
+    if (r.bjhCorrected.ok) {
+        out += row("BJH " + s.report.bjhBranch + " pore volume, corrected", r.bjhCorrected.cumVolume, "cm3/g");
+        out += row("BJH " + s.report.bjhBranch + " pore area, corrected", r.bjhCorrected.cumArea, "m2/g");
+        out += row("BJH " + s.report.bjhBranch + " average diameter (4V/A), corrected", r.bjhCorrected.avgDiameter / 10, "nm");
+    }
+    if (std::isfinite(r.betAreaIsoKr)) out += row("BET area with Kr 0.202 nm2 (ISO 9277)", r.betAreaIsoKr, "m2/g");
     if (r.dr.ok) {
         out += row("Dubinin-Radushkevich micropore volume", r.dr.volume, "cm3/g");
         out += row("Dubinin-Radushkevich equivalent area", r.dr.area, "m2/g");
@@ -504,10 +530,13 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
     }
     for (const Stated& v : compareStated(s, r)) out += row(v.name + " in the instrument's report", v.stated, QString(v.unit).replace("²", "2").replace("³", "3"));
     out += "\n" + isothermCsv(s);
-    if (r.bjh.ok) {
-        out += "\nBJH " + s.report.bjhBranch.toUtf8() + " pore diameter range (nm),average diameter (nm),pore volume (cm3/g),cumulative volume (cm3/g),"
+    for (bool corrected : {false, true}) {
+        const calc::Bjh& bj = corrected ? r.bjhCorrected : r.bjh;
+        if (!bj.ok) continue;
+        out += "\nBJH " + s.report.bjhBranch.toUtf8() + (corrected ? " corrected" : " as the TriStar") +
+               " pore diameter range (nm),average diameter (nm),pore volume (cm3/g),cumulative volume (cm3/g),"
                "dV/dlog(D) (cm3/g),pore area (m2/g),cumulative area (m2/g)\n";
-        for (const calc::BjhRow& b : r.bjh.rows)
+        for (const calc::BjhRow& b : bj.rows)
             out += QStringLiteral("%1 - %2,%3,%4,%5,%6,%7,%8\n")
                        .arg(b.dHigh / 10, 0, 'f', 2)
                        .arg(b.dLow / 10, 0, 'f', 2)

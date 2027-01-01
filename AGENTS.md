@@ -42,7 +42,9 @@ LibreSorbCLI version
 | `langmuir` | `area_m2_g`, `b_per_mmHg`, `r` |
 | `t_plot` | `external_area_m2_g`, `micropore_area_m2_g`, `micropore_volume_cm3_g`, `points` |
 | `total_pore_volume` | `volume_cm3_g`, `x` |
-| `bjh` | `branch`, `volume_cm3_g`, `area_m2_g`, `average_diameter_nm` |
+| `bjh` | `branch`, `volume_cm3_g`, `area_m2_g`, `average_diameter_nm`, `as` (as the TriStar calculates it), `small_pores` (a line when most pores lie below 10 nm, else empty) |
+| `bjh_corrected` | the same, with the last step's film from the thickness curve (`as`: corrected) |
+| `bet_area_kr_iso9277_m2_g` | krypton only, when the method's cross-section is not 0.202 nm²: the BET area with ISO 9277's 0.202 nm² |
 | `alpha_s` | `external_area_m2_g`, `micropore_volume_cm3_g`, `r`, `points` |
 | `dubinin_radushkevich` | `micropore_volume_cm3_g`, `micropore_volume_err_cm3_g`, `area_m2_g`, `energy_kj_mol`, `capacity_cm3_g_stp`, `exponent`, `r`, `points` |
 | `dubinin_astakhov` | as above, plus `modal_width_nm`, `mean_width_nm`, `max_dv_dw_cm3_g_nm` |

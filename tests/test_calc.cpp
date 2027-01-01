@@ -142,7 +142,7 @@ private slots:
         // desorption from cylinders of one diameter D (total liquid volume 0.5 cm³/g): filled above the P/P0 at which
         // D/2 = A/(−ln x) + t(x) (Kelvin, hemispherical meniscus, plus the Halsey film), below it only the film,
         // V (1 − ((D/2 − t)/(D/2))²); a tiny rise along the branch so that no point is dropped
-        for (double dp : {60.0, 100.0}) {
+        for (double dp : {30.0, 40.0, 60.0, 100.0}) {
             double lo = 1e-6, hi = 0.999999;
             for (int k = 0; k < 200; ++k) {
                 const double m = 0.5 * (lo + hi);
@@ -155,14 +155,22 @@ private slots:
                 const double v = xi >= xe ? 0.5 : 0.5 * (1 - (r - t) * (r - t) / (r * r));
                 x << xi, n << v / kN2Density + 1e-3 * i;
             }
-            const Bjh b = bjh(x, n);
-            QVERIFY(b.ok);
-            BjhRow best{};
-            for (const BjhRow& row : b.rows)
-                if (row.volume > best.volume) best = row;
-            QVERIFY2(std::abs(best.dAvg - dp) < 0.03 * dp, qPrintable(QString::number(best.dAvg)));
-            QVERIFY(best.dLow <= best.dAvg && best.dAvg <= best.dHigh);
-            QVERIFY2(std::abs(b.cumVolume - 0.5) < 0.03 * 0.5, qPrintable(QString::number(b.cumVolume)));
+            // corrected (the last step's film from the thickness curve): right at every size; as the TriStar: from 6 nm up,
+            // below wider and with too much volume (3 nm: 3.12 nm, 0.556 cm³/g)
+            for (bool corrected : {true, false}) {
+                const Bjh b = bjh(x, n, Branch::Desorption, Curve::Halsey, 17.0, 3000.0, kN2AdsorbateFactor, 0.0, kN2Density, 0.0, corrected);
+                QVERIFY(b.ok);
+                BjhRow best{};
+                for (const BjhRow& row : b.rows)
+                    if (row.volume > best.volume) best = row;
+                QVERIFY(best.dLow <= best.dAvg && best.dAvg <= best.dHigh);
+                if (corrected || dp >= 60) {
+                    QVERIFY2(std::abs(best.dAvg - dp) < 0.03 * dp, qPrintable(QString("%1: %2").arg(dp).arg(best.dAvg)));
+                    QVERIFY2(std::abs(b.cumVolume - 0.5) < 0.03 * 0.5, qPrintable(QString("%1: %2").arg(dp).arg(b.cumVolume)));
+                } else if (dp == 30) {
+                    QVERIFY2(best.dAvg > 31 && b.cumVolume > 0.54, qPrintable(QString("%1 %2").arg(best.dAvg).arg(b.cumVolume)));
+                }
+            }
         }
     }
 
@@ -200,6 +208,45 @@ private slots:
             s.points << p;
         }
         return s;
+    }
+    void bjhBothInTheReport() {   // 3 nm cylinders: both BJH results in JSON, text and CSV; the line for pores below 10 nm
+        double lo = 1e-6, hi = 0.999999;
+        for (int k = 0; k < 200; ++k) {
+            const double m = 0.5 * (lo + hi);
+            (kelvinRadius(m) + thickness(Curve::Halsey, m) < 15 ? lo : hi) = m;
+        }
+        const double xe = 0.5 * (lo + hi);
+        Sample s;
+        s.massBefore = 0.2;
+        for (int i = 5; i <= 95; ++i) {   // adsorption (the same curve: no hysteresis), then desorption
+            Point p;
+            p.x = 0.01 * i, p.p = p.x * 760;
+            const double t = thickness(Curve::Halsey, p.x);
+            p.n = (p.x >= xe ? 0.5 : 0.5 * (1 - (15 - t) * (15 - t) / 225)) / kN2Density + 1e-3 * i;
+            s.points << p;
+        }
+        for (int i = 95; i >= 5; --i) {
+            Point p = s.points[i - 5];
+            p.desorption = true;
+            s.points << p;
+        }
+        const Report r = computeReport(s);
+        QVERIFY(r.bjh.ok && r.bjhCorrected.ok);
+        QVERIFY2(r.bjh.cumVolume > 1.05 * r.bjhCorrected.cumVolume, qPrintable(QString("%1 %2").arg(r.bjh.cumVolume).arg(r.bjhCorrected.cumVolume)));
+        const QJsonObject j = reportJson(s, r);
+        QVERIFY(j["bjh"].toObject()["as"].toString().contains("TriStar") && j["bjh_corrected"].toObject()["volume_cm3_g"].toDouble() > 0);
+        QVERIFY(j["bjh"].toObject()["small_pores"].toString().contains("20–30 %"));
+        const QByteArray csv = reportCsv(s, r);
+        QVERIFY(csv.contains("pore volume, corrected") && csv.contains("BJH desorption corrected pore diameter range"));
+        s.report.bjhCurve = "kjs";
+        QVERIFY(bjhSmallPores(s, r.bjh).isEmpty());
+        // krypton with the TriStar's 0.210 nm²: the BET area also with ISO 9277's 0.202
+        Sample k = isotherm({0.05, 0.1, 0.15, 0.2, 0.25, 0.3}, {1.0, 1.2, 1.35, 1.5, 1.65, 1.8});
+        k.method.gas.formula = "Kr", k.method.gas.name = "Krypton", k.method.gas.csa = 0.210;
+        const Report kr = computeReport(k);
+        QVERIFY(kr.bet.ok && std::abs(kr.betAreaIsoKr - kr.bet.area * 0.202 / 0.210) < 1e-9);
+        k.method.gas.csa = 0.202;
+        QVERIFY(std::isnan(computeReport(k).betAreaIsoKr));
     }
     static bool warns(const Report& r, const QString& text) {
         for (const Report::Advice& a : r.assessment)

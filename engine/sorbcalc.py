@@ -236,7 +236,7 @@ def select_decreasing(x, N, rule):
 def bjh(x, N, branch='desorption', curve='halsey', params=None, A=N2_ADSORBATE_FACTOR, F=0.0,
         density_conversion=N2_DENSITY_CONVERSION, dmin=17.0, dmax=3000.0,
         decreasing='auto', annulus_radius='average', davg_upper='kelvin', range_filter='contiguous',
-        trace=None):
+        trace=None, last_step='volume'):
     """Barrett-Joyner-Halenda pore-size distribution, following the step-by-step procedure of the
     TriStar 3000 manual, Appendix C (C-13...C-19), with the interpretation choices that reproduce the
     vendor reports (see README.md):
@@ -262,7 +262,9 @@ def bjh(x, N, branch='desorption', curve='halsey', params=None, A=N2_ADSORBATE_F
     Returns dict(rows, cum_volume (cm3/g), cum_area (m2/g), avg_diameter (4V/A, A), points_used).
     Each row: d_high, d_low (interval boundaries 2Rc, A), d_avg (A), volume, area, cum_volume, cum_area,
     dVdD (cm3/g/A), dVdlogD (cm3/g), dAdD (m2/g/A), dAdlogD (m2/g).
-    trace: optional list that receives one dict per interval (for debugging)."""
+    trace: optional list that receives one dict per interval (for debugging).
+    last_step: 'volume' (as the TriStar: in the final interval, to P = 0, the walls thin by the volume left when it is
+      less than the film) or 'curve' (corrected: they thin by the thickness curve's film at the lowest pressure)."""
     tf = thickness_curve(curve, params)
     if branch == 'adsorption':
         x, N = list(x)[::-1], list(N)[::-1]
@@ -286,7 +288,7 @@ def bjh(x, N, branch='desorption', curve='halsey', params=None, A=N2_ADSORBATE_F
             r = rc[g['k']] if annulus_radius == 'boundary' else g['davg'] / 2.0
             vd += g['lp'] * math.pi * ((r + dtw) ** 2 - r * r) * 1e-16
         new = None
-        if groups and vd > dv:
+        if groups and vd > dv and not (last_step == 'curve' and pr[i + 1] == 0.0):
             saw = sum(math.pi * g['lp'] * g['davg'] * 1e-8 for g in groups)
             dtw = dv * 1e8 / saw
         elif pr[i + 1] > 0.0 and dv - vd > 0.0:

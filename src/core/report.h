@@ -18,7 +18,9 @@ struct Report {
     calc::Langmuir langmuir;
     calc::TPlot tplot;
     calc::PoreVolume tpv;
-    calc::Bjh bjh;
+    calc::Bjh bjh;            // as the TriStar calculates it
+    calc::Bjh bjhCorrected;   // the last step's film from the thickness curve (calc::bjh, filmFromCurve)
+    double betAreaIsoKr = NAN;   // krypton: the BET area with ISO 9277's 0.202 nm² (when the method uses another value)
     calc::Dubinin dr, da;           // Radushkevich and Astakhov on the same points
     QVector<int> dubIdx;            // adsorption points inside the Dubinin range
     calc::Mp mp;
@@ -54,6 +56,9 @@ struct Stated {
 };
 QVector<Stated> compareStated(const Sample& s, const Report& r);
 QJsonObject reportJson(const Sample& s, const Report& r);   // for the command line and agents
+// a line for a BJH result whose pores lie mostly below 10 nm (the largest dV/dlogD there): the Kelvin equation gives them
+// about 20–30 % too small (IUPAC, Thommes et al. 2015); empty when not so, or with the KJS curve (calibrated for them)
+QString bjhSmallPores(const Sample& s, const calc::Bjh& b);
 QJsonObject nldftJson(const nldft::Result& n);
 QByteArray isothermCsv(const Sample& s);
 QByteArray reportCsv(const Sample& s, const Report& r);     // summary, then the isotherm, then the BJH table

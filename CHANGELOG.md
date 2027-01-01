@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 0.9.26 (2 January 2027)
+
+- BJH: two results side by side, "as the TriStar" and "corrected", in the results, the plot (corrected dashed), the report, the CSV (both tables) and the JSON (`bjh`, `bjh_corrected`). In the last step, from the lowest pressure to zero, the TriStar thins the film on the open pores by whatever volume is left; the corrected result thins it by the thickness curve's film at that pressure. They agree from about 5 nm up; for cylinders of 3 nm computed back from their own isotherm the TriStar's rule gives 3.12 nm and 11 % more volume, the corrected one 2.97 nm and the right volume.
+- BJH: when most pores lie below 10 nm, a line says that the Kelvin equation gives such diameters about 20–30 % too small (IUPAC 2015) and that NLDFT does better when its kernel suits the material (not with the KJS curve, which is calibrated for them).
+- Krypton: when the method's cross-section is not 0.202 nm² (the TriStar's table has 0.210), the BET area is also given with 0.202 nm², the value in ISO 9277:2010. Help says that no single value is generally valid.
+- Help: what the average pore width 4V/A means.
+
 ## 0.9.25 (1 January 2027)
 
 - Free space in plain words: "Free space/dead space (helium): 7.68 cm³ STP at room temperature, 22.10 cm³ STP in liquid nitrogen" in the

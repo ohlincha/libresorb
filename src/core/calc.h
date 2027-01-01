@@ -88,9 +88,12 @@ struct Bjh {
 enum class Branch { Adsorption, Desorption };
 // x, N in the order collected (adsorption: rising; desorption: falling). Points that are not in that order (a step
 // back of more than 0.02 in P/P0, as in a file sorted otherwise) are sorted first.
+// filmFromCurve: the last step, from the lowest pressure to P = 0, thins the film by the thickness curve's t at the lowest
+// pressure ("corrected"); false: by the volume left over the open pores' walls, as the TriStar does, which widens every pore
+// by the difference (synthetic 3 nm cylinders: 3.12 nm and 11 % more volume; the same from about 5 nm up)
 Bjh bjh(QVector<double> x, QVector<double> n, Branch branch = Branch::Desorption, Curve curve = Curve::Halsey,
         double dmin = 17.0, double dmax = 3000.0, double a = kN2AdsorbateFactor, double f = 0.0,
-        double density = kN2Density, double radiusOffset = 0.0);
+        double density = kN2Density, double radiusOffset = 0.0, bool filmFromCurve = false);
 // KJS (Kruk, Jaroniec, Sayari, Langmuir 13, 6267, 1997, doi:10.1021/la970776m): eq 9, pore radius =
 // 2γV_L/(RT ln(p0/p)) + t + 0.3 nm (hemispherical meniscus, adsorption branch), with γ = 8.88 mN/m, V_L =
 // 34.68 cm³/mol; t from eq 5 (Curve::Kjs). Calibrated on MCM-41 silicas for pore diameters of about 2–6.5 nm;

@@ -22,6 +22,9 @@ area is not a BET area; with C at or below zero the result says "not valid". The
 the points about the line, formed as in the instruments' reports. It does not include the error of the BET model itself,
 which can be several per cent. Two points give no ±. Points with N ≤ 0 are left out. <b>Single-point BET</b>: the same with the line through the origin, at the point nearest
 x = 0.3 [4]. It assumes a large C (a negligible intercept) and underestimates the area when C is small.</p>
+<p><b>Krypton</b> (77 K): there is no generally valid cross-section; values from about 0.17 to 0.23 nm² are in use, so the
+one chosen must be stated with the area [1]. The analysis method gives it (0.210 nm² in the TriStar's gas table); when it is
+another value, the result also gives the BET area with 0.202 nm², the value listed in ISO 9277:2010.</p>
 
 <h3>Langmuir surface area</h3>
 <p>The Langmuir equation [7] fitted to p/N against p. It assumes a single layer on uniform sites, which physisorption
@@ -50,12 +53,23 @@ micropores have filled and before pore condensation. Best with a reference of th
 <p>The amount adsorbed at a high x (default 0.995) converted to liquid volume (Gurvich rule [17, 18]). It counts
 pores up to the width that fills at that pressure (shown with the result). Without a plateau near saturation it
 includes interparticle condensation.</p>
+<p><b>Average pore width 4V/A</b>: four times the total pore volume divided by the BET area. It is the diameter of
+cylinders that would have that volume and that area (for slits, 4V/A is twice the width). It is one number for the
+whole sample, weighted by area: a few wide pores barely change it, many narrow ones pull it down; BJH gives it the
+same way from its own volume and area.</p>
 
 <h3>BJH pore-size distribution</h3>
 <p>Barrett–Joyner–Halenda [19]: the pores emptied (desorption) or filled (adsorption) step by step, from the Kelvin
 equation [20] for the core and a thickness curve for the film left on the walls (default Halsey). Mesopores only,
 about 2–50 nm. The method underestimates widths below about 10 nm [1]. On the desorption branch, a peak near 4 nm
 that follows a step at x ≈ 0.42 is an artefact (see Assessment); use the adsorption branch or NLDFT then.</p>
+<p>Two results are given. <b>As the TriStar</b>: in the last step, from the lowest pressure to zero, the film on the open
+pores is thinned by whatever volume is left, as the instrument's report does. <b>Corrected</b>: it is thinned by the
+thickness curve's film at the lowest pressure. The two agree from about 5 nm up; below, the TriStar's rule widens every
+pore (cylinders of 3 nm computed back from their own isotherm: 3.12 nm and 11 % more volume; corrected 2.97 nm and
+the right volume). Quote the corrected values; the other ones compare with the instrument's reports. Both share the
+Kelvin equation's limit: when most pores lie below 10 nm the result says that their diameters are about 20–30 % too
+small [1].</p>
 <p>Points and intervals follow the classic instrument reports, so that the numbers can be compared with them. Desorption: a
 point counts if P/P₀ and N are both below the last point used. Adsorption, read from high to low pressure: a point counts if
 both are below the point just before it, used or not. An interval in which no pores empty (a plateau) is not a row of its
