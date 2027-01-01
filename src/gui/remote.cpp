@@ -458,7 +458,7 @@ Remote::Remote(MainWindow* w) : QObject(w), m_w(w) {
     static const char* const args[] = {"[station N | NAME VALUE | BUTTON | stages ROW COLUMN VALUE]", "[port N | NAME VALUE | BUTTON]", "[NAME VALUE | BUTTON | compare NAME NAME ...]"};
     static const char* const examples[] = {"degas station 2", "analysis port 1", "results bet_from 0.05"};
     for (int i = 0; i < 3; ++i) add(names[i], args[i], pageHelp[i], examples[i], [this, i](const QStringList& a) {
-        m_w->showView(i);
+        if (m_w->m_views->currentIndex() != i) m_w->showView(i);   // (showing it again would fill its form anew: entries lost)
         if (i < 2 && a.value(0) == (i ? "port" : "station")) {
             const int n = a.value(1).toInt(), most = i ? 3 : 6;
             if (n < 1 || n > most) return no(u("%1: 1 to %2").arg(a[0]).arg(most));

@@ -518,6 +518,17 @@ private slots:
         QList<QJsonObject> two;
         while (two.size() < 2 && (s.canReadLine() || s.waitForReadyRead(8000))) while (s.canReadLine()) two << QJsonDocument::fromJson(s.readLine()).object();
         CHECK(two.size() == 2 && two[0]["error"].toString().contains("Another command") && two[1]["analysis_port_selected"].toInt() == 2);
+        // a degas in the simulator, started and stopped as with the window's buttons; the question of Stop answered from outside
+        CHECK(send({"degas", "station", "3"})["degas_station_selected"].toInt() == 3);
+        { const QJsonObject n = send({"degas", "name", "Alumina"}); if (n["settings"].toObject()["name"].toString() != "Alumina") bad << "name: " + QString::fromUtf8(QJsonDocument(n).toJson(QJsonDocument::Compact)); }
+        CHECK(send({"degas", "mass_g", "0.1"})["ok"].toBool());
+        const QJsonObject started = send({"degas", "start-degas"});
+        if (!started["ok"].toBool()) bad << "start-degas: " + QString::fromUtf8(QJsonDocument(started).toJson(QJsonDocument::Compact));
+        CHECK(started["runs_in_progress"].toInt() == 1 && started["busy"].toBool());
+        const QJsonObject stop = send({"degas", "stop"});
+        CHECK(!stop["ok"].toBool() && stop["choices"].toArray().contains("dialog yes"));
+        CHECK(send({"dialog", "yes"})["runs_in_progress"].toInt() == 0);
+        CHECK(send({"wait", "5"})["ok"].toBool());   // nothing runs: at once
         // the method sheet: every control in it has a name
         CHECK(send({"menu", "methods/analysis-method-of-the-selected-port"})["ok"].toBool());
         const QJsonObject d = send({"dialog"});

@@ -10,6 +10,7 @@ Newest first.
 - `wait [SECONDS]`: until no run is in progress, 600 s without a number, up to a day.
 - `quit` asks while runs are in progress; `quit --anyway` closes all the same.
 - `export`, `report`, `picture`: an existing file only with `--replace`, never through a link; a replaced file keeps its permissions.
+- A page command no longer empties the entries of the page's form (`degas name …`, then `degas mass_g …` kept both).
 
 ## 0.9.23 (31 December 2026)
 
