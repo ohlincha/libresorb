@@ -118,6 +118,77 @@ private slots:
         QVERIFY(near(calc::akima({0, 1, 2, 3, 4}, {1, 3, 5, 7, 9}, {2.5})[0], 6.0));
     }
 
+    // the published forms, worked by hand (calc check 2027-01-01)
+    void publishedFormulas() {
+        auto close = [](double a, double b, double tol) { return std::abs(a - b) <= tol; };
+        // t in Å: Harkins–Jura [13.99/(0.034 − log x)]^½; Halsey 3.54 (−5/ln x)^⅓; carbon black STSA 0.88x² + 6.45x + 2.98;
+        // KJS 0.1 [60.65/(0.03071 − log x)]^0.3968 nm (Jaroniec, Kruk, Jaroniec, Sayari, Adsorption 5, 39, 1999);
+        // Broekhoff–de Boer log x = −16.11/t² + 0.1682 exp(−0.1137 t)
+        QVERIFY(close(thickness(Curve::HarkinsJura, 0.2), 4.36884, 1e-4));
+        QVERIFY(close(thickness(Curve::Halsey, 0.5), 6.83542, 1e-4));
+        QVERIFY(close(thickness(Curve::Stsa, 0.2), 4.3052, 1e-9));
+        QVERIFY(close(thickness(Curve::Kjs, 0.5), 7.89905, 1e-4));
+        QVERIFY(close(thickness(Curve::BroekhoffDeBoer, 0.5), 6.49949, 1e-4));
+        // KJS Kelvin term 2γV_L/RT with γ = 8.88 mN/m, V_L = 34.68 cm³/mol (same paper), T = 77 K
+        QVERIFY(close(kjsKelvinFactor(77.0), 9.62102, 1e-4));
+        // liquid-density conversion M/(22414 ρ) for N2 (ρ = 0.808 g/cm³) and the t-plot area factor 15.47 per unit slope
+        QVERIFY(close(28.0134 / (kMolarVolume * 0.808), kN2Density, 1e-6));
+        QVector<double> tx, tn;
+        for (double x = 0.2; x < 0.5; x += 0.05) tx << x, tn << 7.0 + thickness(Curve::HarkinsJura, x);
+        QVERIFY(close(tplot(tx, tn).externalArea, 15.468, 1e-9));
+    }
+
+    void bjhRecoversCylinders() {
+        // desorption from cylinders of one diameter D (total liquid volume 0.5 cm³/g): filled above the P/P0 at which
+        // D/2 = A/(−ln x) + t(x) (Kelvin, hemispherical meniscus, plus the Halsey film), below it only the film,
+        // V (1 − ((D/2 − t)/(D/2))²); a tiny rise along the branch so that no point is dropped
+        for (double dp : {60.0, 100.0}) {
+            double lo = 1e-6, hi = 0.999999;
+            for (int k = 0; k < 200; ++k) {
+                const double m = 0.5 * (lo + hi);
+                (kelvinRadius(m) + thickness(Curve::Halsey, m) < dp / 2 ? lo : hi) = m;
+            }
+            const double xe = 0.5 * (lo + hi);
+            QVector<double> x, n;
+            for (int i = 90; i >= 0; --i) {
+                const double xi = 0.05 + 0.01 * i, t = thickness(Curve::Halsey, xi), r = dp / 2;
+                const double v = xi >= xe ? 0.5 : 0.5 * (1 - (r - t) * (r - t) / (r * r));
+                x << xi, n << v / kN2Density + 1e-3 * i;
+            }
+            const Bjh b = bjh(x, n);
+            QVERIFY(b.ok);
+            BjhRow best{};
+            for (const BjhRow& row : b.rows)
+                if (row.volume > best.volume) best = row;
+            QVERIFY2(std::abs(best.dAvg - dp) < 0.03 * dp, qPrintable(QString::number(best.dAvg)));
+            QVERIFY(best.dLow <= best.dAvg && best.dAvg <= best.dHigh);
+            QVERIFY2(std::abs(b.cumVolume - 0.5) < 0.03 * 0.5, qPrintable(QString::number(b.cumVolume)));
+        }
+    }
+
+    void astakhovRecoversItsIsotherm() {
+        // W = W0 exp(−(A/E)^n), A = RT ln(1/x): W0 = 0.3 cm³/g, E = βE0 = 20 kJ/mol, n = 2 are recovered, and the Medek
+        // widths follow from the distribution dV/dD = ½ W0 q k^n r^−(q+1) exp(−k^n r^−q), r = D/2, q = 3n, k = K/E
+        const double w0 = 0.3, e = 20.0, T = 77.3, beta = 0.33;
+        QVector<double> x, n;
+        for (double xi : {1e-5, 1e-4, 1e-3, 3e-3, 0.01, 0.03, 0.05, 0.1}) {
+            const double a = kGasConstantKJ * T * std::log(1 / xi);
+            x << xi, n << w0 * std::exp(-(a / e) * (a / e)) / kN2Density;
+        }
+        const Dubinin d = dubinin(x, n, true, 2.0, false, beta, T);
+        QVERIFY(d.ok);
+        QVERIFY(std::abs(d.volume - w0) < 1e-3 * w0);
+        QVERIFY2(std::abs(d.energy * beta - e) < 0.01 * e, qPrintable(QString::number(d.energy * beta)));   // 2.303 rounds ln 10
+        const double q = 6, k = kMedekK / (beta * d.energy);
+        auto dist = [&](double dnm) { const double r = dnm / 2; return 0.5 * d.volume * q * std::pow(k, 2) * std::pow(r, -(q + 1)) * std::exp(-std::pow(k, 2) * std::pow(r, -q)); };
+        double top = 0, at = 0;
+        for (double dnm = 0.3; dnm < 5; dnm += 1e-4)
+            if (dist(dnm) > top) top = dist(dnm), at = dnm;
+        QVERIFY(std::abs(at - d.modeWidthNm) < 2e-4);
+        QVERIFY(std::abs(top - d.maxDvdD) < 1e-6 * top);
+        QVERIFY(std::abs(d.meanWidthNm - 4000 * d.volume / d.area) < 1e-9);   // the mean width is 4V/S of the distribution
+    }
+
     static Sample isotherm(const QVector<double>& x, const QVector<double>& n) {
         Sample s;
         s.massBefore = 0.2;
