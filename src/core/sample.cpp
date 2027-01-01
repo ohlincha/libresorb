@@ -332,6 +332,19 @@ ReportSettings ReportSettings::fromJson(const QJsonObject& o) {
     return r;
 }
 
+// ---------------------------------------------------------------- free space
+
+QString bathPlace(double bathK) {
+    if (bathK >= 75 && bathK <= 80) return QStringLiteral("in liquid nitrogen");   // boils at 77.3 K
+    if (bathK >= 85 && bathK <= 90) return QStringLiteral("in liquid argon");      // boils at 87.3 K
+    return QStringLiteral("in the bath");
+}
+
+QString freeSpaceLine(const QString& warm, const QString& cold, bool helium, double bathK) {
+    return QStringLiteral("Free space/dead space%1: %2 cm³ at room temperature, %3 cm³ %4")
+        .arg(helium ? QStringLiteral(" (helium)") : QString(), warm, cold, bathPlace(bathK));
+}
+
 // ---------------------------------------------------------------- sample
 
 QString statusText(Status s) {

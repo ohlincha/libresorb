@@ -15,6 +15,16 @@ using namespace sorb;
 class TestSimulator : public QObject {
     Q_OBJECT
 private slots:
+    void freeSpaceWords() {   // "(helium)" only when measured; the bath named only when the program knows it
+        QCOMPARE(freeSpaceLine("7.68", "22.10", true, 77.3),
+                 QStringLiteral("Free space/dead space (helium): 7.68 cm³ at room temperature, 22.10 cm³ in liquid nitrogen"));
+        QCOMPARE(freeSpaceLine("7.68", "22.10", false, 77.3),
+                 QStringLiteral("Free space/dead space: 7.68 cm³ at room temperature, 22.10 cm³ in liquid nitrogen"));
+        QCOMPARE(freeSpaceLine("7.68", "22.10", true, 87.3),
+                 QStringLiteral("Free space/dead space (helium): 7.68 cm³ at room temperature, 22.10 cm³ in liquid argon"));
+        QCOMPARE(freeSpaceLine("7.68", "22.10", true, 273.15),
+                 QStringLiteral("Free space/dead space (helium): 7.68 cm³ at room temperature, 22.10 cm³ in the bath"));
+    }
     void iupacReferences() {   // the reference materials are classified as the type they stand for
         const QList<QPair<QString, QString>> cases = {{"zeolite 13X", "Type Ia"}, {"alumina", "Type II"},
                                                       {"SBA-15", "Type IVa · H1"}, {"MCM-41", "Type IVb"}};
@@ -135,6 +145,10 @@ private slots:
         QCOMPARE(points.size(), int(d.method.table.size()));
         QVERIFY(done.p0Readings.size() >= 1);
         QVERIFY(done.coldFs > done.warmFs);
+        // the measured free space in the log, in plain words
+        QVERIFY(std::any_of(done.log.begin(), done.log.end(), [&](const LogEntry& l) {
+            return l.text == freeSpaceLine(QString::number(done.warmFs, 'f', 2), QString::number(done.coldFs, 'f', 2), true, 77.3);
+        }));
         const Report r = computeReport(done);
         QVERIFY(r.bet.ok);
         // BET on the measured points agrees with BET on the material's noise-free isotherm within 2 %

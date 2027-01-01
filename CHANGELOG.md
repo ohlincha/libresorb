@@ -2,6 +2,13 @@
 
 Newest first.
 
+## Unreleased
+
+- Free space in plain words: "Free space/dead space (helium): 7.68 cm³ at room temperature, 22.10 cm³ in liquid nitrogen" in the
+  log and the results; "(helium)" only when measured, and the bath named as it is (liquid nitrogen, liquid argon, or "the bath").
+  The method's fields read "Free space/dead space at room temperature" and "… in liquid nitrogen"; Help explains the term once.
+  Files keep their names and keys. No calculation changed.
+
 ## 0.9.24 (1 January 2027)
 
 - Driven from outside, as LibreXRD: the window's socket lies in a private folder of the user (a pipe of the user on Windows); only the

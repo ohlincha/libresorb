@@ -405,7 +405,7 @@ void SimAnalyser::stepRun(int port, double dt) {
     case Phase::FreeSpace: {
         const double warm = 7.6 + m_rng.generateDouble() * 0.2, cold = 23.6 + m_rng.generateDouble() * 0.6;
         emit freeSpace(port + 1, warm, cold);
-        emit step(port + 1, QStringLiteral("Free space of the tube, cm³ STP at 760 mmHg: %1 warm (room temperature), %2 cold (bath temperature)").arg(warm, 0, 'f', 2).arg(cold, 0, 'f', 2));
+        emit step(port + 1, freeSpaceLine(QString::number(warm, 'f', 2), QString::number(cold, 'f', 2), true, m.gas.bathK));
         [[fallthrough]];
     }
     case Phase::Cooling:

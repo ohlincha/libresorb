@@ -1061,7 +1061,8 @@ void SerialAnalyser::onMessage(int channel, const QByteArray& msg) {
             m_run[i].warm = warm;
             m_run[i].cold = cold;
             emit freeSpace(i + 1, m_run[i].warm, m_run[i].cold);
-            emit step(i + 1, QStringLiteral("Free space of the tube, cm³ STP at 760 mmHg: %1 warm (room temperature), %2 cold (bath temperature)").arg(m_run[i].warm, 0, 'f', 4).arg(m_run[i].cold, 0, 'f', 4));
+            emit step(i + 1, freeSpaceLine(QString::number(m_run[i].warm, 'f', 4), QString::number(m_run[i].cold, 'f', 4),
+                                           m_run[i].method.freeSpace == "measured", m_run[i].method.gas.bathK));
         }
         nextQuery();
         return;

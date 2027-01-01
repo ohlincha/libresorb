@@ -98,11 +98,11 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
     m_fsMode->addItem("Entered", "entered");
     m_fsMode->addItem("Calculated (from the sample density)", "calculated");
     fs->addRow("Free space", m_fsMode);
-    fs->addRow("Warm", m_warm = dspin(0, 200, 4, "cm³ STP"));
-    m_warm->setToolTip("Gas in the tube at 760 mmHg, tube at room temperature");
-    fs->addRow("Cold", m_cold = dspin(0, 400, 4, "cm³ STP"));
+    fs->addRow("Free space/dead space at room temperature", m_warm = dspin(0, 200, 4, "cm³ STP"));
+    m_warm->setToolTip("Empty room in the tube around the sample. The TriStar calls this warm free space.");
+    fs->addRow(m_coldLabel = new QLabel, m_cold = dspin(0, 400, 4, "cm³ STP"));
     for (auto* b : {m_warm, m_cold}) b->setMinimumWidth(142), b->setMaximumWidth(142);   // the unit is longer than elsewhere
-    m_cold->setToolTip("Gas in the tube at 760 mmHg, sample end at the bath temperature");
+    m_cold->setToolTip("Empty room in the tube around the sample. The TriStar calls this cold free space.");
     fs->addRow("Evacuate after", m_fsEvacH = dspin(0, 100, 2, "h"));
     fs->addRow("", m_lowerDewar = new QCheckBox("Lower the dewar"));
     auto* outRow = new QHBoxLayout;
@@ -143,6 +143,9 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
     ad->addRow("Non-ideality (/mmHg)", m_nonid = dspin(0, 1, 8, ""));
     ad->addRow("Density conversion", m_density = dspin(0.0001, 1, 7, ""));
     ad->addRow("Bath temperature", m_bath = dspin(1, 400, 3, "K"));
+    auto coldLabel = [this] { m_coldLabel->setText("Free space/dead space " + bathPlace(m_bath->value())); };
+    connect(m_bath, LS_DOUBLE_SIGNAL(QDoubleSpinBox, valueChanged), this, coldLabel);
+    coldLabel();
     connect(m_gas, LS_INT_SIGNAL(QComboBox, activated), this, [this](int i) {
         const Gas& g = kGases[i];
         m_csa->setValue(g.csa);

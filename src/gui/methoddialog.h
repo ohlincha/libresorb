@@ -36,6 +36,7 @@ private:
     QComboBox *m_fsMode, *m_p0Mode, *m_gas;
     QTableWidget* m_table = nullptr;
     QLabel* m_check = nullptr;
+    QLabel* m_coldLabel = nullptr;   // "Free space/dead space in liquid nitrogen" (or the bath it is)
     QString m_userDir, m_labDir;
     sorb::AnalysisMethod m_base;
 };

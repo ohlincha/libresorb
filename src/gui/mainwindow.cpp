@@ -1984,7 +1984,8 @@ void MainWindow::refreshAnalysis() {
                      : m.freeSpace == "calculated" ? QStringLiteral("Free space calculated")
                                                    : QStringLiteral("Free space entered"));
             if (std::isfinite(smp.warmFs) && std::isfinite(smp.coldFs))
-                info << QStringLiteral("  warm %1, cold %2 cm³ STP").arg(smp.warmFs, 0, 'f', 4).arg(smp.coldFs, 0, 'f', 4);
+                info << "  " + freeSpaceLine(QString::number(smp.warmFs, 'f', 4), QString::number(smp.coldFs, 'f', 4),
+                                             m.freeSpace == "measured", m.gas.bathK);
             info << (m.p0Mode == "intervals" ? QStringLiteral("P₀ measured every %1 min").arg(m.p0IntervalMin)
                                              : QStringLiteral("P₀ entered %1 mmHg").arg(m.p0, 0, 'f', 2));
             info << QStringLiteral("Equilibration interval %1 s").arg(m.equilS) << m.pointsSummary();
@@ -2077,7 +2078,7 @@ void MainWindow::refreshAnalysisForm() {
     m_anGas->setText(QStringLiteral("%1 at %2 K").arg(chem(m.gas.formula)).arg(m.gas.bathK, 0, 'f', 1));
     m_anFs->setText(m.freeSpace == "measured"     ? QStringLiteral("Measured (helium)")
                     : m.freeSpace == "calculated" ? QStringLiteral("Calculated: not available, edit the method")
-                                                  : QStringLiteral("Entered: warm %1, cold %2 cm³ STP").arg(m.warmFs).arg(m.coldFs));
+                                                  : QStringLiteral("Entered: %1 cm³ at room temperature, %2 cm³ %3").arg(m.warmFs).arg(m.coldFs).arg(bathPlace(m.gas.bathK)));
     m_anP0->setText(m.p0Mode == "intervals" ? QStringLiteral("Measured every %1 min").arg(m.p0IntervalMin) : QStringLiteral("Entered %1 mmHg").arg(m.p0));
     m_anPoints->setText(m.pointsSummary());
     m_anPoints->setWordWrap(true);
@@ -2796,7 +2797,9 @@ void MainWindow::refreshResult() {
                      (m_res.station ? QStringLiteral(", station %1").arg(m_res.station) : QString()) + when(m_res.degasStart, m_res.degasEnd)
               << "Analysis: " + m_res.method.name + ", " + m_res.method.pointsSummary() +
                      (m_res.port ? QStringLiteral(", port %1").arg(m_res.port) : QString()) + when(m_res.start, m_res.end);
-        if (std::isfinite(m_res.warmFs)) lines << QStringLiteral("Free space of the tube, cm³ STP at 760 mmHg: %1 warm (room temperature), %2 cold (bath temperature)").arg(m_res.warmFs, 0, 'f', 4).arg(m_res.coldFs, 0, 'f', 4);
+        if (std::isfinite(m_res.warmFs))
+            lines << freeSpaceLine(QString::number(m_res.warmFs, 'f', 4), QString::number(m_res.coldFs, 'f', 4),
+                                   m_res.method.freeSpace == "measured", m_res.method.gas.bathK);
         for (const QPointF& q : m_res.p0Readings) lines << QStringLiteral("P₀ %1 mmHg, %2 after the start").arg(q.y(), 0, 'f', 3).arg(minutesText(q.x()));
         lines << "";
         for (const LogEntry& e : m_res.log) lines << e.t.toString("yyyy-MM-dd HH:mm:ss") + "  " + e.text;
