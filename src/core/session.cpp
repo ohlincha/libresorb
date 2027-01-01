@@ -696,7 +696,7 @@ bool Session::confirmRun(int port, bool own, QString* error) {
         for (const QPointF& q : s.p0Readings) s.note(QStringLiteral("Not this sample's: P₀ %1 mmHg, %2 min after the start of the analysis").arg(QString::number(q.y(), 'g', 9)).arg(QString::number(q.x(), 'g', 9)));
         if (s.method.freeSpace == "measured" && std::isfinite(s.coldFs))
             s.note("Not this sample's: " + freeSpaceLine(QString::number(s.warmFs, 'g', 9), QString::number(s.coldFs, 'g', 9), true,
-                                                          s.method.gas.bathK));
+                                                          0));   // not this sample's: its bath is not known, so none is named
         s.points.clear();
         s.p0Readings.clear();
         s.warmFs = s.coldFs = NAN;
