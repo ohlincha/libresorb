@@ -2,7 +2,7 @@
 
 Newest first.
 
-## Unreleased
+## 0.9.24 (1 January 2027)
 
 - Driven from outside, as LibreXRD: the window's socket lies in a private folder of the user (a pipe of the user on Windows); only the
   window opened first listens, and a socket left by a crash is cleaned away. At most 8 connections; a command must arrive within 10 s.
