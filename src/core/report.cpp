@@ -258,7 +258,7 @@ Report computeReport(const Sample& s) {
         r.single = calc::betSinglePoint(bx, bn, csa, 0.3);
         r.langmuir = calc::langmuir(bp, bn, csa);
         // krypton: no generally valid cross-section (IUPAC 2015: 0.17–0.23 nm² in use); ISO 9277 lists 0.202 nm²
-        if (s.method.gas.formula.compare(QLatin1String("Kr"), Qt::CaseInsensitive) == 0 && r.bet.ok && csa > 0 && std::abs(csa - 0.202) > 1e-6)
+        if (s.method.gas.formula.compare(QLatin1String("Kr"), Qt::CaseInsensitive) == 0 && r.bet.valid && r.bet.area > 0 && csa > 0 && std::abs(csa - 0.202) > 1e-6)
             r.betAreaIsoKr = r.bet.area * 0.202 / csa;
     }
     r.onlyN2 = onlyForN2(s.method.gas);

@@ -2760,7 +2760,8 @@ void MainWindow::refreshResult() {
         m_resPlot->setLabels("Pore diameter (nm)", "dV/dlog(D) (cm³/g)");
         m_resPlot->setPlaceholder("No BJH result: the branch needs at least three points with condensation.");
         m_resPlot->setSeries({a, d});
-        if (r.bjh.ok) m_resFit->setText(QStringLiteral("BJH from %1, %2 diameter intervals").arg(m_bjhBranch->currentText().toLower()).arg(r.bjh.rows.size()));
+        if (r.bjh.ok || r.bjhCorrected.ok)
+            m_resFit->setText(QStringLiteral("BJH from %1, %2 diameter intervals").arg(m_bjhBranch->currentText().toLower()).arg((r.bjh.ok ? r.bjh : r.bjhCorrected).rows.size()));
         break;
     }
     case TabNldft: {

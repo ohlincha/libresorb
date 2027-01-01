@@ -244,7 +244,7 @@ private slots:
         Sample k = isotherm({0.05, 0.1, 0.15, 0.2, 0.25, 0.3}, {1.0, 1.2, 1.35, 1.5, 1.65, 1.8});
         k.method.gas.formula = "Kr", k.method.gas.name = "Krypton", k.method.gas.csa = 0.210;
         const Report kr = computeReport(k);
-        QVERIFY(kr.bet.ok && std::abs(kr.betAreaIsoKr - kr.bet.area * 0.202 / 0.210) < 1e-9);
+        QVERIFY(kr.bet.valid && std::abs(kr.betAreaIsoKr - kr.bet.area * 0.202 / 0.210) < 1e-9);
         k.method.gas.csa = 0.202;
         QVERIFY(std::isnan(computeReport(k).betAreaIsoKr));
     }
