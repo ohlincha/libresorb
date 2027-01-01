@@ -43,7 +43,10 @@
 #include <unistd.h>
 #endif
 #include <QElapsedTimer>
+#include <QLocalServer>
 #include <QLocalSocket>
+#include <QProgressDialog>
+#include <QStackedWidget>
 #include <QProcess>
 #include <vector>
 
@@ -667,6 +670,145 @@ private slots:
         QVERIFY(st["closing"].toBool());
         QCOMPARE(st["degas_station_selected"].toInt(), 3);   // not carried out
         QCOMPARE(command(*w, {"degas", "station", "1"})["error"].toString(), QString("closing"));
+    }
+    // compare NAME NAME: the lines are checked when it is carried out, each of them (the list may have become shorter)
+    void remoteCompareAfterTheListShrank() {
+        std::unique_ptr<MainWindow> w(window(ini(), m_dir.filePath("compare-data")));
+        for (const QFileInfo& f : QDir(QFINDTESTDATA("../resources/examples")).entryInfoList({"*.json"}, QDir::Files)) w->openSampleFile(f.filePath());
+        settleDown();
+        const QJsonArray lines = command(*w, {"results"})["settings"].toObject()["samples"].toObject()["lines"].toArray();
+        QVERIFY(lines.size() >= 3);
+        QVERIFY(command(*w, {"results", "compare", lines.last().toString(), lines.first().toString()}).isEmpty());   // the larger index first
+        const auto x = w->remote()->m_acts.last();
+        delete w->m_results->takeItem(w->m_results->count() - 1);   // before it is carried out
+        settleDown();
+        QVERIFY(x->done);
+        QCOMPARE(x->result["error"].toString(), QString("The list of samples changed."));
+    }
+    // a button taken is pressed only if it is still shown and possible when the command is carried out
+    void remoteButtonChangedMeanwhile() {
+        std::unique_ptr<MainWindow> w(window());
+        QWidget* page = w->m_views->widget(0);
+        w->showView(0);
+        QString name;
+        QPointer<QAbstractButton> b;
+        for (const auto& v : command(*w, {"degas"})["buttons"].toArray()) {   // one that is carried out as an act (not a file name)
+            if (!command(*w, {"degas", v.toString()}).isEmpty()) continue;
+            name = v.toString();
+            for (const auto& c : w->remote()->controls(page)) if (c.name == name) b = qobject_cast<QAbstractButton*>(c.w);
+            break;
+        }
+        QVERIFY(b && !name.isEmpty());
+        int pressed = 0;
+        connect(b.data(), &QAbstractButton::clicked, this, [&] { ++pressed; });
+        auto x = w->remote()->m_acts.last();
+        b->hide();
+        settleDown();
+        QCOMPARE(x->result["error"].toString(), name + ": gone");
+        b->show();
+        QVERIFY(command(*w, {"degas", name}).isEmpty());
+        x = w->remote()->m_acts.last();
+        w->showView(1);   // another page
+        settleDown();
+        QCOMPARE(x->result["error"].toString(), name + ": gone");
+        w->showView(0);
+        QVERIFY(command(*w, {"degas", name}).isEmpty());
+        x = w->remote()->m_acts.last();
+        b->setEnabled(false);
+        settleDown();
+        QVERIFY2(x->result["error"].toString().startsWith(name + ": not possible now"), qPrintable(x->result["error"].toString()));
+        b->setEnabled(true);
+        QCOMPARE(pressed, 0);
+    }
+    // a wait that ends while a command of the same connection is still carried out: the connection's clock stays off until
+    // that command is answered (else a command longer than 10 s would lose its connection)
+    void remoteWaitEndsDuringACommand() {
+        qputenv("LIBRESORB_REMOTE", m_dir.filePath("remote-wait").toLocal8Bit());
+        std::unique_ptr<MainWindow> w(window(ini(), m_dir.filePath("wait-data")));
+        QString why;
+        QVERIFY2(w->remote()->listen(&why), qPrintable(why));
+        QVERIFY(w->setSimulator(true));
+        Sample s = w->session()->newSample("Alumina");
+        s.massBefore = 0.1;
+        QString e;
+        QVERIFY2(w->session()->startDegas(s, 1, &e), qPrintable(e));
+        QLocalSocket c;
+        c.connectToServer(sorbSocketName());
+        QVERIFY(c.waitForConnected(3000));
+        QElapsedTimer t;
+        t.start();
+        QLocalSocket* srv = nullptr;
+        while (!srv && t.elapsed() < 3000) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            const auto all = w->remote()->m_server->findChildren<QLocalSocket*>();
+            if (!all.isEmpty()) srv = all.first();
+        }
+        QVERIFY(srv);
+        c.write(line({"wait", "0.3"}, m_dir.path()) + '\n'), c.flush();
+        t.restart();
+        while (!w->remote()->waitsOn(srv) && t.elapsed() < 3000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QVERIFY(w->remote()->waitsOn(srv));
+        QTimer* clock = srv->findChild<QTimer*>(QStringLiteral("wait"));
+        QVERIFY(clock && !clock->isActive());
+        bool waitAnswered = false, clockRan = true;
+        w->remote()->m_from = srv;   // a command of this connection, carried out for a second and a half
+        QVERIFY(w->remote()->act([&] {
+            QElapsedTimer in;
+            in.start();
+            while (in.elapsed() < 1500) QApplication::processEvents(QEventLoop::AllEvents, 20), c.waitForReadyRead(5);
+            waitAnswered = c.canReadLine();
+            clockRan = clock->isActive() || srv->property("deadline").isValid();
+            return QJsonObject();
+        }).isEmpty());
+        t.restart();
+        QJsonObject waited, done;
+        while (done.isEmpty() && t.elapsed() < 8000) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20), c.waitForReadyRead(5);
+            while (c.canReadLine()) (waited.isEmpty() ? waited : done) = QJsonDocument::fromJson(c.readLine()).object();
+        }
+        QVERIFY(waitAnswered);
+        QVERIFY(waited["error"].toString().contains("still in progress"));
+        QVERIFY2(!clockRan, "the clock ran while a command of the connection was carried out");
+        QVERIFY(done["ok"].toBool());
+        QVERIFY(clock->isActive());   // answered: the clock again
+        qunsetenv("LIBRESORB_REMOTE");
+    }
+    // while an import shows its progress, the dialog can be looked at and stopped from outside, as with Stop in the window.
+    // (a real folder import is over before its progress shows; this act runs as importFiles does, a file at a time)
+    void remoteStopsAnImport() {
+        std::unique_ptr<MainWindow> w(window());
+        Remote* r = w->remote();
+        r->m_from = nullptr;
+        int reached = 0;
+        bool canceled = false;
+        QVERIFY(r->act([&] {
+            QProgressDialog p("Importing sample files…", "Stop", 0, 400, w.get());
+            p.setWindowModality(Qt::WindowModal);
+            p.setMinimumDuration(0);
+            for (reached = 0; reached < 400; ++reached) {
+                p.setValue(reached);
+                if (p.wasCanceled()) break;
+                QThread::msleep(5);
+            }
+            canceled = p.wasCanceled();
+            return QJsonObject{{"ok", true}, {"files", reached}};
+        }).isEmpty());
+        const auto x = r->m_acts.last();
+        QJsonObject looked, other, stopped;
+        QTimer::singleShot(300, qApp, [&] {
+            looked = command(*w, {"dialog"});
+            other = command(*w, {"dialog", "stop"});   // pressing its button is another command: refused
+            stopped = command(*w, {"dialog", "close"});
+        });
+        QElapsedTimer t;
+        t.start();
+        while (!x->sent && t.elapsed() < 8000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QVERIFY(x->sent);
+        QVERIFY2(canceled && reached < 400, qPrintable(QString::number(reached)));
+        QVERIFY(looked["ok"].toBool() && !looked["dialog"].isUndefined());
+        QVERIFY2(other["error"].toString().contains("Another command"), qPrintable(QJsonDocument(other).toJson()));
+        QVERIFY2(stopped["ok"].toBool(), qPrintable(QJsonDocument(stopped).toJson()));
+        QVERIFY(!QApplication::activeModalWidget());
     }
     // the window's own question on closing (title bar, File > Quit) is answered only at the window
     void remoteWaitsWhileTheWindowAsksAboutClosing() {

@@ -322,7 +322,13 @@ QJsonObject Remote::use(const QString& command, QWidget* scope, QStringList a) {
         if (!b->isEnabled()) return no(name + ": not possible now" + (b->toolTip().isEmpty() ? QString() : ". " + plain(b->toolTip())));
         const QString file = b->property("file").toString();
         if (!file.isEmpty()) return no(name + ": needs a file name", {file});
-        return act([w] { if (auto* x = qobject_cast<QAbstractButton*>(w.data())) x->click(); return QJsonObject(); });
+        return act([w, name] {   // as it is now: hidden meanwhile (another page, signed out) or no longer possible
+            auto* x = qobject_cast<QAbstractButton*>(w.data());
+            if (!x || !x->isVisibleTo(x->window())) return no(name + ": gone");
+            if (!x->isEnabled()) return no(name + ": not possible now" + (x->toolTip().isEmpty() ? QString() : ". " + plain(x->toolTip())));
+            x->click();
+            return QJsonObject();
+        });
     }
     if (a.isEmpty()) return ok({{name, value(w)}, {"choices", QJsonArray::fromStringList(texts(w))}});
     const QPointer<QWidget> where = scope;
@@ -437,6 +443,11 @@ Remote::Remote(MainWindow* w) : QObject(w), m_w(w) {
         QWidget* d = QApplication::activeModalWidget();
         if (!d) return no("No dialog is open.", {"state"});
         if (a.isEmpty()) return question(d);
+        // the progress of a folder import: close is its Stop. Not as an act (the import is one under way); it answers itself
+        if (auto* pd = qobject_cast<QProgressDialog*>(d); pd && a.size() == 1 && a[0] == "close") {
+            QMetaObject::invokeMethod(pd, "cancel", Qt::QueuedConnection);
+            return ok(state());
+        }
         auto* f = qobject_cast<QFileDialog*>(d);
         if (a[0] == "close" || f) {
             const QString p = path(a.join(' '));
@@ -479,7 +490,8 @@ Remote::Remote(MainWindow* w) : QObject(w), m_w(w) {
             if (rows.size() < 2 || rows.size() > 8) return no("compare: 2 to 8 samples", texts(l));
             return act([this, rows] {
                 QListWidget* l = m_w->m_results;
-                if (rows.last() >= l->count()) return no("The list of samples changed.", {"results"});
+                // every line given (in the order given, not sorted): the list may have become shorter meanwhile
+                if (std::any_of(rows.begin(), rows.end(), [l](int r) { return r < 0 || r >= l->count(); })) return no("The list of samples changed.", {"results"});
                 l->setCurrentRow(rows[0], QItemSelectionModel::ClearAndSelect);
                 for (int r : rows) l->item(r)->setSelected(true);
                 return ok(list(m_w->m_views->widget(2)));
@@ -643,7 +655,9 @@ QJsonObject Remote::refused(const QString& n, const QStringList& a) {
     if (!info) settle();   // a question an act opened a moment ago is its answer: sent first
     bool acting = false;
     for (const auto& x : m_acts) acting = acting || !x->sent;
-    if ((m_depth > 0 || acting) && !info) return no(u("Another command is carried out. Try again."), {"state"});
+    // one exception: a progress dialog in front (an import under way) may be looked at and stopped, as at the window
+    const bool stop = m_depth == 0 && qobject_cast<QProgressDialog*>(QApplication::activeModalWidget()) && n == "dialog" && (a.isEmpty() || a == QStringList{"close"});
+    if ((m_depth > 0 || acting) && !info && !stop) return no(u("Another command is carried out. Try again."), {"state"});
     // signed out: only the sign-in page and its dialogs (after an automatic sign-out the last user's work is kept for them)
     const bool out = m_w->m_stack->currentIndex() != 1;
     if (out && (n == "log" || (n == "picture" && a.contains("plot")))) return no("Nobody is signed in.", {"login"});
@@ -916,12 +930,12 @@ void Remote::answerWaiting() {
     const bool runs = running();
     for (const Waiting& x : all) {
         if (!x.socket) continue;
-        const auto again = [&x] { clockOn(x.socket); };   // answered: the connection's clock again
+        // answered: the connection's clock again, unless a command of it is still carried out (it starts when that is answered)
+        const auto again = [this, &x] { answered(x.socket); };
         if (!runs) send(x.socket, ok(state())), again();
         else if (!x.until.hasExpired()) m_waiting << x;
         else { QJsonObject o = state(); o["ok"] = false, o["error"] = u("Runs are still in progress."), o["choices"] = QJsonArray{"wait"}; send(x.socket, o), again(); }
     }
-    for (const Waiting& x : m_waiting) if (x.socket) clockOff(x.socket);   // another wait of it still open
     scheduleWait();
 }
 
