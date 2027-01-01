@@ -23,6 +23,7 @@
 #include <memory>
 
 class MainWindow;
+class TestWindow;
 class QAction;
 class QLocalServer;
 class QLocalSocket;
@@ -43,6 +44,7 @@ public:
     QStringList uncovered();     // controls and menu entries without a command
 
 protected:
+    friend class ::TestWindow;
     bool eventFilter(QObject* o, QEvent* e) override;   // notes the modal dialogs shown (busy)
 
 private:
@@ -50,6 +52,8 @@ private:
     struct Act {
         QPointer<QLocalSocket> to;
         QVector<QPointer<QWidget>> before;   // the modal dialogs shown when it was given
+        QPointer<QWidget> modal;             // the dialog in front when it was given: still in front when it runs, else refused
+        bool hadModal = false;
         std::function<QJsonObject()> run;
         QJsonObject result;
         bool started = false, done = false, sent = false;
@@ -62,6 +66,7 @@ private:
     QJsonObject refused(const QString& cmd, const QStringList& a);   // empty: the command may be carried out now
     bool busy();                 // a modal dialog is shown, or its window action has not returned yet
     bool running() const;        // degas or analysis runs in progress
+    bool closing() const;        // a quit accepted, or the window closing (its own question open, or closed)
     QJsonObject act(std::function<QJsonObject()> run);   // {}: the answer comes later
     void settle();               // sends the answers of the acts that are done or ask
     void answered(QLocalSocket* s);   // a command of s answered: its clock again

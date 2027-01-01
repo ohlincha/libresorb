@@ -23,6 +23,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QDirIterator>
 #include <QPlainTextEdit>
@@ -535,7 +536,12 @@ private slots:
         for (const QString& k : d["settings"].toObject().keys()) CHECK(!k.isEmpty() && !k.startsWith('-'));
         CHECK(!send({"signout"})["ok"].toBool());   // a dialog is open
         CHECK(send({"state"})["dialog"].toString() == d["dialog"].toString());   // state comes at any time
-        CHECK(send({"dialog", "close"})["ok"].toBool());
+        // one command at a time over a dialog, too: of two answers sent at once only the first is taken
+        s.write(line({"dialog", "close"}, m_dir.path()) + '\n' + line({"dialog", "close"}, m_dir.path()) + '\n');
+        QList<QJsonObject> closes;
+        while (closes.size() < 2 && (s.canReadLine() || s.waitForReadyRead(8000))) while (s.canReadLine()) closes << QJsonDocument::fromJson(s.readLine()).object();
+        CHECK(closes.size() == 2 && closes[0]["error"].toString().contains("Another command") && closes[1]["ok"].toBool());
+        CHECK(!send({"state"}).contains("dialog"));
         // a run, and the program's question answered from outside
         QMetaObject::invokeMethod(w.get(), [&] {
             Sample x = w->session()->newSample("Alumina");
@@ -554,9 +560,17 @@ private slots:
         CHECK(!send({"results"})["ok"].toBool());   // the question first
         CHECK(send({"dialog", "no"})["simulator"].toBool());
         // files: never through a link; a new file gets the usual mode, a replaced one keeps its own
-        CHECK(QFile::link(m_dir.filePath("a.csv"), m_dir.filePath("link.csv")));
-        const QJsonObject l = send({"export", "link.csv", "--replace"});
-        CHECK(!l["ok"].toBool() && l["error"].toString().contains("link"));
+#ifndef Q_OS_WIN   // (QFile::link makes a shortcut there, not a link)
+        {
+            QFile a(m_dir.filePath("a.csv"));
+            const QByteArray before = a.open(QIODevice::ReadOnly) ? a.readAll() : QByteArray();
+            a.close();
+            CHECK(!before.isEmpty() && QFile::link(m_dir.filePath("a.csv"), m_dir.filePath("other.csv")) && QFileInfo(m_dir.filePath("other.csv")).isSymLink());
+            const QJsonObject l = send({"export", "other.csv", "--replace"});
+            CHECK(!l["ok"].toBool() && l["error"].toString().contains("link to another file"));
+            CHECK(a.open(QIODevice::ReadOnly) && a.readAll() == before);   // the file it points to as it was
+        }
+#endif
 #ifdef Q_OS_LINUX
         const mode_t mask = ::umask(0);
         ::umask(mask);
@@ -620,6 +634,79 @@ private slots:
             QCOMPARE(cli({"state"}, m_dir.filePath("nobody").toLocal8Bit()).first, 2);
         }
         qunsetenv("LIBRESORB_REMOTE");
+    }
+    // commands given straight to the window's remote (no connection: nobody to answer)
+    QJsonObject command(MainWindow& w, const QStringList& a) {
+        return w.remote()->handle(QJsonObject{{"cmd", a[0]}, {"args", QJsonArray::fromStringList(a.mid(1))}, {"cwd", m_dir.path()}});
+    }
+    static void settleDown() { for (int k = 0; k < 10; ++k) QApplication::processEvents(QEventLoop::AllEvents, 10); }
+    // a command taken, carried out a moment later: only if the same dialog (or none) is still in front and the window is not closing
+    void remoteActsOnlyAsGiven() {
+        std::unique_ptr<MainWindow> w(window());
+        QDialog a(w.get()), b(w.get());
+        a.setWindowTitle("A"), b.setWindowTitle("B");
+        a.setModal(true), a.show();
+        QCOMPARE(QApplication::activeModalWidget(), static_cast<QWidget*>(&a));
+        QVERIFY(command(*w, {"dialog", "close"}).isEmpty());   // promised
+        QVERIFY(command(*w, {"dialog", "close"})["error"].toString().contains("Another command"));
+        b.setModal(true), b.show();   // another dialog in front before it is carried out
+        settleDown();
+        QVERIFY2(a.isVisible() && b.isVisible(), "nothing closed: the dialog in front is not the one given");
+        b.close(), a.close();
+        settleDown();
+        QVERIFY(command(*w, {"degas", "station", "3"}).isEmpty());
+        settleDown();
+        QCOMPARE(command(*w, {"state"})["degas_station_selected"].toInt(), 3);
+        QVERIFY(command(*w, {"degas", "station", "2"}).isEmpty());
+        const bool quits = qApp->quitOnLastWindowClosed();
+        qApp->setQuitOnLastWindowClosed(false);
+        QVERIFY(w->close());   // before it is carried out (as by the title bar)
+        settleDown();
+        qApp->setQuitOnLastWindowClosed(quits);
+        const QJsonObject st = command(*w, {"state"});
+        QVERIFY(st["closing"].toBool());
+        QCOMPARE(st["degas_station_selected"].toInt(), 3);   // not carried out
+        QCOMPARE(command(*w, {"degas", "station", "1"})["error"].toString(), QString("closing"));
+    }
+    // the window's own question on closing (title bar, File > Quit) is answered only at the window
+    void remoteWaitsWhileTheWindowAsksAboutClosing() {
+        std::unique_ptr<MainWindow> w(window());
+        QVERIFY(w->setSimulator(true));
+        Sample x = w->session()->newSample("Alumina");
+        x.massBefore = 0.1;
+        QString e;
+        QVERIFY2(w->session()->startDegas(x, 1, &e), qPrintable(e));
+        QJsonObject answered, state;
+        bool asked = false;
+        QTimer::singleShot(300, qApp, [&] {
+            auto* q = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!q) return;
+            asked = true;
+            answered = command(*w, {"dialog", "yes"});
+            state = command(*w, {"state"});
+            q->button(QMessageBox::No)->click();
+        });
+        QVERIFY(!w->close());
+        QVERIFY(asked);
+        QCOMPARE(answered["error"].toString(), QString("closing"));
+        QVERIFY(state["closing"].toBool());
+        QVERIFY(w->isVisible());
+        QVERIFY(!command(*w, {"state"}).contains("closing"));   // refused close: commands again
+        QVERIFY(command(*w, {"degas", "station", "2"}).isEmpty());
+        settleDown();
+        QCOMPARE(command(*w, {"state"})["degas_station_selected"].toInt(), 2);
+    }
+    // signed out: the last user's work (kept after an automatic sign-out) is not shown through the remote
+    void remoteSignedOut() {
+        const QString f = ini();
+        QSettings(f, QSettings::IniFormat).setValue("users/sign_in", true);
+        std::unique_ptr<MainWindow> w(window(f, m_dir.filePath("signed-out")));
+        QVERIFY(!command(*w, {"state"})["signed_in"].toBool());
+        QCOMPARE(command(*w, {"log"})["error"].toString(), QString("Nobody is signed in."));
+        QCOMPARE(command(*w, {"picture", "out-plot.png", "plot"})["error"].toString(), QString("Nobody is signed in."));
+        QVERIFY(!QFileInfo::exists(m_dir.filePath("out-plot.png")));
+        QVERIFY(command(*w, {"picture", "out.png"})["ok"].toBool());   // the sign-in page
+        QVERIFY(QFileInfo(m_dir.filePath("out.png")).size() > 0);
     }
     void runsLeftOnTheInstrumentsAreTakenUp_data() {
         QTest::addColumn<QString>("instrument");

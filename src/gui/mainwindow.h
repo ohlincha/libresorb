@@ -159,6 +159,7 @@ private:
     // header
     QLabel* m_link = nullptr;                 // "Connected to", "Not connected"
     class InstrumentMenu* m_instrument = nullptr;   // the instrument menu: TriStar 3000 + SmartPrep, or Simulator
+    bool m_closing = false;                   // closeEvent under way or done (its question open): remote commands refused
     bool m_quitAnyway = false;                // --remote quit --anyway: no question about the runs
     bool m_choosing = false;                  // the instrument menu's question is open
     QPushButton* m_connect = nullptr;

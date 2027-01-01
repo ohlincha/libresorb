@@ -69,6 +69,13 @@ LibreSorbCLI --remote quit                        # asks while runs are in progr
 - Only this user can reach the window: a socket in a private folder of the user (Linux, macOS), a pipe of this user (Windows).
 - One command at a time. An existing file is replaced only with `--replace`, and never written through a link.
 - What the window refuses is refused here, too: a run on the instruments starts only as the window's **Start** starts it.
+- While nobody is signed in, only the sign-in page can be used; `log` and plot pictures need a sign-in.
+- While the window closes, or asks about closing, only `state` and `help` answer.
+
+**Limits.** On an ordinary system the socket folder and the files written are protected against other users. On Windows a
+written file takes the permissions of its folder. On Windows XP the pipe is restricted to the same user account, but it is not
+refused to network clients signed in as that account.
+
 ## Calculations
 
 | For | Methods |

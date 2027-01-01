@@ -375,11 +375,15 @@ QJsonObject Remote::question(QWidget* d) const {
 
 QJsonObject Remote::state() const {
     MainWindow& w = *m_w;
-    if (QWidget* d = QApplication::activeModalWidget()) return question(d);
+    if (QWidget* d = QApplication::activeModalWidget()) {
+        QJsonObject o = question(d);
+        if (closing()) o["closing"] = true;
+        return o;
+    }
     const bool in = w.m_stack->currentIndex() == 1;
     QJsonObject o{{"signed_in", in}, {"user", w.m_session->userName()}, {"connection", w.m_session->simulated() ? u("Simulator") : w.m_link->text()}, {"tristar", w.m_session->analyser() ? w.m_tsState->toolTip() : u("not connected")}, {"smartprep", w.m_session->degasser() ? w.m_spState->toolTip() : u("not connected")}, {"simulator", w.m_session->simulated()},
                   {"connection_error", w.m_connectError}, {"data_folder", w.m_session->dataRoot()}, {"runs_in_progress", w.runsInProgress()}, {"busy", running()}};
-    if (m_quitting) o["closing"] = true;
+    if (closing()) o["closing"] = true;
     if (!m_quitWhy.isEmpty()) o["quit"] = m_quitWhy;
     if (!in) return o;
     const int v = w.m_views->currentIndex();
@@ -605,6 +609,7 @@ Remote::Remote(MainWindow* w) : QObject(w), m_w(w) {
 }
 
 bool Remote::running() const { return m_w->runsInProgress() > 0; }
+bool Remote::closing() const { return m_quitting || m_w->m_closing; }
 
 bool Remote::eventFilter(QObject* o, QEvent* e) {
     if (e->type() == QEvent::Show && o->isWidgetType()) {
@@ -622,9 +627,9 @@ bool Remote::busy() {
 }
 
 // whether a command may be carried out now (also a wait, which read() keeps open itself); empty: it may
-QJsonObject Remote::refused(const QString& n, const QStringList&) {
+QJsonObject Remote::refused(const QString& n, const QStringList& a) {
     const bool info = n == "state" || n == "help";   // what only informs may come at any time
-    if (m_quitting && !info) return no(u("closing"));
+    if (closing() && !info) return no(u("closing"));
     const bool dialogToo = QStringList{"state", "help", "picture", "dialog", "log", "wait"}.contains(n);
     if (QWidget* d = QApplication::activeModalWidget(); d && !dialogToo) {
         QJsonObject o = question(d);
@@ -633,10 +638,16 @@ QJsonObject Remote::refused(const QString& n, const QStringList&) {
         return o;
     }
     if (!QApplication::activeModalWidget() && !info && busy()) return no(u("busy"), {"state"});   // a dialog closed, its window action not yet done
-    bool acting = false;   // an act promised, not yet carried out, or carried out without an answer yet
+    // an act promised, not yet carried out, or carried out without an answer yet: nothing else changes anything meanwhile,
+    // over a dialog too (two answers to one dialog would reach the dialog the first one opens, or the one under it)
+    if (!info) settle();   // a question an act opened a moment ago is its answer: sent first
+    bool acting = false;
     for (const auto& x : m_acts) acting = acting || !x->sent;
-    if ((m_depth > 0 || (acting && !QApplication::activeModalWidget())) && !info) return no(u("Another command is carried out. Try again."), {"state"});
-    if (m_w->m_stack->currentIndex() != 1 && !dialogToo && n != "login" && n != "quit") return no("Nobody is signed in.", {"login"});
+    if ((m_depth > 0 || acting) && !info) return no(u("Another command is carried out. Try again."), {"state"});
+    // signed out: only the sign-in page and its dialogs (after an automatic sign-out the last user's work is kept for them)
+    const bool out = m_w->m_stack->currentIndex() != 1;
+    if (out && (n == "log" || (n == "picture" && a.contains("plot")))) return no("Nobody is signed in.", {"login"});
+    if (out && !dialogToo && n != "login" && n != "quit") return no("Nobody is signed in.", {"login"});
     return {};
 }
 
@@ -668,7 +679,7 @@ QJsonObject Remote::act(std::function<QJsonObject()> run) {
     x->to = m_from;
     busy();
     for (const auto& m : m_modal) if (m.first && m.first->isVisible()) x->before << m.first;
-    if (QWidget* d = QApplication::activeModalWidget()) x->before << d;
+    if (QWidget* d = QApplication::activeModalWidget()) x->before << d, x->modal = d, x->hadModal = true;
     x->run = std::move(run);
     const QString cwd = m_cwd;
     m_acts << x;
@@ -677,6 +688,16 @@ QJsonObject Remote::act(std::function<QJsonObject()> run) {
     QTimer::singleShot(0, this, [self, x, cwd] {
         if (!self) return;
         x->started = true;
+        // as it was when the command was taken: the window not closing, the same dialog (or none) in front
+        QWidget* now = QApplication::activeModalWidget();
+        if (self->closing() || now != x->modal.data() || (x->hadModal && !x->modal)) {
+            x->result = self->closing() ? no(u("closing")) : now ? no("A dialog is open: " + now->windowTitle() + ". Answer it first.", {"dialog"})
+                                                                 : no(u("The dialog was closed meanwhile."), {"state"});
+            if (now) x->before << now;   // not its question
+            x->done = true;
+            self->settle();
+            return;
+        }
 #if QT_VERSION >= QT_VERSION_CHECK(5, 7, 0)   // a file dialog that can be answered from outside
         const bool native = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
         QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
@@ -849,7 +870,7 @@ void Remote::read(QLocalSocket* s) {
         if (!d.isObject()) { send(s, no("No JSON object: " + e.errorString())); continue; }
         const QJsonObject q = d.object();
         const auto a = q["args"].toArray();
-        if (q["cmd"].toString().toLower() == "wait" && !m_quitting) {
+        if (q["cmd"].toString().toLower() == "wait" && !closing()) {
             double t = 600;
             bool good = true;
             if (!a.isEmpty()) {

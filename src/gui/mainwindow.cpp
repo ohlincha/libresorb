@@ -3393,6 +3393,8 @@ void MainWindow::openAdmin(int tab) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
+    const bool wasClosing = m_closing;   // (a second close while the question is open)
+    m_closing = true;   // however it closes (title bar, File > Quit, remote quit); taken back when the close is refused
     const int runs = runsInProgress();
     // the data are saved after every point; the question is only whether the runs may go on without LibreSorb
     const QString text = m_session->simulated()
@@ -3400,6 +3402,7 @@ void MainWindow::closeEvent(QCloseEvent* e) {
                              : QStringLiteral("Degas and analysis runs in progress: %1. They continue on the instruments; LibreSorb fetches the "
                                               "points measured meanwhile when it is started again. Quit?").arg(runs);
     if (runs && !m_quitAnyway && !qEnvironmentVariableIsSet("LIBRESORB_SHOT") && QMessageBox::question(this, "Quit", text) != QMessageBox::Yes) {
+        m_closing = wasClosing;
         e->ignore();
         return;
     }
