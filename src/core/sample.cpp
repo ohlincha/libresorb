@@ -341,7 +341,7 @@ QString bathPlace(double bathK) {
 }
 
 QString freeSpaceLine(const QString& warm, const QString& cold, bool helium, double bathK) {
-    return QStringLiteral("Free space/dead space%1: %2 cm³ at room temperature, %3 cm³ %4")
+    return QStringLiteral("Free space/dead space%1: %2 cm³ STP at room temperature, %3 cm³ STP %4")
         .arg(helium ? QStringLiteral(" (helium)") : QString(), warm, cold, bathPlace(bathK));
 }
 

@@ -2,9 +2,9 @@
 
 Newest first.
 
-## Unreleased
+## 0.9.25 (1 January 2027)
 
-- Free space in plain words: "Free space/dead space (helium): 7.68 cm³ at room temperature, 22.10 cm³ in liquid nitrogen" in the
+- Free space in plain words: "Free space/dead space (helium): 7.68 cm³ STP at room temperature, 22.10 cm³ STP in liquid nitrogen" in the
   log and the results; "(helium)" only when measured, and the bath named as it is (liquid nitrogen, liquid argon, or "the bath").
   The method's fields read "Free space/dead space at room temperature" and "… in liquid nitrogen"; Help explains the term once.
   Files keep their names and keys. No calculation changed.

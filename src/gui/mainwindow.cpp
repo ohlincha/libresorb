@@ -2078,7 +2078,7 @@ void MainWindow::refreshAnalysisForm() {
     m_anGas->setText(QStringLiteral("%1 at %2 K").arg(chem(m.gas.formula)).arg(m.gas.bathK, 0, 'f', 1));
     m_anFs->setText(m.freeSpace == "measured"     ? QStringLiteral("Measured (helium)")
                     : m.freeSpace == "calculated" ? QStringLiteral("Calculated: not available, edit the method")
-                                                  : QStringLiteral("Entered: %1 cm³ at room temperature, %2 cm³ %3").arg(m.warmFs).arg(m.coldFs).arg(bathPlace(m.gas.bathK)));
+                                                  : QStringLiteral("Entered: %1 cm³ STP at room temperature, %2 cm³ STP %3").arg(m.warmFs).arg(m.coldFs).arg(bathPlace(m.gas.bathK)));
     m_anP0->setText(m.p0Mode == "intervals" ? QStringLiteral("Measured every %1 min").arg(m.p0IntervalMin) : QStringLiteral("Entered %1 mmHg").arg(m.p0));
     m_anPoints->setText(m.pointsSummary());
     m_anPoints->setWordWrap(true);
