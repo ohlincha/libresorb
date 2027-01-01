@@ -2,6 +2,15 @@
 
 Newest first.
 
+## Unreleased
+
+- Driven from outside, as LibreXRD: the window's socket lies in a private folder of the user (a pipe of the user on Windows); only the
+  window opened first listens, and a socket left by a crash is cleaned away. At most 8 connections; a command must arrive within 10 s.
+- One command at a time: while one is carried out, or the program closes, only `state` and `help`. A question the command opens is its answer.
+- `wait [SECONDS]`: until no run is in progress, 600 s without a number, up to a day.
+- `quit` asks while runs are in progress; `quit --anyway` closes all the same.
+- `export`, `report`, `picture`: an existing file only with `--replace`, never through a link; a replaced file keeps its permissions.
+
 ## 0.9.23 (31 December 2026)
 
 - The instrument menu is back at the top left: **TriStar 3000 + SmartPrep** or **Simulator**. Every start is on the instruments, also when the

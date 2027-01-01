@@ -60,8 +60,9 @@ adsorption point.
 
 ## The open window
 
-`LibreSorbCLI --remote COMMAND [arguments]` drives the window of the same user on the same computer. Exit code: 0 done, 1 refused
-or a question, 2 no window. Start with `--remote help` (all commands, arguments, an example) and `--remote state`.
+`LibreSorbCLI --remote COMMAND [arguments]` drives the window of the same user on the same computer (the window opened first).
+Exit code: 0 done, 1 refused or a question, 2 no window. Start with `--remote help` (all commands, arguments, an example) and `--remote state`.
+One command at a time: while one is carried out or the program closes, only `state` and `help` are answered.
 
 - `degas`, `analysis`, `results` without arguments: the settings (with units) and buttons of the page. `results bet_from 0.05` sets one,
   `results bet` presses a button, `degas stages 1 2 120` fills a cell (row 1, column 2).
@@ -71,6 +72,7 @@ or a question, 2 no window. Start with `--remote help` (all commands, arguments,
 - `export FILE.csv`, `report FILE.pdf`, `picture FILE.png`: an existing file needs `--replace`.
 - What the window refuses is refused here, too: rules 1 and 2 above hold.
 - `simulator on`: the simulator, to try the commands without the instruments.
+- `wait [SECONDS]`: answers when no run is in progress (600 s without a number). `quit` asks while runs are in progress (`quit --anyway`).
 
 ## Window
 

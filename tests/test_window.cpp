@@ -34,6 +34,17 @@
 #include <stdlib.h>
 #include <unistd.h>
 #endif
+#ifdef Q_OS_UNIX
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
+#include <QElapsedTimer>
+#include <QLocalSocket>
+#include <QProcess>
+#include <vector>
 
 using namespace sorb;
 
@@ -405,11 +416,70 @@ private slots:
         }
         QVERIFY(files >= 2);   // the password's hash and the usage log
     }
+    // a socket helper of the main thread: one command, its answer, the window's loop turning meanwhile
+    static QJsonObject ask(QLocalSocket& s, const QByteArray& line, int ms = 8000) {
+        s.write(line + '\n'), s.flush();
+        QElapsedTimer t;
+        t.start();
+        while (!s.canReadLine() && t.elapsed() < ms && s.state() == QLocalSocket::ConnectedState) QApplication::processEvents(QEventLoop::AllEvents, 20), s.waitForReadyRead(5);
+        return QJsonDocument::fromJson(s.readLine()).object();
+    }
+    static QByteArray line(const QStringList& a, const QString& cwd) {
+        return QJsonDocument(QJsonObject{{"cmd", a[0]}, {"args", QJsonArray::fromStringList(a.mid(1))}, {"cwd", cwd}}).toJson(QJsonDocument::Compact);
+    }
+    void theSocketIsPrivate() {
+#ifdef Q_OS_UNIX
+        qunsetenv("LIBRESORB_REMOTE");
+        QString e;
+        const QString name = sorbSocketName(&e, true);
+        const QString dir = QFileInfo(name).absolutePath();
+        struct stat st;
+        QVERIFY2(dir.endsWith("libresorb-" + QString::number(::getuid())) && ::lstat(QFile::encodeName(dir).constData(), &st) == 0 && S_ISDIR(st.st_mode) &&
+                     st.st_uid == ::getuid() && (st.st_mode & 077) == 0, qPrintable(name + e));
+        QTemporaryDir tmp;
+        QDir(tmp.path()).mkpath("open/sub"), QDir(tmp.path()).mkpath("private");
+        QFile::setPermissions(tmp.filePath("open"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner | QFileDevice::ReadGroup | QFileDevice::ExeGroup | QFileDevice::ReadOther | QFileDevice::ExeOther);
+        QFile::setPermissions(tmp.filePath("private"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QVERIFY(QFile::link(tmp.filePath("open/sub"), tmp.filePath("private/link")));
+        qputenv("LIBRESORB_REMOTE", QFile::encodeName(tmp.filePath("open/sock")));
+        QVERIFY2(Remote::socketName().isEmpty(), "a folder others may read is refused");
+        qputenv("LIBRESORB_REMOTE", QFile::encodeName(tmp.filePath("private/link/../sock")));   // checked as private/, it would be open/
+        QVERIFY2(Remote::socketName().isEmpty(), qPrintable("a link and .. out of the private folder are refused: " + Remote::socketName()));
+        qputenv("LIBRESORB_REMOTE", QFile::encodeName(tmp.filePath("private/sock")));
+        QCOMPARE(Remote::socketName(), QFileInfo(tmp.filePath("private")).canonicalFilePath() + "/sock");
+        {   // a socket left by a program that crashed is cleaned away; anything else at the name is left, and refused
+            const QByteArray at = QFile::encodeName(Remote::socketName());
+            const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+            sockaddr_un addr{};
+            addr.sun_family = AF_UNIX;
+            std::strncpy(addr.sun_path, at.constData(), sizeof addr.sun_path - 1);
+            QVERIFY(fd >= 0 && ::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0);
+            ::close(fd);   // bound, never listening, closed: the file stays, nobody answers
+            std::unique_ptr<MainWindow> w(window());
+            QString why;
+            QVERIFY2(w->remote()->listen(&why), qPrintable("a stale socket is cleaned away: " + why));
+        }
+        {
+            QFile f(tmp.filePath("private/sock"));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            std::unique_ptr<MainWindow> w(window());
+            QString why;
+            QVERIFY2(!w->remote()->listen(&why) && why.contains("in the way"), qPrintable(why));
+        }
+        qunsetenv("LIBRESORB_REMOTE");
+#endif
+    }
     void drivenFromOutside() {
         qputenv("LIBRESORB_REMOTE", m_dir.filePath("remote").toLocal8Bit());
         std::unique_ptr<MainWindow> w(window(ini(), m_dir.filePath("remote-data")));
         QString why;
         QVERIFY2(w->remote()->listen(&why), qPrintable(why));
+        {   // one window per user listens: a second one is refused and the first keeps the socket
+            std::unique_ptr<MainWindow> w2(window());
+            QString why2;
+            QVERIFY2(!w2->remote()->listen(&why2) && why2.contains("opened first"), qPrintable(why2));
+        }
+        const QStringList examples = [] { QStringList l; for (const QFileInfo& f : QDir(QFINDTESTDATA("../resources/examples")).entryInfoList({"*.json"}, QDir::Files)) l << f.filePath(); return l; }();
         QStringList bad;   // the client in its own thread, as another program: a question blocks this one
         std::unique_ptr<QThread> client(QThread::create([&] {
 #define CHECK(x) if (!(x)) bad << QStringLiteral(#x)
@@ -417,13 +487,13 @@ private slots:
         s.connectToServer(sorbSocketName());
         CHECK(s.waitForConnected(3000));
         const auto send = [&](const QStringList& a) {
-            s.write(QJsonDocument(QJsonObject{{"cmd", a[0]}, {"args", QJsonArray::fromStringList(a.mid(1))}, {"cwd", m_dir.path()}}).toJson(QJsonDocument::Compact) + '\n');
+            s.write(line(a, m_dir.path()) + '\n');
             while (!s.canReadLine() && s.waitForReadyRead(8000)) {}
             return QJsonDocument::fromJson(s.readLine()).object();
         };
         CHECK(send({"help"})["commands"].toArray().size() == w->remote()->commands().size());
         CHECK(!send({"nothing"})["ok"].toBool());
-        for (const QFileInfo& f : QDir(QFINDTESTDATA("../resources/examples")).entryInfoList({"*.json"}, QDir::Files)) CHECK(send({"open", f.filePath()})["ok"].toBool());
+        for (const QString& f : examples) CHECK(send({"open", f})["ok"].toBool());
         const QJsonObject r = send({"results"});
         CHECK(r["ok"].toBool());
         CHECK(!r["settings"].toObject()["samples"].toObject()["lines"].toArray().isEmpty());
@@ -431,6 +501,9 @@ private slots:
         CHECK(send({"results", "bet"})["ok"].toBool());
         CHECK(send({"results", "bet_from", "0.06"})["settings"].toObject()["bet_from"].toString().startsWith("0.06"));
         CHECK(!send({"results", "bet_from", "seven"})["ok"].toBool());
+        CHECK(!send({"values"})["values"].toArray().isEmpty());
+        CHECK(send({"results", "nldft"})["ok"].toBool());
+        CHECK(send({"state"})["result_tab"].toString() == "nldft");
         CHECK(!send({"values"})["values"].toArray().isEmpty());
         CHECK(send({"export", "a.csv"})["ok"].toBool());
         CHECK(!send({"export", "a.csv"})["ok"].toBool());   // exists
@@ -440,11 +513,17 @@ private slots:
         CHECK(!send({"simulator", "maybe"})["ok"].toBool());
         CHECK(send({"simulator", "on"})["simulator"].toBool());
         CHECK(send({"state"})["connection"].toString() == "Simulator");
+        // one command at a time: the second of two sent at once is refused while the first is carried out
+        s.write(line({"analysis", "port", "2"}, m_dir.path()) + '\n' + line({"degas", "station", "2"}, m_dir.path()) + '\n');
+        QList<QJsonObject> two;
+        while (two.size() < 2 && (s.canReadLine() || s.waitForReadyRead(8000))) while (s.canReadLine()) two << QJsonDocument::fromJson(s.readLine()).object();
+        CHECK(two.size() == 2 && two[0]["error"].toString().contains("Another command") && two[1]["analysis_port_selected"].toInt() == 2);
         // the method sheet: every control in it has a name
         CHECK(send({"menu", "methods/analysis-method-of-the-selected-port"})["ok"].toBool());
         const QJsonObject d = send({"dialog"});
         for (const QString& k : d["settings"].toObject().keys()) CHECK(!k.isEmpty() && !k.startsWith('-'));
         CHECK(!send({"signout"})["ok"].toBool());   // a dialog is open
+        CHECK(send({"state"})["dialog"].toString() == d["dialog"].toString());   // state comes at any time
         CHECK(send({"dialog", "close"})["ok"].toBool());
         // a run, and the program's question answered from outside
         QMetaObject::invokeMethod(w.get(), [&] {
@@ -453,9 +532,28 @@ private slots:
             QString e;
             w->session()->startDegas(x, 1, &e);
         }, Qt::BlockingQueuedConnection);
+        CHECK(send({"state"})["busy"].toBool());
+        QElapsedTimer t;
+        t.start();
+        const QJsonObject wt = send({"wait", "1"});   // answers after a second: the run goes on
+        CHECK(!wt["ok"].toBool() && wt["error"].toString().contains("still in progress") && t.elapsed() >= 900 && t.elapsed() < 4000);
+        CHECK(!send({"wait", "soon"})["ok"].toBool());
         const QJsonObject ask = send({"simulator", "off"});
         CHECK(!ask["ok"].toBool() && ask["choices"].toArray().contains("dialog no"));
+        CHECK(!send({"results"})["ok"].toBool());   // the question first
         CHECK(send({"dialog", "no"})["simulator"].toBool());
+        // files: never through a link; a new file gets the usual mode, a replaced one keeps its own
+        CHECK(QFile::link(m_dir.filePath("a.csv"), m_dir.filePath("link.csv")));
+        const QJsonObject l = send({"export", "link.csv", "--replace"});
+        CHECK(!l["ok"].toBool() && l["error"].toString().contains("link"));
+#ifdef Q_OS_LINUX
+        const mode_t mask = ::umask(0);
+        ::umask(mask);
+        struct stat st;
+        CHECK(send({"export", "b.csv"})["ok"].toBool() && ::stat(QFile::encodeName(m_dir.filePath("b.csv")).constData(), &st) == 0 && (st.st_mode & 07777) == (0666 & ~mask));
+        QFile::setPermissions(m_dir.filePath("b.csv"), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        CHECK(send({"export", "b.csv", "--replace"})["ok"].toBool() && ::stat(QFile::encodeName(m_dir.filePath("b.csv")).constData(), &st) == 0 && (st.st_mode & 07777) == 0600);
+#endif
         s.write(QByteArray((1 << 20) + 10, 'x'));   // too long: said once
         while (!s.canReadLine() && s.waitForReadyRead(8000)) {}
         CHECK(s.readLine().contains("too long"));
@@ -466,6 +564,50 @@ private slots:
         client->start();
         loop.exec();
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+        {   // at most 8 connections at once
+            std::vector<std::unique_ptr<QLocalSocket>> many;
+            for (int i = 0; i < 9; ++i) {
+                many.emplace_back(new QLocalSocket);
+                many.back()->connectToServer(sorbSocketName());
+                QVERIFY(many.back()->waitForConnected(3000));
+                for (int k = 0; k < 5; ++k) QApplication::processEvents(QEventLoop::AllEvents, 10);
+            }
+            QElapsedTimer t;
+            t.start();
+            while (!many.back()->canReadLine() && t.elapsed() < 3000) QApplication::processEvents(QEventLoop::AllEvents, 20), many.back()->waitForReadyRead(5);
+            QVERIFY(many.back()->readLine().contains("Too many connections"));
+            QVERIFY(ask(*many[7], line({"state"}, m_dir.path()))["ok"].toBool());
+        }
+        for (int k = 0; k < 20; ++k) QApplication::processEvents(QEventLoop::AllEvents, 10);   // the 9 gone
+        {   // the 10 s for a whole command run on over parts of it: a sender of a byte now and then is dropped all the same
+            QLocalSocket slow;
+            slow.connectToServer(sorbSocketName());
+            QElapsedTimer t;
+            t.start();
+            bool at9 = false;
+            for (qint64 next = 0; slow.state() == QLocalSocket::ConnectedState && t.elapsed() < 15000;) {
+                if (t.elapsed() >= next) slow.write(next ? " " : "{\"cmd\":"), slow.flush(), next += 2000;
+                QApplication::processEvents(QEventLoop::AllEvents, 20);
+                if (t.elapsed() >= 9500 && t.elapsed() < 9900) at9 = at9 || slow.state() == QLocalSocket::ConnectedState;
+            }
+            QVERIFY2(at9 && slow.state() != QLocalSocket::ConnectedState && t.elapsed() < 12000, qPrintable(QString("dropped after %1 ms").arg(t.elapsed())));
+        }
+        {   // the command-line program: 0 done, 2 no window
+            const auto cli = [&](const QStringList& a, const QByteArray& name) {
+                QProcess p;
+                QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+                env.insert("LIBRESORB_REMOTE", QString::fromLocal8Bit(name));
+                p.setProcessEnvironment(env);
+                p.start(CLI_PATH, QStringList{"--remote"} + a);
+                QElapsedTimer t;
+                t.start();
+                while (p.state() != QProcess::NotRunning && t.elapsed() < 15000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+                return qMakePair(p.exitCode(), QJsonDocument::fromJson(p.readAllStandardOutput()).object());
+            };
+            const auto there = cli({"state"}, m_dir.filePath("remote").toLocal8Bit());
+            QVERIFY2(there.first == 0 && there.second.contains("signed_in"), qPrintable(QString::number(there.first)));
+            QCOMPARE(cli({"state"}, m_dir.filePath("nobody").toLocal8Bit()).first, 2);
+        }
         qunsetenv("LIBRESORB_REMOTE");
     }
     void runsLeftOnTheInstrumentsAreTakenUp_data() {
@@ -659,6 +801,34 @@ private slots:
         w->openSampleFile(file("other.XLS", noTable));
         QVERIFY2(said.contains("other.XLS: no isotherm found. Expected is"), qPrintable(said));
         QCOMPARE(int(w->session()->samples(false).size()), before + 1);
+    }
+    // last: quit asks while runs are in progress; --anyway closes; meanwhile only state and help
+    void quitFromOutside() {
+        qputenv("LIBRESORB_REMOTE", m_dir.filePath("remote-quit").toLocal8Bit());
+        auto* w = window(ini(), m_dir.filePath("quit-data"));
+        QString why;
+        QVERIFY2(w->remote()->listen(&why), qPrintable(why));
+        QVERIFY(w->setSimulator(true));
+        Sample x = w->session()->newSample("Alumina");
+        x.massBefore = 0.1;
+        QString e;
+        QVERIFY2(w->session()->startDegas(x, 1, &e), qPrintable(e));
+        QLocalSocket s;
+        s.connectToServer(sorbSocketName());
+        QVERIFY(s.waitForConnected(3000));
+        const QJsonObject asked = ask(s, line({"quit"}, m_dir.path()));
+        QVERIFY2(!asked["ok"].toBool() && asked["choices"].toArray().contains("quit --anyway") && asked["choices"].toArray().contains("wait"), qPrintable(asked["error"].toString()));
+        QVERIFY(w->isVisible());
+        QVERIFY(ask(s, line({"quit", "--anyway"}, m_dir.path()))["closing"].toBool());
+        QCOMPARE(ask(s, line({"results"}, m_dir.path()))["error"].toString(), QString("closing"));
+        QVERIFY(ask(s, line({"state"}, m_dir.path()))["closing"].toBool());
+        QElapsedTimer t;
+        t.start();
+        while (w->isVisible() && t.elapsed() < 3000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QVERIFY2(!w->isVisible(), "quit closes the window without the window's question");
+        QVERIFY(ask(s, line({"state"}, m_dir.path()))["closing"].toBool());   // closing stays set while the program ends
+        qunsetenv("LIBRESORB_REMOTE");
+        // (the window is left to the end of the program, as quit leaves it)
     }
 };
 

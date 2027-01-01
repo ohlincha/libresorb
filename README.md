@@ -27,7 +27,6 @@ To look around without an instrument, choose *Simulator* in the instrument menu 
 
 At the start LibreSorb asks only the ports the instruments used last, with status queries. **Find instrument** asks every serial port and lists what answered.
 
-`LibreSorbCLI --remote COMMAND` drives the open window from a script or an AI agent; `LibreSorbCLI --remote help` lists the commands. See [AGENTS.md](AGENTS.md).
 Close the manufacturer's software first: only one program can use a serial port.
 
 The TriStar also needs its calibration file, which comes with the manufacturer's software. How LibreSorb finds it, and what
@@ -49,6 +48,27 @@ LibreSorb also opens sample files of the TriStar software (`.SMP`) and its repor
 Users sign in from a list, without a password, and each has a folder of samples and methods. The administrator has a password, and sees the
 usage log and the settings.
 
+
+## Driven from outside
+
+Everything the window does can also be done from a script or an AI agent on the same computer: `LibreSorbCLI --remote COMMAND [arguments]`.
+The window listens from the start; only the window opened first does. Start with `LibreSorbCLI --remote help` and `LibreSorbCLI --remote state`.
+
+```
+LibreSorbCLI --remote simulator on                # the instrument menu: Simulator
+LibreSorbCLI --remote open sample.json            # a sample file (.SMP, .XLS, .xlsx, .json)
+LibreSorbCLI --remote results bet_from 0.05       # a setting of the Results page
+LibreSorbCLI --remote results nldft               # a result tab; values prints its numbers
+LibreSorbCLI --remote report sample.pdf           # export FILE.csv, picture FILE.png the same way
+LibreSorbCLI --remote wait 3600                   # until no degas or analysis runs, an hour at most
+LibreSorbCLI --remote quit                        # asks while runs are in progress: quit --anyway
+```
+
+- Answers are JSON. Exit code 0 done, 1 refused or a question, 2 no window.
+- A question of the program stays open in the window and is the answer, with its choices: `--remote dialog yes` answers it.
+- Only this user can reach the window: a socket in a private folder of the user (Linux, macOS), a pipe of this user (Windows).
+- One command at a time. An existing file is replaced only with `--replace`, and never written through a link.
+- What the window refuses is refused here, too: a run on the instruments starts only as the window's **Start** starts it.
 ## Calculations
 
 | For | Methods |

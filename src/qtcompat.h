@@ -78,6 +78,35 @@ inline qint64 currentSecsSinceEpoch() { return QDateTime::currentMSecsSinceEpoch
 
 }  // namespace qtcompat
 
+// A monotonic, precise end in time (QDeadlineTimer with Qt::PreciseTimer; Qt 5.6 has none: the same on a QElapsedTimer)
+#if QT_VERSION >= QT_VERSION_CHECK(5, 8, 0)
+#include <QDeadlineTimer>
+namespace qtcompat {
+using Deadline = QDeadlineTimer;
+inline Deadline deadline(qint64 ms) { return QDeadlineTimer(ms, Qt::PreciseTimer); }
+inline qint64 nowNSecs() { return QDeadlineTimer::current(Qt::PreciseTimer).deadlineNSecs(); }
+}  // namespace qtcompat
+#else
+#include <QElapsedTimer>
+namespace qtcompat {
+inline qint64 nowNSecs() {
+    static const QElapsedTimer clock = [] { QElapsedTimer t; t.start(); return t; }();
+    return clock.nsecsElapsed();
+}
+class Deadline {
+public:
+    Deadline() = default;
+    explicit Deadline(qint64 ms) : m_end(nowNSecs() + ms * 1000000) {}
+    qint64 deadlineNSecs() const { return m_end; }
+    bool hasExpired() const { return nowNSecs() >= m_end; }
+    qint64 remainingTime() const { const qint64 r = m_end - nowNSecs(); return r > 0 ? (r + 999999) / 1000000 : 0; }
+private:
+    qint64 m_end = 0;
+};
+inline Deadline deadline(qint64 ms) { return Deadline(ms); }
+}  // namespace qtcompat
+#endif
+
 #if QT_VERSION >= QT_VERSION_CHECK(5, 10, 0)
 #include <QRandomGenerator>
 #else

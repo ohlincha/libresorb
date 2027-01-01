@@ -21,6 +21,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QBuffer>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -3151,6 +3152,21 @@ void MainWindow::exportPdf() {
 
 void MainWindow::exportPdfTo(const QString& path) {
     QPdfWriter pdf(path);
+    writePdf(pdf);
+}
+
+QByteArray MainWindow::pdfReport() {   // the same report, in memory (written to its file by --remote)
+    QByteArray data;
+    QBuffer buffer(&data);
+    if (!buffer.open(QIODevice::WriteOnly)) return {};
+    {
+        QPdfWriter pdf(&buffer);
+        writePdf(pdf);
+    }
+    return data;
+}
+
+void MainWindow::writePdf(QPdfWriter& pdf) {
     pdf.setPageSize(QPageSize(QPageSize::A4));
     pdf.setResolution(150);
     pdf.setTitle(m_res.name);
@@ -3383,7 +3399,7 @@ void MainWindow::closeEvent(QCloseEvent* e) {
                              ? QStringLiteral("Simulated degas and analysis runs in progress: %1. Quit? They end now; the points measured stay saved.").arg(runs)
                              : QStringLiteral("Degas and analysis runs in progress: %1. They continue on the instruments; LibreSorb fetches the "
                                               "points measured meanwhile when it is started again. Quit?").arg(runs);
-    if (runs && !qEnvironmentVariableIsSet("LIBRESORB_SHOT") && QMessageBox::question(this, "Quit", text) != QMessageBox::Yes) {
+    if (runs && !m_quitAnyway && !qEnvironmentVariableIsSet("LIBRESORB_SHOT") && QMessageBox::question(this, "Quit", text) != QMessageBox::Yes) {
         e->ignore();
         return;
     }
