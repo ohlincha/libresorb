@@ -193,7 +193,7 @@ QVector<Named<AnalysisMethod>> listAnalysisMethods(const QString& dataRoot, cons
 // Same settings, whatever the name
 bool sameMethod(const QJsonObject& a, const QJsonObject& b);
 
-// Free space (the TriStar's term; dead space): the empty room in the tube around the sample.
+// Free space (the TriStar's term; dead space): the gas (cm³ STP) needed to fill the empty room in the tube around the sample.
 // Where the cold end is: "in liquid nitrogen", "in liquid argon" or "in the bath", from the bath temperature (K).
 QString bathPlace(double bathK);
 // "Free space/dead space (helium): 7.68 cm³ STP at room temperature, 22.10 cm³ STP in liquid nitrogen"; "(helium)" only when

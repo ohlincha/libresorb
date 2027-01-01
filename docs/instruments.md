@@ -26,7 +26,7 @@ With *Control* ticked, LibreSorb starts, skips, pauses and stops runs. Without i
 
 ## The analysis method
 
-*All method settings…* shows the whole method on one sheet: evacuation, free space/dead space (the empty room in the tube around the sample), P₀, equilibration, dosing, gas and the pressure table,
+*All method settings…* shows the whole method on one sheet: evacuation, free space/dead space (the gas needed to fill the empty room in the tube around the sample), P₀, equilibration, dosing, gas and the pressure table,
 with the points used for BET, t-plot, BJH and total pore volume.
 
 ![The analysis method on one sheet](screenshots/method.png)

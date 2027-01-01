@@ -99,10 +99,10 @@ MethodDialog::MethodDialog(const AnalysisMethod& m, const QString& userDir, cons
     m_fsMode->addItem("Calculated (from the sample density)", "calculated");
     fs->addRow("Free space", m_fsMode);
     fs->addRow("Free space/dead space at room temperature", m_warm = dspin(0, 200, 4, "cm³ STP"));
-    m_warm->setToolTip("Empty room in the tube around the sample. The TriStar calls this warm free space.");
+    m_warm->setToolTip("Gas needed to fill the empty room in the tube around the sample. The TriStar calls this warm free space.");
     fs->addRow(m_coldLabel = new QLabel, m_cold = dspin(0, 400, 4, "cm³ STP"));
     for (auto* b : {m_warm, m_cold}) b->setMinimumWidth(142), b->setMaximumWidth(142);   // the unit is longer than elsewhere
-    m_cold->setToolTip("Empty room in the tube around the sample. The TriStar calls this cold free space.");
+    m_cold->setToolTip("Gas needed to fill the empty room in the tube around the sample. The TriStar calls this cold free space.");
     fs->addRow("Evacuate after", m_fsEvacH = dspin(0, 100, 2, "h"));
     fs->addRow("", m_lowerDewar = new QCheckBox("Lower the dewar"));
     auto* outRow = new QHBoxLayout;
