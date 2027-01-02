@@ -2,6 +2,7 @@
 // names, units), LibreSorb's own CSV export read back, and the sample file (.json) saved and opened again.
 #include "core/report.h"
 #include "core/tristarreport.h"
+#include "core/usage.h"
 
 #include <QJsonDocument>
 #include <QTemporaryDir>
@@ -168,6 +169,7 @@ private slots:
         QTest::newRow("columns do not fit") << QByteArray("P/P0;P (mmHg);P0 (mmHg);n (cm3/g STP)\n0.05;37.5;750;12.3\n0.5;80.25;750;375\n") << "do not fit";
         QTest::newRow("pressure unit not known") << QByteArray("P/P0,P (inHg),Quantity (cm3/g STP)\n0.05,1.1,12.3\n") << "not known";
         QTest::newRow("quantity unit not known") << QByteArray("P/P0,Quantity (m3/t)\n0.05,12.3\n") << "not known";
+        QTest::newRow("names with tabs, points with spaces") << QByteArray("P/P0\tQuantity adsorbed (cm3/g STP)\n0.05 12.3\n0.5 80.25\n0.3 60\n") << "";
         QTest::newRow("branch column") << QByteArray("branch,P/P0,quantity (cm3/g STP)\nads,0.05,12.3\na,0.5,80.25\nd,0.3,60\n") << "";
     }
     void textNamedColumnsEdges() {
@@ -308,6 +310,45 @@ private slots:
         QFile f2(r.path);
         QVERIFY(f2.open(QIODevice::ReadOnly));
         QCOMPARE(f2.readAll(), first);
+        // edited in a text editor that writes a byte order mark (and CRLF): the same sample
+        QFile f3(m_dir.filePath("bom.json"));
+        QVERIFY(f3.open(QIODevice::WriteOnly));
+        f3.write("\xEF\xBB\xBF" + QByteArray(first).replace("\n", "\r\n"));
+        f3.close();
+        Sample b;
+        QVERIFY2(Sample::load(f3.fileName(), &b, &e), qPrintable(e));
+        QCOMPARE(QJsonDocument(b.toJson()).toJson(), QJsonDocument(s.toJson()).toJson());
+        QVERIFY2(readIsotherm(f3.fileName(), &b, &e), qPrintable(e));
+    }
+    void usageLogRoundTrip() {   // logs/usage.csv: rows kept through an update, also after a spreadsheet added a BOM and CRLF
+        QTemporaryDir root;
+        UsageRow a;
+        a.start = QDateTime(QDate(2027, 1, 2), QTime(9, 0, 0));
+        a.end = a.start.addSecs(3600);
+        a.user = QStringLiteral("Guest, \"Ö\"");
+        a.slug = "guest";
+        a.group = "lab";
+        a.runs = 2;
+        a.problems = {"valve, slow", "second"};
+        a.notes = {"2701-001", "2701-002"};
+        a.ended = "signed out";
+        a.log = "a.jsonl";
+        UsageRow b = a;
+        b.log = "b.jsonl";
+        b.user = "Other";
+        QVERIFY(usage::upsert(root.path(), a));
+        QVERIFY(usage::upsert(root.path(), b));
+        const QByteArray written = usage::toCsv({a, b});
+        QFile f(usage::csvFile(root.path()));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), written);
+        f.close();
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("\xEF\xBB\xBF" + QByteArray(written).replace("\n", "\r\n"));
+        f.close();
+        const QVector<UsageRow> r = usage::read(root.path());
+        QCOMPARE(int(r.size()), 2);
+        QCOMPARE(usage::toCsv(r), written);
     }
 };
 

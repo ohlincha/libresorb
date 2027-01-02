@@ -875,6 +875,10 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
             continue;
         }
         const QStringList c = cells(lines[i], sep);
+        if (s->points.isEmpty() && c.size() <= std::max(xc, nc) && !letters(l)) {   // the points have another separator than the names
+            *handled = false;
+            return true;
+        }
         auto refuse = [&](const QString& why) { return fail(error, QStringLiteral("line %1: %2. ").arg(i + 1).arg(why) + expected); };
         bool okX = false, okN = false;
         const double x = number(c.value(xc), &okX), n = number(c.value(nc), &okN);
