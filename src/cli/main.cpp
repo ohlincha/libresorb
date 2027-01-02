@@ -33,11 +33,14 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <cmath>
 #include <cstdio>
 
 using namespace sorb;
@@ -50,16 +53,52 @@ static int print(const QJsonObject& o) {
 
 static QJsonObject fail(const QString& e) { return {{"ok", false}, {"error", e}}; }
 
-static QString opt(const QStringList& a, const QString& name, const QString& def = {}) {
-    const int i = int(a.indexOf(name));
-    return i >= 0 && i + 1 < a.size() ? a[i + 1] : def;
+// A command's options, read and checked before anything is read, created, written or connected. An option that
+// takes a value and has none (at the end, or followed by another option), a single option given twice, or an
+// option the command does not know stops the command with exit 2 (usage()).
+struct Opts {
+    QStringList pos;                    // the words that are no option (after the command)
+    QHash<QString, QStringList> val;    // the value(s) of each option given
+    QSet<QString> flags;
+    bool has(const QString& n) const { return val.contains(n) || flags.contains(n); }
+    QString one(const QString& n, const QString& def = {}) const { return val.value(n).value(0, def); }
+};
+// spec: option -> number of values (0: a flag); lists: options that may be given more than once
+static bool readOpts(const QStringList& a, int from, const QHash<QString, int>& spec, const QSet<QString>& lists, Opts* o, QString* e) {
+    for (int i = from; i < a.size(); ++i) {
+        const QString& w = a[i];
+        if (!w.startsWith("--")) {
+            o->pos << w;
+            continue;
+        }
+        if (!spec.contains(w)) return *e = w + ": not an option of this command", false;
+        if (o->has(w) && !lists.contains(w)) return *e = w + ": given twice", false;
+        const int n = spec[w];
+        if (n == 0) {
+            o->flags << w;
+            continue;
+        }
+        for (int k = 1; k <= n; ++k)
+            if (i + k >= a.size() || a[i + k].startsWith("--"))
+                return *e = n == 1 ? w + ": the value is missing" : QStringLiteral("%1: %2 values expected").arg(w).arg(n), false;
+        o->val[w] += a.mid(i + 1, n);
+        i += n;
+    }
+    return true;
 }
 
-static QStringList opts(const QStringList& a, const QString& name) {
-    QStringList v;
-    for (int i = 0; i + 1 < a.size(); ++i)
-        if (a[i] == name) v << a[i + 1];
-    return v;
+// a wrong command line: the error as JSON, exit 2
+static int usage(const QString& e) {
+    print(fail(e));
+    return 2;
+}
+
+// a mass that the start message carries as a 32-bit float: 0 or infinite there is refused here
+static bool massAsSent(const QString& text, double* out, QString* e) {
+    if (!clinum::positive("--mass", text, out, e)) return false;
+    const float f = float(*out);
+    if (!std::isnormal(f)) return *e = QStringLiteral("--mass: %1 g can't be sent (outside the instrument's number range)").arg(text), false;
+    return true;
 }
 
 // Bytes from a recording: (time, bytes) of one direction. LibreTap/Tick sessions (events.jsonl, kind "data") and
@@ -101,39 +140,63 @@ static QJsonObject compareJson(const cmd::ScriptCompare& c, bool all) {
 
 static int shadow(const QStringList& a) {
     const QString sub = a.value(1);
+    Opts op;
+    QString e;
     if (sub == "degas") {
+        if (!readOpts(a, 2, {{"--stages", 1}, {"--station", 1}}, {}, &op, &e)) return usage(e);
+        if (!op.pos.isEmpty()) return usage(op.pos[0] + ": not an option of shadow degas");
         DegasMethod m;
         m.stages.clear();
-        for (const QString& st : opt(a, "--stages").split(';', qtcompat::SkipEmpty)) {
+        for (const QString& st : op.one("--stages").split(';', qtcompat::SkipEmpty)) {
             const QStringList v = st.simplified().split(' ');
-            if (v.size() != 3) return print(fail("--stages: three numbers per stage (°C, °C/min, min)"));
+            if (v.size() != 3) return usage("--stages: three numbers per stage (°C, °C/min, min)");
             DegasStage d{0, 0, 0};
             QString why;
-            if (!clinum::number("--stages", v[0], &d.temp, &why, 0, 500) || !clinum::number("--stages", v[1], &d.rate, &why, 0, 100) ||
-                !clinum::number("--stages", v[2], &d.soak, &why, 0, 100000))
-                return print(fail(why));
+            // the limits of DegasMethod::check(): 20–400 °C, a ramp above 0 up to 50 °C/min, soak 0–9999 min
+            if (!clinum::number("--stages", v[0], &d.temp, &why, 20, 400) || !clinum::number("--stages", v[1], &d.rate, &why, 0, 50) ||
+                !clinum::number("--stages", v[2], &d.soak, &why, 0, 9999))
+                return usage(why);
+            if (!(d.rate > 0)) return usage(QStringLiteral("--stages: the ramp %1 °C/min must be above 0").arg(v[1]));
             m.stages << d;
         }
-        if (m.stages.isEmpty() || m.stages.size() > 5) return print(fail("--stages: 1 to 5 stages"));
+        if (m.stages.isEmpty() || m.stages.size() > 5) return usage("--stages: 1 to 5 stages");
+        if (!m.check(&e)) return usage("--stages: " + e);
         int station = 1;
         QString why;
-        if (!clinum::integer("--station", opt(a, "--station", "1"), &station, &why, 1, 6)) return print(fail(why));
+        if (!clinum::integer("--station", op.one("--station", "1"), &station, &why, 1, 6)) return usage(why);
         const QByteArray c = cmd::degasCommand(station, m);
         return print({{"ok", true}, {"sent", false}, {"command", QString::fromLatin1(c)},
                       {"bytes", QString::fromLatin1(smartprep::frame('0', c))}});
     }
+    if (sub == "build") {
+        if (!readOpts(a, 2, {{"--smp", 1}, {"--port", 1}, {"--mass", 1}, {"--out", 1}}, {"--smp", "--port"}, &op, &e)) return usage(e);
+    } else if (sub == "compare") {
+        if (!readOpts(a, 2, {{"--smp", 1}, {"--mass", 1}, {"--script", 1}, {"--recording", 1}, {"--dir", 1}, {"--all", 0}}, {"--smp"}, &op, &e))
+            return usage(e);
+        if (op.has("--script") == op.has("--recording")) return usage("--script MSG.bin or --recording SESSION (one of them)");
+    } else {
+        return usage("shadow build | compare | degas");
+    }
+    if (!op.pos.isEmpty()) return usage(op.pos[0] + ": not an option of shadow " + sub);
+    if (!op.has("--smp")) return usage("--smp FILE.SMP: the sample whose start is built");
+    if (op.val["--smp"].size() > 3) return usage("at most three samples (ports 1–3)");
+    double massOpt = 0;
+    if (op.has("--mass") && !massAsSent(op.one("--mass"), &massOpt, &e)) return usage(e);
+    QVector<int> ports;
+    for (const QString& p : op.val.value("--port")) {
+        int port = 0;
+        if (!clinum::integer("--port", p, &port, &e, 1, 3)) return usage(e);
+        ports << port;
+    }
+    if (!ports.isEmpty() && ports.size() != op.val["--smp"].size())
+        return usage(QStringLiteral("give one --port per sample (%1 samples, %2 ports)").arg(op.val["--smp"].size()).arg(ports.size()));
     QVector<Sample> samples;
-    QString e;
-    if (opt(a, "--smp").isEmpty()) return print(fail("--smp FILE.SMP: the sample whose start is built"));
-    for (const QString& f : opts(a, "--smp")) {
+    for (const QString& f : op.val["--smp"]) {
         Sample one;
         if (!(f.endsWith(".json", Qt::CaseInsensitive) ? Sample::load(f, &one, &e) : readInstrumentFile(f, &one, &e, false))) return print(fail(e));
         samples << one;
     }
-    if (samples.size() > 3) return print(fail("at most three samples (ports 1–3)"));
     const Sample& s = samples[0];
-    double massOpt = 0;
-    if (a.contains("--mass") && !clinum::positive("--mass", opt(a, "--mass"), &massOpt, &e)) return print(fail(e));
     auto runsFor = [&](const QVector<int>& ports) {
         QVector<cmd::PortRun> runs;
         for (int i = 0; i < samples.size(); ++i)
@@ -141,14 +204,6 @@ static int shadow(const QStringList& a) {
         return runs;
     };
     if (sub == "build") {
-        QVector<int> ports;
-        for (const QString& p : opts(a, "--port")) {
-            int port = 0;
-            if (!clinum::integer("--port", p, &port, &e, 1, 3)) return print(fail(e));
-            ports << port;
-        }
-        if (!ports.isEmpty() && ports.size() != samples.size())
-            return print(fail(QStringLiteral("give one --port per sample (%1 samples, %2 ports)").arg(samples.size()).arg(ports.size())));
         const QVector<cmd::PortRun> runs = runsFor(ports);
         const QString bad = cmd::checkStart(runs);
         const QVector<cmd::Record> r = cmd::buildScript(runs);
@@ -157,24 +212,23 @@ static int shadow(const QStringList& a) {
         for (const cmd::Record& x : r)
             recs.append(QJsonObject{{"op", cmd::opName(x.op)}, {"length", x.data.size()}, {"hex", cmd::hex(x.data, 32)}});
         for (const cmd::PortRun& x : runs) portList.append(QJsonObject{{"port", x.port}, {"mass_g", x.mass}});
-        if (!opt(a, "--out").isEmpty()) {
-            QFile f(opt(a, "--out"));
-            if (!f.open(QIODevice::WriteOnly) || f.write(msg) != msg.size()) return print(fail("can't write " + opt(a, "--out")));
+        if (op.has("--out")) {
+            QFile f(op.one("--out"));
+            if (!f.open(QIODevice::WriteOnly) || f.write(msg) != msg.size()) return print(fail("can't write " + op.one("--out")));
         }
         return print({{"ok", true}, {"sent", false}, {"ports", portList}, {"startable", bad.isEmpty()}, {"problem", bad},
                       {"length", msg.size()}, {"records", recs}, {"then", cmd::hex(cmd::startMessage())}});
     }
-    if (sub != "compare") return print(fail("shadow build | compare | degas"));
-    const bool all = a.contains("--all");
+    const bool all = op.has("--all");
     QVector<QByteArray> scripts;
     QJsonArray others, degas;
-    if (!opt(a, "--script").isEmpty()) {
-        QFile f(opt(a, "--script"));
-        if (!f.open(QIODevice::ReadOnly)) return print(fail("can't read " + opt(a, "--script")));
+    if (op.has("--script")) {
+        QFile f(op.one("--script"));
+        if (!f.open(QIODevice::ReadOnly)) return print(fail("can't read " + op.one("--script")));
         scripts << f.readAll();
-    } else if (!opt(a, "--recording").isEmpty()) {
-        const QString dir = opt(a, "--dir", "out");
-        const auto tri = readRecording(opt(a, "--recording"), dir, "tristar", &e);
+    } else {
+        const QString dir = op.one("--dir", "out");
+        const auto tri = readRecording(op.one("--recording"), dir, "tristar", &e);
         if (!e.isEmpty()) return print(fail(e));
         for (const cmd::Message& m : cmd::decodeTristar(tri)) {
             const quint8 type = quint8(m.data[0]);
@@ -202,7 +256,7 @@ static int shadow(const QStringList& a) {
             }
             others.append(o);
         }
-        const auto sp = readRecording(opt(a, "--recording"), dir, "smartprep", &e);
+        const auto sp = readRecording(op.one("--recording"), dir, "smartprep", &e);
         for (const cmd::Command& c : cmd::decodeSmartprep(sp)) {
             if (!c.text.startsWith("DEG") && !c.text.startsWith("SKP") && !c.text.startsWith("CAN")) continue;
             QJsonObject o{{"t", c.t}, {"recorded", QString::fromLatin1(c.text)}};
@@ -220,8 +274,6 @@ static int shadow(const QStringList& a) {
             }
             degas.append(o);
         }
-    } else {
-        return print(fail("--script MSG.bin or --recording SESSION"));
     }
     QJsonArray starts;
     for (const QByteArray& theirs : scripts) {
@@ -255,41 +307,51 @@ int main(int argc, char** argv) {
     const QString cmd = a.value(0);
     if (cmd == "shadow") return shadow(a);
     if (cmd == "version" || cmd == "--version") return print({{"ok", true}, {"version", LIBRESORB_VERSION}});
-    if (cmd == "calc" && a.size() >= 2) {
+    Opts op;
+    QString oe;
+    if (cmd == "calc") {
+        if (!readOpts(a, 1, {{"--bet", 2}, {"--t-curve", 1}, {"--bjh", 1}, {"--bjh-model", 1}, {"--mass", 1}, {"--nldft", 1},
+                             {"--nldft-branch", 1}, {"--material", 1}}, {}, &op, &oe))
+            return usage(oe);
+        if (op.pos.size() != 1) return usage("calc: one FILE");
+        double lo = 0, hi = 0, mass = 0;
+        if (op.has("--bet")) {
+            const QStringList b = op.val["--bet"];
+            if (!clinum::number("--bet", b[0], &lo, &oe, 0, 1) || !clinum::number("--bet", b[1], &hi, &oe, 0, 1)) return usage(oe);
+            if (!(lo < hi)) return usage(QStringLiteral("--bet: LO (%1) must be below HI (%2)").arg(b[0], b[1]));
+        }
+        if (op.has("--mass") && !clinum::positive("--mass", op.one("--mass"), &mass, &oe)) return usage(oe);
         Sample s;
         QString e;
-        if (!readIsotherm(a[1], &s, &e)) return print(fail(e));
-        const int b = int(a.indexOf("--bet"));
-        if (b >= 0) {
-            if (b + 2 >= a.size()) return print(fail("--bet: two numbers, LO and HI (P/P0)"));
-            double lo = 0, hi = 0;
-            if (!clinum::number("--bet", a[b + 1], &lo, &e, 0, 1) || !clinum::number("--bet", a[b + 2], &hi, &e, 0, 1)) return print(fail(e));
-            if (!(lo < hi)) return print(fail(QStringLiteral("--bet: LO (%1) must be below HI (%2)").arg(a[b + 1], a[b + 2])));
+        if (!readIsotherm(op.pos[0], &s, &e)) return print(fail(e));
+        if (op.has("--bet")) {
             s.report.betLo = lo;
             s.report.betHi = hi;
         }
-        s.report.tCurve = opt(a, "--t-curve", s.report.tCurve);
-        s.report.bjhBranch = opt(a, "--bjh", s.report.bjhBranch);
-        s.report.bjhCurve = opt(a, "--bjh-model", s.report.bjhCurve);
-        if (a.contains("--mass")) {
-            if (!clinum::positive("--mass", opt(a, "--mass"), &s.massBefore, &e)) return print(fail(e));
+        s.report.tCurve = op.one("--t-curve", s.report.tCurve);
+        s.report.bjhBranch = op.one("--bjh", s.report.bjhBranch);
+        s.report.bjhCurve = op.one("--bjh-model", s.report.bjhCurve);
+        if (op.has("--mass")) {
+            s.massBefore = mass;
             s.massDegassed = NAN;
         }
-        s.report.nldftKernel = opt(a, "--nldft", s.report.nldftKernel);
-        s.report.nldftBranch = opt(a, "--nldft-branch", s.report.nldftBranch);
-        s.material = opt(a, "--material", s.material);
+        s.report.nldftKernel = op.one("--nldft", s.report.nldftKernel);
+        s.report.nldftBranch = op.one("--nldft-branch", s.report.nldftBranch);
+        s.material = op.one("--material", s.material);
         const Report rep = computeReport(s);
-        if (!rep.hasData()) return print(fail(a[1] + ": no adsorption points. Expected is an isotherm with its adsorption branch."));
+        if (!rep.hasData()) return print(fail(op.pos[0] + ": no adsorption points. Expected is an isotherm with its adsorption branch."));
         QJsonObject o = reportJson(s, rep);
-        if (a.contains("--nldft") || rep.iupac.suited.contains("NLDFT")) o["nldft"] = nldftJson(computeNldft(s, rep));
+        if (op.has("--nldft") || rep.iupac.suited.contains("NLDFT")) o["nldft"] = nldftJson(computeNldft(s, rep));
         o["ok"] = true;
         return print(o);
     }
-    if (cmd == "import" && a.size() >= 2) {
+    if (cmd == "import") {
+        if (!readOpts(a, 1, {{"--out", 1}}, {}, &op, &oe)) return usage(oe);
+        if (op.pos.size() != 1) return usage("import: one FILE");
         Sample s;
         QString e;
-        if (!readInstrumentFile(a[1], &s, &e)) return print(fail(e));
-        const QString out = opt(a, "--out");
+        if (!readInstrumentFile(op.pos[0], &s, &e)) return print(fail(e));
+        const QString out = op.one("--out");
         if (!out.isEmpty()) {
             s.path = out;
             if (!s.save(&e)) return print(fail(e));
@@ -298,15 +360,21 @@ int main(int argc, char** argv) {
         o["ok"] = true;
         return print(o);
     }
-    if (cmd == "simulate") {
+    if (cmd == "simulate") {   // every option checked before the data folder is made or the simulator connected
+        if (!readOpts(a, 1, {{"--name", 1}, {"--mass", 1}, {"--method", 1}, {"--data-root", 1}}, {}, &op, &oe)) return usage(oe);
+        if (!op.pos.isEmpty()) return usage(op.pos[0] + ": not an option of simulate");
+        double mass = 0;
+        if (!clinum::positive("--mass", op.one("--mass", "0.1"), &mass, &oe)) return usage(oe);
+        const QString method = op.one("--method", "full");
+        if (method != "bet" && method != "full") return usage("--method: bet or full, not " + method);
         QTemporaryDir tmp;
-        const QString root = opt(a, "--data-root", tmp.path());
+        const QString root = op.one("--data-root", tmp.path());
         Session session(root);
         QString e;
         if (!session.connectInstruments("sim", "sim", &e)) return print(fail(e));
-        Sample s = session.newSample(opt(a, "--name", "simulated sample"));
-        if (!clinum::positive("--mass", opt(a, "--mass", "0.1"), &s.massBefore, &e)) return print(fail(e));
-        s.method = opt(a, "--method", "full") == "bet" ? AnalysisMethod::betSixPoint() : AnalysisMethod::fullIsotherm();
+        Sample s = session.newSample(op.one("--name", "simulated sample"));
+        s.massBefore = mass;
+        s.method = method == "bet" ? AnalysisMethod::betSixPoint() : AnalysisMethod::fullIsotherm();
         if (!session.startAnalysis(s, 1, &e)) return print(fail(e));
         for (int i = 0; i < 2000 && session.sampleOnPort(1) == s.id; ++i) {
             session.advanceSimulation(600);

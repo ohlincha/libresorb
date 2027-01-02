@@ -103,6 +103,42 @@ private slots:
         QVERIFY(code != 0);
         QVERIFY(o["error"].toString().contains("--mass"));
     }
+    // every option is checked before a folder is made, a file read or written, or the simulator connected
+    void optionsCheckedFirst() {
+        QTemporaryDir dir;
+        const QString root = dir.filePath("data"), out = dir.filePath("start.bin"), smp = dir.filePath("none.json");
+        const QList<QStringList> refused{
+            {"simulate", "--data-root", root, "--mass", "abc"},
+            {"simulate", "--data-root", root, "--mass"},
+            {"simulate", "--data-root", root, "--mass", "--name", "x"},
+            {"simulate", "--data-root", root, "--mass", "0.1", "--mass", "0.2"},
+            {"simulate", "--data-root", root, "--method", "fast"},
+            {"shadow", "degas", "--stages", "450 0 10000", "--station", "1"},
+            {"shadow", "degas", "--stages", "450 10 10", "--station", "1"},
+            {"shadow", "degas", "--stages", "60 0 10", "--station", "1"},
+            {"shadow", "degas", "--stages", "60 60 10", "--station", "1"},
+            {"shadow", "degas", "--stages", "60 10 10000", "--station", "1"},
+            {"shadow", "degas", "--stages", "60 10 10", "--station"},
+            {"shadow", "degas", "--stages", "60 10 10", "--stages", "60 10 10"},
+            {"shadow", "build", "--smp", smp, "--mass", "0.1", "--mass", "abc", "--out", out},
+            {"shadow", "build", "--smp", smp, "--mass", "1e-50", "--out", out},
+            {"shadow", "build", "--smp", smp, "--port", "--out", out},
+            {"shadow", "build", "--smp", smp, "--out", out, "--port"},
+            {"shadow", "build", "--smp", smp, "--port", "4", "--out", out},
+            {"calc", smp, "--bet", "0.05", "--mass", "1"},
+            {"calc", smp, "--mass", "-1"},
+            {"calc", smp, "--mass", "0.1", "--mass", "0.2"}};
+        for (const QStringList& a : refused) {
+            int code = -1;
+            const QJsonObject o = cli(a, &code);
+            QVERIFY2(code == 2 && !o["ok"].toBool() && o["error"].toString().startsWith("--"), qPrintable(a.join(' ') + ": " + QString::number(code) + " " + o["error"].toString()));
+            QVERIFY2(!QFileInfo::exists(root) && !QFileInfo::exists(out), qPrintable(a.join(' ') + ": something was made"));
+        }
+        // the limits themselves are still taken; a valid simulated run still runs
+        int code = -1;
+        QCOMPARE(cli({"shadow", "degas", "--stages", "20 50 9999; 400 0,5 0", "--station", "6"}, &code)["ok"].toBool(), true);
+        QCOMPARE(code, 0);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestCliNumber)

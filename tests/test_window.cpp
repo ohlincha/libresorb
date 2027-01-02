@@ -671,6 +671,16 @@ private slots:
         QCOMPARE(st["degas_station_selected"].toInt(), 3);   // not carried out
         QCOMPARE(command(*w, {"degas", "station", "1"})["error"].toString(), QString("closing"));
     }
+    // admin TAB: a TAB that is not a whole number is refused (it opened the first tab)
+    void remoteAdminTabChecked() {
+        std::unique_ptr<MainWindow> w(window());
+        w->m_session->setUser("Administrator", "admin", true);
+        for (const QString& bad : {"abc", "1,5", "0", ""}) {
+            const QJsonObject r = command(*w, {"admin", bad});
+            QVERIFY2(r["error"].toString().contains("TAB") && r["error"].toString().contains(bad), qPrintable(bad + ": " + QJsonDocument(r).toJson()));
+        }
+        w->m_session->clearUser();
+    }
     // compare NAME NAME: the lines are checked when it is carried out, each of them (the list may have become shorter)
     void remoteCompareAfterTheListShrank() {
         std::unique_ptr<MainWindow> w(window(ini(), m_dir.filePath("compare-data")));

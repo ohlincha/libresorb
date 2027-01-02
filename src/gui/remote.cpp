@@ -589,7 +589,10 @@ Remote::Remote(MainWindow* w) : QObject(w), m_w(w) {
     });
     add("admin", "[TAB]", "The administration window (tab 1 is the first); only for the administrator", "admin 1", [this](const QStringList& a) {
         if (!m_w->m_session->isAdmin()) return no("Sign in as the administrator.", {"signout", "login admin"});
-        const int tab = qMax(0, a.value(0).toInt() - 1);
+        bool number = true;
+        const int given = a.isEmpty() ? 1 : a[0].trimmed().toInt(&number);
+        if (!number || given < 1) return no(QStringLiteral("admin: TAB is a whole number, 1 or more, not \"%1\".").arg(a.value(0)), {"admin 1"});
+        const int tab = given - 1;
         return act([this, tab] { m_w->openAdmin(tab); return QJsonObject(); });
     });
     add("log", "", "What LibreSorb did, and the last bytes to and from the instruments", "log", [this](const QStringList&) {
