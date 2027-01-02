@@ -10,6 +10,10 @@ Newest first.
   the gas), the likely one preselected, one question for all files opened together. A first column "P" without a unit
   is asked about the same way. The command line and `--remote open` ask nothing: `--amount-unit` and `--pressure-unit`,
   else cm³/g STP and P/P₀ as before; `notes` in the result says which was taken. `import` reads text and AIF too.
+- A column of absolute pressure with a P₀ column gives P/P₀ row by row; a pressure unit chosen for a file without P₀ is
+  refused with the reason. AIF: a point without P₀ takes the P₀ of the nearest point; a chosen pressure unit applies
+  where the file names none. Argon pore volumes use the liquid density of argon (1.395 g/cm³ at 87.3 K); krypton at
+  77 K gets no pore volume (no liquid at that temperature). A file opened before and changed since opens as a new sample.
 
 ## 0.9.29 (2 January 2027)
 

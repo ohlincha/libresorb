@@ -59,7 +59,9 @@ if named; LibreSorb's own CSV export too) and AIF files (the adsorption informat
 branches). They become imported samples, marked "Imported" in the list, the report and the CSV export. If the quantity
 adsorbed has no unit, one question for all files opened together asks which unit (cm³/g STP, mmol/g, mol/kg, or mg/g when
 the file names the gas); the likely one is preselected. A first column named "P" without a unit is asked about the same
-way (P/P₀ or a pressure).</li>
+way (P/P₀ or a pressure). Absolute pressures need a P₀ column (P/P₀ is then worked out row by row). With argon, pore
+volumes use the liquid density of argon; with krypton at 77 K no pore volume is given. A file that has changed since
+it was opened opens as a new sample; the earlier one is kept.</li>
 <li><b>Import a folder of sample files…</b> reads a whole archive, with its subfolders.</li>
 <li><b>File ▸ Load example samples</b> gives one isotherm of each type to look around.</li>
 </ul>
