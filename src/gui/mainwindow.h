@@ -74,6 +74,7 @@ public:
     void openMethodEditor();
     void setDemoFromStart(bool on) { m_demoFromStart = on; }   // the demo analysis from its first step (the tour)
     void openSampleFile(const QString& path) { importFiles({path}, true); }   // as File > Import sample files
+    void openSampleFiles(const QStringList& paths) { importFiles(paths, true); }   // the same for several (one question for all)
     // the same without a question (--remote): what a file leaves open is taken from choices, else as the file reads;
     // returns what was taken ("file: … taken as cm³/g STP.")
     QStringList openSampleFiles(const QStringList& paths, const sorb::ReadChoices& choices) { return importFiles(paths, true, choices, false); }

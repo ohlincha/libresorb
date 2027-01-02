@@ -1052,6 +1052,59 @@ private slots:
         QVERIFY2(said.contains("other.XLS: no isotherm found. Expected is"), qPrintable(said));
         QCOMPARE(int(w->session()->samples(false).size()), before + 1);
     }
+    // File > Open: text/CSV and AIF open as imported samples; one unit question for all files opened together; --remote asks nothing
+    void opensTextAndAif() {
+        auto csv = [&](const QString& name, const QString& head, double scale) {
+            QString t = head + "\n";
+            const double x[] = {0.05, 0.10, 0.20, 0.30, 0.50, 0.70, 0.90};
+            for (double v : x) t += QString::number(v, 'f', 2) + "," + QString::number(5 * 80 * v / ((1 - v) * (1 + 79 * v)) / scale, 'f', 6) + "\n";
+            QFile f(m_dir.filePath(name));
+            if (f.open(QIODevice::WriteOnly)) f.write(t.toUtf8());
+            return f.fileName();
+        };
+        std::unique_ptr<MainWindow> w(window(ini(), m_dir.filePath("text-data")));
+        int asked = 0;
+        QString question;
+        QStringList options;
+        int pre = -1, answer = -1;
+        w->setAskHook([&](const QString&, const QString& q, const QStringList& o, int p) { ++asked, question = q, options = o, pre = p; return answer; });
+        const QStringList two{csv("first.csv", "P/P0,n", 22.414), csv("second.csv", "P/P0,n", 22.414)};
+        w->openSampleFiles(two);   // Cancel: nothing opened
+        QCOMPARE(asked, 1);
+        QCOMPARE(int(w->session()->samples(false).size()), 0);
+        answer = 1;
+        w->openSampleFiles(two + QStringList{csv("named.csv", "P/P0,Quantity adsorbed (cm3/g STP)", 1)});
+        QCOMPARE(asked, 2);   // one question for both files; the one with its unit named is not asked about
+        QVERIFY2(question.startsWith("2 files: the quantity adsorbed (\"n\") has no unit"), qPrintable(question));
+        QCOMPARE(options, (QStringList{"cm³/g STP", "mmol/g", "mol/kg"}));
+        QCOMPARE(pre, 1);   // mmol/g: the name n, values below 60
+        const QVector<Sample> all = w->session()->samples(false);
+        QCOMPARE(int(all.size()), 3);
+        for (const Sample& s : all) {
+            QCOMPARE(s.status, Status::Imported);
+            QVERIFY2(std::abs(s.points[3].n - 5 * 80 * 0.3 / (0.7 * (1 + 79 * 0.3))) < 1e-3, qPrintable(s.name + " " + QString::number(s.points[3].n)));
+        }
+        bool listed = false;   // the list says "Imported"
+        for (QListWidget* l : w->findChildren<QListWidget*>())
+            for (int i = 0; i < l->count(); ++i) listed = listed || (l->item(i)->text().startsWith("first\n") && l->item(i)->text().contains("Imported"));
+        QVERIFY(listed);
+        // --remote: no question; the option, else cm³/g STP, said in notes
+        qputenv("LIBRESORB_REMOTE", m_dir.filePath("remote-text").toLocal8Bit());
+        QString why;
+        QVERIFY2(w->remote()->listen(&why), qPrintable(why));
+        QLocalSocket s;
+        s.connectToServer(sorbSocketName());
+        QVERIFY(s.waitForConnected(3000));
+        QJsonObject r = ask(s, line({"open", csv("third.csv", "P/P0,n", 22.414), "--amount-unit", "mmol/g"}, m_dir.path()));
+        QVERIFY2(r["ok"].toBool() && r["notes"].toArray().first().toString().contains("read as mmol/g, as chosen"), qPrintable(QJsonDocument(r).toJson()));
+        r = ask(s, line({"open", csv("fourth.csv", "P/P0,n", 22.414)}, m_dir.path()));
+        QVERIFY2(r["ok"].toBool() && r["notes"].toArray().first().toString().contains("taken as cm³/g STP"), qPrintable(QJsonDocument(r).toJson()));
+        QVERIFY(!ask(s, line({"open", two[0], "--amount-unit", "kg"}, m_dir.path()))["ok"].toBool());
+        QCOMPARE(asked, 2);
+        QCOMPARE(int(w->session()->samples(false).size()), 5);
+        s.disconnectFromServer();
+        qunsetenv("LIBRESORB_REMOTE");
+    }
     // last: quit asks while runs are in progress; --anyway closes; meanwhile only state and help
     void quitFromOutside() {
         qputenv("LIBRESORB_REMOTE", m_dir.filePath("remote-quit").toLocal8Bit());
