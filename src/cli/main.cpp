@@ -424,7 +424,7 @@ int main(int argc, char** argv) {
                "       LibreSorbCLI shadow compare --smp FILE.SMP [--smp …] (--script MSG.bin | --recording SESSION) [--dir out] [--all]\n"
                "       LibreSorbCLI shadow degas --stages \"60 10 150; 120 5 45\" --station 1-6\n"
                "       LibreSorbCLI version\n"
-               "  Numbers: a point or one comma as the decimal sign (0.05 or 0,05); --stages: stages separated by ';',\n"
+               "  Numbers: a point or one comma as the decimal sign (0.05 or 0,05; 2,500 is ambiguous); --stages: stages separated by ';',\n"
                "  numbers in a stage by spaces. Anything that is not a number stops the command.\n"
                "       LibreSorbCLI --remote COMMAND   (drives the open window; --remote help lists the commands)\n",
                stderr);

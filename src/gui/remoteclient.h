@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "core/clinumber.h"
 #include "gui/remotename.h"
 
 // the full server name (remotename.h), the same for the window and its clients; empty (and why) if there is no private place
@@ -35,9 +36,8 @@ inline int sorbRemote(const QStringList& args) {
     t.start();
     // wait SECONDS: the window answers when the runs are done, or after SECONDS (read as the window reads it: any case, a decimal comma)
     const bool wait = args.value(0).compare(QLatin1String("wait"), Qt::CaseInsensitive) == 0;
-    bool number = false;
-    double secs = args.size() > 1 ? QString(args[1]).replace(QLatin1Char(','), QLatin1Char('.')).toDouble(&number) : 600;
-    if (args.size() > 1 && (!number || !std::isfinite(secs) || secs < 0 || secs > 86400)) secs = 0;   // refused by the window at once
+    double secs = 600;
+    if (args.size() > 1 && (!clinum::parseNumber(args[1], &secs) || secs < 0 || secs > 86400)) secs = 0;   // refused by the window at once
     const qint64 most = wait ? qint64(1000 * secs) + 30000 : 300000;
     while (!s.canReadLine() && t.elapsed() < most && s.state() == QLocalSocket::ConnectedState) s.waitForReadyRead(1000);
     const QJsonObject a = QJsonDocument::fromJson(s.readLine()).object();

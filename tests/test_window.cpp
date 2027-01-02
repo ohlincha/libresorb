@@ -505,6 +505,12 @@ private slots:
         CHECK(send({"results", "bet"})["ok"].toBool());
         CHECK(send({"results", "bet_from", "0.06"})["settings"].toObject()["bet_from"].toString().startsWith("0.06"));
         CHECK(!send({"results", "bet_from", "seven"})["ok"].toBool());
+        // numbers as on the command line: a decimal comma; a comma and three digits refused as ambiguous, nothing set
+        CHECK(send({"results", "bet_from", "0,07"})["settings"].toObject()["bet_from"].toString().startsWith("0.07"));
+        CHECK(send({"results", "bet_from", "0,100"})["error"].toString().contains("\"0,100\" is ambiguous: write 0.1 or 0100"));
+        CHECK(send({"results"})["settings"].toObject()["bet_from"].toString().startsWith("0.07"));
+        CHECK(send({"results", "bet_from", "0,06"})["settings"].toObject()["bet_from"].toString().startsWith("0.06"));
+        CHECK(send({"wait", "1,000"})["error"].toString().startsWith("wait: \"1,000\" is ambiguous: write 1 or 1000"));
         CHECK(!send({"values"})["values"].toArray().isEmpty());
         CHECK(send({"results", "nldft"})["ok"].toBool());
         CHECK(send({"state"})["result_tab"].toString() == "nldft");
@@ -525,6 +531,7 @@ private slots:
         // a degas in the simulator, started and stopped as with the window's buttons; the question of Stop answered from outside
         CHECK(send({"degas", "station", "3"})["degas_station_selected"].toInt() == 3);
         { const QJsonObject n = send({"degas", "name", "Alumina"}); if (n["settings"].toObject()["name"].toString() != "Alumina") bad << "name: " + QString::fromUtf8(QJsonDocument(n).toJson(QJsonDocument::Compact)); }
+        CHECK(send({"degas", "mass_g", "0,100"})["error"].toString().contains("\"0,100\" is ambiguous"));
         CHECK(send({"degas", "mass_g", "0.1"})["ok"].toBool());
         const QJsonObject started = send({"degas", "start-degas"});
         if (!started["ok"].toBool()) bad << "start-degas: " + QString::fromUtf8(QJsonDocument(started).toJson(QJsonDocument::Compact));

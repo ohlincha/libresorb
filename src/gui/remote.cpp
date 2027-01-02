@@ -1,5 +1,6 @@
 #include "gui/remote.h"
 
+#include "core/clinumber.h"
 #include "core/report.h"
 #include "core/session.h"
 #include "core/users.h"
@@ -265,9 +266,10 @@ QVector<Remote::Named> Remote::controls(QWidget* scope, bool all) const {
 QJsonObject Remote::put(const QString& what, QWidget* w, const QString& t) const {   // as if typed. Empty: done
     if (!w->isEnabled()) return no(what + ": not possible now");
     double v = 0;
-    bool good = false;
-    v = QString(t).replace(',', '.').toDouble(&good);
-    good = good && std::isfinite(v);
+    bool ambiguous = false;   // numbers as on the command line: "2,5" is 2.5, "2,500" is refused as ambiguous
+    const bool good = clinum::parseNumber(t, &v, &ambiguous);
+    const bool numeric = qobject_cast<QAbstractSpinBox*>(w) || (qobject_cast<QLineEdit*>(w) && qobject_cast<QLineEdit*>(w)->validator());
+    if (ambiguous && numeric) return no(clinum::unreadable(what, t));
     if (auto* d = qobject_cast<QDoubleSpinBox*>(w)) {
         if (!good || v < d->minimum() || v > d->maximum()) return no(u("%1: a number from %2 to %3%4").arg(what).arg(d->minimum()).arg(d->maximum()).arg(d->suffix()));
         d->setValue(v), emit d->editingFinished();
@@ -910,11 +912,9 @@ void Remote::read(QLocalSocket* s) {
         const auto a = q["args"].toArray();
         if (q["cmd"].toString().toLower() == "wait" && !closing()) {
             double t = 600;
-            bool good = true;
-            if (!a.isEmpty()) {
-                t = a.at(0).toVariant().toString().replace(',', '.').toDouble(&good);
-                good = good && std::isfinite(t) && t >= 0 && t <= 86400;
-            }
+            bool good = true, ambiguous = false;
+            if (!a.isEmpty()) good = clinum::parseNumber(a.at(0).toVariant().toString(), &t, &ambiguous) && t >= 0 && t <= 86400;
+            if (ambiguous) { send(s, no(clinum::unreadable(u("wait"), a.at(0).toVariant().toString()) + u(". How many seconds?"), {"wait 600"})); continue; }
             if (!good) { send(s, no(u("How many seconds?"), {"wait 600"})); continue; }
             if (running()) {
                 QStringList args;

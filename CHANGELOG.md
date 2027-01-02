@@ -2,6 +2,13 @@
 
 Newest first.
 
+## Not released
+
+- Numbers on the command line and in the window's commands (`--remote`) follow one rule: a point or one comma as the decimal
+  sign, also before an exponent (`2,5e1`), and `,5` and `5,` as `.5` and `5.`. A comma followed by exactly three digits
+  (`2,500`) is refused as ambiguous, the option named: `--stages: "2,500" is ambiguous: write 2.5 or 2500`. Before, the
+  window read `2,500` as 2.5. Whole numbers (`--station 6,0`) are taken when whole and in range, never rounded.
+
 ## 0.9.30 (2 January 2027)
 
 - File ▸ Open takes isotherms as text or CSV (LibreSorb's own CSV export too) and AIF files (adsorption and desorption

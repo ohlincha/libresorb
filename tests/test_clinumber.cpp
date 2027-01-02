@@ -30,9 +30,19 @@ private slots:
         QTest::newRow("empty") << "" << false << 0.0;
         QTest::newRow("both signs") << "1,234.5" << false << 0.0;
         QTest::newRow("two commas") << "1,2,3" << false << 0.0;
-        QTest::newRow("comma first") << ",5" << false << 0.0;
-        QTest::newRow("comma last") << "5," << false << 0.0;
-        QTest::newRow("comma exponent") << "1,5e3" << false << 0.0;
+        QTest::newRow("comma first") << ",5" << true << 0.5;   // as ".5" and "5."
+        QTest::newRow("negative comma first") << "-,5" << true << -0.5;
+        QTest::newRow("comma last") << "5," << true << 5.0;
+        QTest::newRow("comma last, exponent") << "5,e1" << true << 50.0;
+        QTest::newRow("comma alone") << "," << false << 0.0;
+        QTest::newRow("comma exponent") << "1,5e3" << true << 1500.0;
+        QTest::newRow("comma exponent sign") << "-2,5E-1" << true << -0.25;
+        QTest::newRow("two decimals") << "2,50" << true << 2.5;
+        QTest::newRow("four decimals") << "2,5000" << true << 2.5;
+        QTest::newRow("three decimals, exponent") << "2,500e0" << true << 2.5;
+        QTest::newRow("thousands?") << "2,500" << false << 0.0;
+        QTest::newRow("thousands? negative") << "-1,000" << false << 0.0;
+        QTest::newRow("no exponent digits") << "2,5e" << false << 0.0;
         QTest::newRow("word") << "abc" << false << 0.0;
         QTest::newRow("unit") << "0.1g" << false << 0.0;
         QTest::newRow("nan") << "nan" << false << 0.0;
@@ -63,6 +73,24 @@ private slots:
         QVERIFY(!clinum::integer("--station", "7", &n, &why, 1, 6));
         QVERIFY(!clinum::integer("--station", "1,5", &n, &why, 1, 6));
         QVERIFY2(why.contains("--station") && why.contains("1,5"), qPrintable(why));
+        QVERIFY(clinum::integer("--station", "6,0", &n, &why, 1, 6));   // whole, never rounded
+        QCOMPARE(n, 6);
+        QVERIFY(!clinum::integer("--station", "4294967297", &n, &why, 1, 6));
+    }
+    void ambiguous() {   // a comma and exactly three digits: 2.5 or 2500?
+        double v = 0;
+        int n = 0;
+        QString why;
+        QVERIFY(!clinum::number("--x", "2,500", &v, &why));
+        QCOMPARE(why, QString("--x: \"2,500\" is ambiguous: write 2.5 or 2500"));
+        QVERIFY(!clinum::positive("--mass", "-1,000", &v, &why));
+        QCOMPARE(why, QString("--mass: \"-1,000\" is ambiguous: write -1 or -1000"));
+        QVERIFY(!clinum::integer("--station", "1,000", &n, &why, 1, 6));
+        QVERIFY2(why.contains("ambiguous"), qPrintable(why));
+        int code = -1;
+        const QJsonObject o = cli({"shadow", "degas", "--stages", "60 10 1,000", "--station", "1"}, &code);
+        QCOMPARE(code, 2);
+        QCOMPARE(o["error"].toString(), QString("--stages: \"1,000\" is ambiguous: write 1 or 1000"));
     }
     void degasStagesOnTheCommandLine() {   // the same command with a decimal comma; a mistyped number stops it
         int code = -1;
