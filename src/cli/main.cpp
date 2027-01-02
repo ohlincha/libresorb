@@ -3,11 +3,13 @@
 //   LibreSorbCLI calc FILE [--bet LO HI] [--t-curve NAME] [--bjh adsorption|desorption] [--bjh-model halsey|harkins-jura|kjs] [--mass G]
 //        FILE: a sample (.json), a TriStar sample file (.SMP), the TriStar software's report
 //              saved as Excel file (.XLS, .xlsx) or a CSV with columns P/P0, quantity (cm³/g STP)
-//              [, branch]; prints BET, Langmuir, t-plot, total pore volume and BJH
+//              [, branch], or an AIF; prints BET, Langmuir, t-plot, total pore volume and BJH
 //        [--nldft auto|carbon-slit-eq|carbon-slit-ads|silica-cyl-eq|silica-cyl-ads] [--nldft-branch adsorption|desorption]
 //        [--material carbon|silica|oxide|zeolite|mof|clay|iron-oxide|mineral|cellulose|polymer|other]
 //              adds the NLDFT pore-size distribution (also without --nldft when the isotherm suits it)
-//   LibreSorbCLI import FILE.SMP|REPORT.XLS|REPORT.xlsx [--out SAMPLE.json]
+//        [--amount-unit cm3/g|mmol/g|mol/kg|mg/g] [--pressure-unit p/p0|mmHg|kPa|bar]
+//              what a text or AIF file does not say (no unit: cm³/g STP and P/P₀ otherwise); "notes" says what was taken
+//   LibreSorbCLI import FILE.SMP|REPORT.XLS|REPORT.xlsx|ISOTHERM.csv|FILE.aif [--out SAMPLE.json] [--amount-unit U] [--pressure-unit U]
 //   LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]
 //        runs a whole analysis on the simulator (in simulated time) and prints its results
 //   LibreSorbCLI shadow build --smp FILE.SMP [--smp FILE2.SMP …] [--port 1-3 …] [--mass G] [--out MSG.bin]
@@ -95,6 +97,15 @@ static bool readOpts(const QStringList& a, int from, const QHash<QString, int>& 
 static int usage(const QString& e) {
     print(fail(e));
     return 2;
+}
+
+// --amount-unit, --pressure-unit: the answers to what a text or AIF file leaves open (no question on the command line)
+static bool readChoices(const Opts& op, ReadChoices* c, QString* e) {
+    if (op.has("--amount-unit") && !amountUnitFromText(op.one("--amount-unit"), &c->amount))
+        return *e = "--amount-unit: cm3/g, mmol/g, mol/kg or mg/g, not " + op.one("--amount-unit"), false;
+    if (op.has("--pressure-unit") && !pressureKindFromText(op.one("--pressure-unit"), &c->pressure))
+        return *e = "--pressure-unit: p/p0, mmHg, kPa or bar, not " + op.one("--pressure-unit"), false;
+    return true;
 }
 
 // a mass that the start message carries as a 32-bit float: 0 or infinite there is refused here
@@ -318,7 +329,7 @@ int main(int argc, char** argv) {
     QString oe;
     if (cmd == "calc") {
         if (!readOpts(a, 1, {{"--bet", 2}, {"--t-curve", 1}, {"--bjh", 1}, {"--bjh-model", 1}, {"--mass", 1}, {"--nldft", 1},
-                             {"--nldft-branch", 1}, {"--material", 1}}, {}, &op, &oe))
+                             {"--nldft-branch", 1}, {"--material", 1}, {"--amount-unit", 1}, {"--pressure-unit", 1}}, {}, &op, &oe))
             return usage(oe);
         if (op.pos.size() != 1) return usage("calc: one FILE");
         double lo = 0, hi = 0, mass = 0;
@@ -328,9 +339,12 @@ int main(int argc, char** argv) {
             if (!(lo < hi)) return usage(QStringLiteral("--bet: LO (%1) must be below HI (%2)").arg(b[0], b[1]));
         }
         if (op.has("--mass") && !clinum::positive("--mass", op.one("--mass"), &mass, &oe)) return usage(oe);
+        ReadChoices choices;
+        if (!readChoices(op, &choices, &oe)) return usage(oe);
         Sample s;
         QString e;
-        if (!readIsotherm(op.pos[0], &s, &e)) return print(fail(e));
+        OpenQuestion q;
+        if (!readIsotherm(op.pos[0], &s, &e, choices, &q)) return print(fail(e));
         if (op.has("--bet")) {
             s.report.betLo = lo;
             s.report.betHi = hi;
@@ -349,21 +363,27 @@ int main(int argc, char** argv) {
         if (!rep.hasData()) return print(fail(op.pos[0] + ": no adsorption points. Expected is an isotherm with its adsorption branch."));
         QJsonObject o = reportJson(s, rep);
         if (op.has("--nldft") || rep.iupac.suited.contains("NLDFT")) o["nldft"] = nldftJson(computeNldft(s, rep));
+        if (!q.taken.isEmpty()) o["notes"] = QJsonArray::fromStringList(q.taken);
         o["ok"] = true;
         return print(o);
     }
     if (cmd == "import") {
-        if (!readOpts(a, 1, {{"--out", 1}}, {}, &op, &oe)) return usage(oe);
+        if (!readOpts(a, 1, {{"--out", 1}, {"--amount-unit", 1}, {"--pressure-unit", 1}}, {}, &op, &oe)) return usage(oe);
         if (op.pos.size() != 1) return usage("import: one FILE");
+        ReadChoices choices;
+        if (!readChoices(op, &choices, &oe)) return usage(oe);
         Sample s;
         QString e;
-        if (!readInstrumentFile(op.pos[0], &s, &e)) return print(fail(e));
+        OpenQuestion q;
+        if (!(isImportedKind(fileKind(op.pos[0])) ? readIsotherm(op.pos[0], &s, &e, choices, &q) : readInstrumentFile(op.pos[0], &s, &e)))
+            return print(fail(e));
         const QString out = op.one("--out");
         if (!out.isEmpty()) {
             s.path = out;
             if (!s.save(&e)) return print(fail(e));
         }
         QJsonObject o = s.toJson();
+        if (!q.taken.isEmpty()) o["notes"] = QJsonArray::fromStringList(q.taken);
         o["ok"] = true;
         return print(o);
     }
@@ -397,7 +417,8 @@ int main(int argc, char** argv) {
     }
     std::fputs("usage: LibreSorbCLI calc FILE [--bet LO HI] [--t-curve NAME] [--bjh adsorption|desorption] [--bjh-model halsey|harkins-jura|kjs] [--mass G]\n"
                "                         [--nldft auto|KERNEL] [--nldft-branch adsorption|desorption] [--material ID]\n"
-               "       LibreSorbCLI import FILE.SMP|REPORT.XLS|REPORT.xlsx [--out SAMPLE.json]\n"
+               "                         [--amount-unit cm3/g|mmol/g|mol/kg|mg/g] [--pressure-unit p/p0|mmHg|kPa|bar]\n"
+               "       LibreSorbCLI import FILE.SMP|REPORT.XLS|REPORT.xlsx|ISOTHERM.csv|FILE.aif [--out SAMPLE.json] [--amount-unit U] [--pressure-unit U]\n"
                "       LibreSorbCLI simulate [--name NAME] [--mass G] [--method bet|full] [--data-root DIR]\n"
                "       LibreSorbCLI shadow build --smp FILE.SMP [--smp …] [--port 1-3 …] [--mass G] [--out MSG.bin]\n"
                "       LibreSorbCLI shadow compare --smp FILE.SMP [--smp …] (--script MSG.bin | --recording SESSION) [--dir out] [--all]\n"

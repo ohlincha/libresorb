@@ -376,6 +376,7 @@ QString bjhSmallPores(const Sample& s, const calc::Bjh& b) {
 QJsonObject reportJson(const Sample& s, const Report& r) {
     QJsonObject o{{"sample", s.name}, {"id", s.id}, {"mass_g", jv(s.mass())}, {"material", s.material}, {"points", int(s.points.size())},
                   {"settings", s.report.toJson()}};
+    if (s.status == Status::Imported) o["imported_from"] = s.source;
     if (r.bet.ok)
         o["bet"] = QJsonObject{{"area_m2_g", r.bet.area}, {"area_err_m2_g", jv(r.bet.areaErr)}, {"c", jv(r.bet.c)}, {"valid", r.bet.valid},
                                {"monolayer_cm3_g", r.bet.vm}, {"r", jv(r.bet.fit.r)}, {"points", r.bet.fit.n}};
@@ -479,6 +480,7 @@ QByteArray reportCsv(const Sample& s, const Report& r) {
     QByteArray out = "quantity,value,unit\n";
     out += "sample,\"" + QString(s.name).replace('"', "\"\"").toUtf8() + "\",\n";   // quoted: a name may hold a comma
     if (!s.uncertain.isEmpty()) out += "points uncertain,\"" + QString(s.uncertain).replace('"', "\"\"").toUtf8() + "\",\n";
+    if (s.status == Status::Imported) out += "imported from,\"" + QString(s.source).replace('"', "\"\"").toUtf8() + "\",\n";
     out += row(std::isnan(s.massDegassed) ? "sample mass before degas" : "degassed sample mass", s.mass(), "g");
     if (r.bet.ok) {
         out += row("BET surface area", r.bet.area, "m2/g");

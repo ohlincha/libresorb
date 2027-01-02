@@ -507,10 +507,31 @@ Remote::Remote(MainWindow* w) : QObject(w), m_w(w) {
         return ok({{"sample", m_w->m_res.name}, {"tab", slug(m_w->m_resTabs->checkedButton()->text())}, {"values", rows}, {"table", table(m_w->m_resTable)},
                    {"fit", plain(m_w->m_resFit->text())}, {"advice", plain(m_w->m_resAdvice->text())}});
     });
-    add("open", "FILE", "Opens a sample file (.SMP, .XLS, .xlsx, .json)", "open sample.smp", [this](const QStringList& a) {
+    add("open", "FILE [--amount-unit cm3/g|mmol/g|mol/kg|mg/g] [--pressure-unit p/p0|mmHg|kPa|bar]",
+        "Opens a sample file (.SMP, .XLS, .xlsx, .json, CSV or text, AIF). A unit the file does not name: the option, else cm³/g STP and P/P₀ (in notes)",
+        "open isotherm.csv --amount-unit mmol/g", [this](const QStringList& a0) {
+        QStringList a = a0;
+        sorb::ReadChoices c;
+        for (const QString opt : {QStringLiteral("--amount-unit"), QStringLiteral("--pressure-unit")}) {
+            const int k = int(a.indexOf(opt));
+            if (k < 0) continue;
+            const QString v = a.value(k + 1);
+            const bool amount = opt == QLatin1String("--amount-unit");
+            if (amount ? !sorb::amountUnitFromText(v, &c.amount) : !sorb::pressureKindFromText(v, &c.pressure))
+                return no(opt + ": " + (v.isEmpty() ? QStringLiteral("the value is missing") : v + QStringLiteral(" is not known")) +
+                              (amount ? ". cm3/g, mmol/g, mol/kg or mg/g." : ". p/p0, mmHg, kPa or bar."), {"open FILE " + opt + (amount ? " mmol/g" : " p/p0")});
+            a.remove(k, std::min(2, int(a.size()) - k));
+        }
         const QString f = path(a.join(' '));
         if (!QFileInfo(f).isFile()) return no(a.isEmpty() ? u("Which file?") : "No such file: " + f, {"open FILE"});
-        return act([this, f] { m_w->openSampleFile(f); return QJsonObject(); });
+        return act([this, f, c] {
+            QStringList notes = m_w->openSampleFiles({f}, c);
+            for (const QString& n : notes)
+                if (n.startsWith(QLatin1String("not opened: "))) return no(n.mid(12), {"open FILE"});
+            QJsonObject o = state();
+            if (!notes.isEmpty()) o["notes"] = QJsonArray::fromStringList(notes);
+            return ok(o);
+        });
     });
     add("folder", "DIR", "Imports all sample files of a folder", "folder samples", [this](const QStringList& a) {
         const QString d = path(a.join(' '));

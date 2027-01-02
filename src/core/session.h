@@ -3,6 +3,7 @@
 // samples on the degas stations and analysis ports. Every change to a running sample is saved at once (after each
 // point, each degas minute is kept in memory and saved every few minutes and at the end).
 #include "core/instruments.h"
+#include "core/fileread.h"
 #include "core/sample.h"
 #include "core/trafficlog.h"
 
@@ -59,7 +60,8 @@ public:
     bool saveSample(Sample& s, QString* error = nullptr);   // sets the path if new
     bool findSample(const QString& id, Sample* s) const;
     QVector<Sample> samples(bool everyone = false) const;
-    bool importSmp(const QString& path, Sample* s, QString* error);
+    // an instrument file, or a text or AIF file as an imported sample (with the answers to what it leaves open)
+    bool importSmp(const QString& path, Sample* s, QString* error, const ReadChoices& choices = {}, OpenQuestion* q = nullptr);
     // a LibreSorb sample from elsewhere (another PC's .json): saved for the signed-in user under a new id; a run that was
     // going on there is closed as when the program is closed during it; the f-ratio reference (an id there) is dropped
     bool copyInSample(Sample* s, const QString& fileName, QString* error = nullptr);

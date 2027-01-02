@@ -1204,6 +1204,12 @@ bool readInstrumentFile(const QString& path, Sample* s, QString* error, bool nee
 static void markImported(const QString& path, Sample* s) {
     s->status = Status::Imported;
     s->source = QFileInfo(path).fileName();
+    if (s->degas.name == DegasMethod().name) s->degas.stages.clear(), s->degas.name = QStringLiteral("Not in the file");   // not the default's 120 °C
+    if (s->method.name == AnalysisMethod().name) {
+        s->method.name = QStringLiteral("From the file");
+        s->method.table.clear();
+        for (const Point& p : s->points) s->method.table.append({p.x, p.desorption, {}});
+    }
     if (!s->created.isValid()) s->created = QDateTime::currentDateTime();
 }
 

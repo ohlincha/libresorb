@@ -5,6 +5,7 @@
 // Start, Skip step and Stop. Results: samples, one plot at a time (isotherm, BET, Langmuir, t-plot, BJH) with the fit
 // range on it, and the numbers with their settings. The window never needs scrolling at 1536×864 (125 %).
 #include "core/report.h"
+#include "core/fileread.h"
 #include "core/sample.h"
 
 #include <QHash>
@@ -14,6 +15,7 @@
 #include <QMainWindow>
 #include <QPointer>
 #include <QVariant>
+#include <functional>
 
 class QButtonGroup;
 class QCheckBox;
@@ -72,6 +74,12 @@ public:
     void openMethodEditor();
     void setDemoFromStart(bool on) { m_demoFromStart = on; }   // the demo analysis from its first step (the tour)
     void openSampleFile(const QString& path) { importFiles({path}, true); }   // as File > Import sample files
+    // the same without a question (--remote): what a file leaves open is taken from choices, else as the file reads;
+    // returns what was taken ("file: … taken as cm³/g STP.")
+    QStringList openSampleFiles(const QStringList& paths, const sorb::ReadChoices& choices) { return importFiles(paths, true, choices, false); }
+    // the question of File ▸ Open (title, question, choices, preselected): the chosen index, -1 for Cancel (tests replace it)
+    using AskHook = std::function<int(const QString&, const QString&, const QStringList&, int)>;
+    void setAskHook(AskHook f) { m_ask = std::move(f); }
     void showHelp(const QString& page, const QString& title);   // Help ▸ Instructions, Methods and references
 
 protected:
@@ -123,7 +131,9 @@ private:
     void importSmp();
     void importSmpFolder();
     void importFolder(const QString& dir);
-    void importFiles(const QStringList& files, bool keepMethods = false);
+    QStringList importFiles(const QStringList& files, bool keepMethods = false, sorb::ReadChoices choices = {}, bool ask = true);
+    int askChoice(const QString& title, const QString& question, const QStringList& options, int preselected);
+    AskHook m_ask;
     void loadExamples();
     void keepUsedMethod(const QString& kind, const QString& name, const QJsonObject& m);
     void exportCsv();

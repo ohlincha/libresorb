@@ -191,6 +191,17 @@ bool parse(const QByteArray& data, Sample* s, QString* error, const ReadChoices&
         if (std::isnan(f)) return fail(error, QStringLiteral("the mass unit \"%1\" is not known. Expected is g, mg or kg.").arg(u.left(20)));
         if (ok && v > 0) s->massBefore = v * f;
     }
+    if (const QString t = b.value({"_adsnt_degas_temperature", "_exptl_activation_temperature"}); !t.isEmpty()) {   // one degas stage
+        bool ok = false, okTime = false;
+        const double v = number(t, &ok), time = number(b.value({"_adsnt_degas_time"}), &okTime);
+        const QString u = b.value({"_units_temperature"}).toLower(), tu = b.value({"_units_time"}).toLower();
+        const double c = u.contains('c') && !u.contains('k') ? v : v - 273.15;
+        const double min = tu.startsWith('s') ? time / 60 : tu.startsWith('h') ? time * 60 : time;
+        if (ok && c > -50 && c < 1000) {
+            s->degas.name = QStringLiteral("From the file");
+            s->degas.stages = {DegasStage{c, 10, okTime && min >= 0 && !tu.isEmpty() ? min : 0}};
+        }
+    }
     s->instrument = b.value({"_exptl_instrument"}).left(80);
     if (const QString d = b.value({"_exptl_date"}); !d.isEmpty()) {
         QDateTime t = QDateTime::fromString(d, Qt::ISODate);

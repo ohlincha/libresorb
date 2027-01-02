@@ -54,6 +54,7 @@
 #include <QProgressBar>
 #include <QGridLayout>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QRegularExpressionValidator>
 #include <QScopedValueRollback>
 #include "instrumentmenu.h"
@@ -309,7 +310,7 @@ void MainWindow::setTheme(const QString& name, bool save) {
 
 void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu("&File");
-    file->addAction("Open sample files (.SMP, .XLS, .xlsx, .json)…", this, &MainWindow::importSmp);
+    file->addAction("Open sample files (.SMP, .XLS, .xlsx, .json, CSV, text, AIF)…", this, &MainWindow::importSmp);
     file->addAction("Import a folder of sample files…", this, &MainWindow::importSmpFolder);
     file->addAction("Load example samples", this, &MainWindow::loadExamples);
     file->addAction("Export results (CSV)…", this, &MainWindow::exportCsv);
@@ -2613,7 +2614,8 @@ void MainWindow::refreshResult() {
     m_report = computeReport(m_res);
     const Report& r = m_report;
     m_resHead->setText(QStringLiteral("%1 · %2 g %3%4").arg(m_res.name, num(m_res.mass(), 4), massBasis(m_res),
-                                                         m_res.material.isEmpty() ? QString() : " · " + material(m_res.material).title.section(',', 0, 0)) + (m_res.uncertain.isEmpty() ? QString() : QStringLiteral(" · points uncertain")));
+                                                         m_res.material.isEmpty() ? QString() : " · " + material(m_res.material).title.section(',', 0, 0)) + (m_res.uncertain.isEmpty() ? QString() : QStringLiteral(" · points uncertain")) +
+                       (m_res.status == Status::Imported ? " · imported from " + m_res.source : QString()));
     for (const auto& kv : resultRows(tab, false)) {
         const int i = m_resTable->rowCount();
         m_resTable->insertRow(i);
@@ -2810,7 +2812,7 @@ void MainWindow::refreshResult() {
             if (!b.isValid()) return QStringLiteral(", started %1").arg(a.toString("yyyy-MM-dd HH:mm"));
             return QStringLiteral(", from %1 to %2").arg(a.toString("yyyy-MM-dd HH:mm"), b.toString("yyyy-MM-dd HH:mm"));
         };
-        lines << "Degas: " + m_res.degas.summary() +
+        lines << "Degas: " + (m_res.degas.stages.isEmpty() ? m_res.degas.name.toLower() : m_res.degas.summary()) +
                      (m_res.station ? QStringLiteral(", station %1").arg(m_res.station) : QString()) + when(m_res.degasStart, m_res.degasEnd)
               << "Analysis: " + m_res.method.name + ", " + m_res.method.pointsSummary() +
                      (m_res.port ? QStringLiteral(", port %1").arg(m_res.port) : QString()) + when(m_res.start, m_res.end);
@@ -2996,7 +2998,9 @@ void MainWindow::startAnalysis() {
 
 void MainWindow::importSmp() {
     const QStringList files = QFileDialog::getOpenFileNames(this, "Open sample files", m_settings->value("import/dir").toString(),
-                                                            "Sample files (*.smp *.SMP *.xls *.XLS *.xlsx *.XLSX *.json *.JSON);;TriStar sample files (*.smp *.SMP);;TriStar reports, Excel (*.xls *.XLS *.xlsx *.XLSX);;LibreSorb sample files (*.json *.JSON);;All files (*)");
+                                                            "Sample files (*.smp *.SMP *.xls *.XLS *.xlsx *.XLSX *.json *.JSON *.csv *.CSV *.txt *.TXT *.tsv *.TSV *.aif *.AIF);;"
+                                                            "TriStar sample files (*.smp *.SMP);;TriStar reports, Excel (*.xls *.XLS *.xlsx *.XLSX);;LibreSorb sample files (*.json *.JSON);;"
+                                                            "Isotherms, text or CSV (*.csv *.CSV *.txt *.TXT *.tsv *.TSV);;AIF (*.aif *.AIF);;All files (*)");
     if (files.isEmpty()) return;
     m_settings->setValue("import/dir", QFileInfo(files.first()).absolutePath());
     importFiles(files, true);   // as if run here: its methods join the user's (not for a whole archive)
@@ -3020,8 +3024,61 @@ void MainWindow::importFolder(const QString& dir) {
     importFiles(files);
 }
 
-// imports the files; one already among the user's samples (same file name, name and data) is skipped
-void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
+int MainWindow::askChoice(const QString& title, const QString& question, const QStringList& options, int preselected) {
+    if (m_ask) return m_ask(title, question, options, preselected);
+    QDialog d(this);
+    d.setWindowTitle(title);
+    auto* lay = new QVBoxLayout(&d);
+    auto* text = new QLabel(question);
+    text->setWordWrap(true);
+    lay->addWidget(text);
+    auto* group = new QButtonGroup(&d);
+    for (int i = 0; i < options.size(); ++i) {
+        auto* r = new QRadioButton(options[i]);
+        group->addButton(r, i);
+        lay->addWidget(r);
+        r->setChecked(i == preselected);
+    }
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    box->addButton("Open", QDialogButtonBox::AcceptRole);
+    connect(box, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    lay->addWidget(box);
+    return d.exec() == QDialog::Accepted ? group->checkedId() : -1;
+}
+
+// imports the files; one already among the user's samples (same file name, name and data) is skipped. Text and AIF files
+// that leave the unit of the quantity adsorbed (or what the first column is) open: one question for all of them (ask), or
+// the choices as given, else as the file reads, with a note (returned).
+QStringList MainWindow::importFiles(const QStringList& files, bool keepMethods, ReadChoices choices, bool ask) {
+    QStringList taken;
+    {   // what the text and AIF files leave open
+        QVector<OpenQuestion> qs;
+        for (const QString& f : files) {
+            if (!isImportedKind(fileKind(f))) continue;
+            Sample probe;
+            OpenQuestion q;
+            QString e;
+            if (readIsotherm(f, &probe, &e, choices, &q)) qs << q;
+        }
+        const OpenQuestion m = mergeQuestions(qs);
+        if (ask && m.amount && choices.amount == AmountUnit::Unset) {
+            const QVector<AmountUnit> units = amountChoices(m.massOffered);
+            QStringList names;
+            for (AmountUnit u : units) names << amountUnitName(u);
+            const int k = askChoice("Unit of the quantity adsorbed", questionText(m, false), names, std::max(0, int(units.indexOf(m.likelyAmount))));
+            if (k < 0) return {};
+            choices.amount = units[k];
+        }
+        if (ask && m.pressure && choices.pressure == PressureKind::Unset) {
+            const QVector<PressureKind> kinds = pressureChoices();
+            QStringList names;
+            for (PressureKind p : kinds) names << pressureKindName(p);
+            const int k = askChoice("First column", questionText(m, true), names, std::max(0, int(kinds.indexOf(m.likelyPressure))));
+            if (k < 0) return {};
+            choices.pressure = kinds[k];
+        }
+    }
     auto key = [](const Sample& s) {
         const double n = s.points.isEmpty() ? 0 : s.points.last().n;
         return QStringLiteral("%1|%2|%3|%4").arg(s.source.toLower(), s.name).arg(s.points.size()).arg(n, 0, 'g', 10);
@@ -3068,7 +3125,8 @@ void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
             }
             continue;
         }
-        if (!readInstrumentFile(f, &probe, &e)) {
+        const bool text = isImportedKind(fileKind(f));
+        if (!(text ? readIsotherm(f, &probe, &e, choices, nullptr) : readInstrumentFile(f, &probe, &e))) {
             bad << e;   // begins with the file name
             continue;
         }
@@ -3078,7 +3136,9 @@ void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
             continue;
         }
         Sample s;
-        if (m_session->importSmp(f, &s, &e)) {
+        OpenQuestion q;
+        if (m_session->importSmp(f, &s, &e, choices, &q)) {
+            for (const QString& t : q.taken) taken << QFileInfo(f).fileName() + ": " + t;
             ++ok;
             last = s.id;
             if (keepMethods && s.stated.isEmpty() && s.status == Status::Complete) {
@@ -3097,9 +3157,11 @@ void MainWindow::importFiles(const QStringList& files, bool keepMethods) {
     if (!last.isEmpty()) selectResult(last);
     statusBar()->showMessage(QStringLiteral("%1 file%2 imported%3").arg(ok).arg(ok == 1 ? "" : "s")
                                  .arg(same ? QStringLiteral(", %1 already imported").arg(same) : QString()), 8000);
-    if (!bad.isEmpty())
+    if (!bad.isEmpty() && ask)
         QMessageBox::warning(this, "Import", QStringLiteral("%1 not imported:\n").arg(bad.size()) + bad.mid(0, 20).join("\n") +
                                                  (bad.size() > 20 ? "\n…" : ""));
+    for (const QString& b : bad) taken << "not opened: " + b;
+    return taken;
 }
 
 void MainWindow::keepUsedMethod(const QString& kind, const QString& name, const QJsonObject& m) {
@@ -3199,11 +3261,12 @@ void MainWindow::writePdf(QPdfWriter& pdf) {
     p.drawText(0, y, m_res.name);
     y += 40;
     p.setFont(Theme::ui(18));
-    const QStringList head{QStringLiteral("Sample %1%2 · mass %3 g (%4)").arg(m_res.id, m_res.owner.isEmpty() ? QString() : " · user " + m_res.owner, num(m_res.mass(), 4), massBasis(m_res)),
-                           "Degas: " + m_res.degas.summary(),
+    QStringList head{QStringLiteral("Sample %1%2 · mass %3 g (%4)").arg(m_res.id, m_res.owner.isEmpty() ? QString() : " · user " + m_res.owner, num(m_res.mass(), 4), massBasis(m_res)),
+                           "Degas: " + (m_res.degas.stages.isEmpty() ? m_res.degas.name.toLower() : m_res.degas.summary()),
                            "Analysis: " + m_res.method.name + " · " + m_res.method.gas.formula + " at " + QString::number(m_res.method.gas.bathK) + " K · " +
                                (m_res.start.isValid() ? "started " + m_res.start.toString("yyyy-MM-dd HH:mm") : QString()) +
                                (m_res.instrument.isEmpty() ? QString() : " · " + m_res.instrument)};
+    if (m_res.status == Status::Imported) head.prepend("Imported from " + m_res.source);
     for (const QString& l : head) {
         p.drawText(0, y, l);
         y += 30;

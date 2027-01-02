@@ -286,8 +286,9 @@ QVector<Sample> Session::samples(bool everyone) const {
     return v;
 }
 
-bool Session::importSmp(const QString& path, Sample* s, QString* error) {
-    if (!readInstrumentFile(path, s, error)) return false;
+bool Session::importSmp(const QString& path, Sample* s, QString* error, const ReadChoices& choices, OpenQuestion* q) {
+    if (!(isImportedKind(fileKind(path)) ? readIsotherm(path, s, error, choices, q) : readInstrumentFile(path, s, error))) return false;
+    if (s->status == Status::Imported && s->owner.isEmpty()) s->owner = userName();
     s->ownerSlug = userSlug();
     s->note("Imported from " + s->source);
     if (!saveSample(*s, error)) return false;
