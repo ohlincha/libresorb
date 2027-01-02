@@ -1118,10 +1118,18 @@ private slots:
             const QString dir = samplesDir(w->session()->dataRoot(), w->session()->userSlug());
             const QFileDevice::Permissions perm = QFile::permissions(dir);
             QVERIFY(QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
-            said = w->openSampleFiles({two[0]}, mmol);
-            QFile::setPermissions(dir, perm);
-            QCOMPARE(int(w->session()->samples(false).size()), 4);
-            QVERIFY2(said.join(" ").contains("not opened: first.csv") && !said.join(" ").contains("changed since"), qPrintable(said.join(" | ")));
+            // only where a read-only folder really stops writing (not on Windows, not as root)
+            QFile probe(QDir(dir).filePath("probe.tmp"));
+            const bool blocked = !probe.open(QIODevice::WriteOnly);
+            if (!blocked) probe.close(), probe.remove();
+            if (blocked) {
+                said = w->openSampleFiles({two[0]}, mmol);
+                QFile::setPermissions(dir, perm);
+                QCOMPARE(int(w->session()->samples(false).size()), 4);
+                QVERIFY2(said.join(" ").contains("not opened: first.csv") && !said.join(" ").contains("changed since"), qPrintable(said.join(" | ")));
+            } else {
+                QFile::setPermissions(dir, perm);
+            }
             QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
             f.write(kept);
         }
