@@ -42,6 +42,11 @@ private slots:
         QTest::newRow("three decimals, exponent") << "2,500e0" << true << 2.5;
         QTest::newRow("thousands?") << "2,500" << false << 0.0;
         QTest::newRow("thousands? negative") << "-1,000" << false << 0.0;
+        QTest::newRow("leading zero, three decimals") << "0,005" << true << 0.005;   // a leading 0 is never thousands
+        QTest::newRow("leading zero negative") << "-0,250" << true << -0.25;
+        QTest::newRow("no whole part, three decimals") << ",500" << true << 0.5;
+        QTest::newRow("four digits, three decimals") << "1234,500" << true << 1234.5;
+        QTest::newRow("thousands? 999") << "999,999" << false << 0.0;
         QTest::newRow("no exponent digits") << "2,5e" << false << 0.0;
         QTest::newRow("word") << "abc" << false << 0.0;
         QTest::newRow("unit") << "0.1g" << false << 0.0;

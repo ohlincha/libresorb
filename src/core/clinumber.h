@@ -1,7 +1,7 @@
 #pragma once
 // Numbers typed on the command line. A point or one comma is the decimal sign ("0,05" = 0.05), with an exponent
-// after either ("2,5e1" = 25). A comma followed by exactly three digits and nothing else ("2,500", "-1,000") could be
-// a thousands separator: it is refused as ambiguous ("write 2.5 or 2500"). Anything else ("1,234.5", "1,2,3", "",
+// after either ("2,5e1" = 25). A comma after one to three digits (not a leading 0) followed by exactly three digits
+// and nothing else ("2,500", "-1,000") could be a thousands separator: it is refused as ambiguous ("write 2.5 or 2500"). Anything else ("1,234.5", "1,2,3", "",
 // "abc", nan, inf) or a value outside the range is refused with a message that names the option and the value, so
 // that a run never goes on with 0 in place of a mistyped number. (Qt 5.6 and Qt 6.)
 #include <QJsonValue>
@@ -38,7 +38,8 @@ inline bool parseNumber(const QString& text, double* out, bool* ambiguous = null
             const int digits = k;
             while (k < n && isDigit(t[k])) ++k;
             if (k == digits || k != n) return false;
-        } else if (fraction == 3) {
+        } else if (fraction == 3 && i - start >= 1 && i - start <= 3 && t[start] != QLatin1Char('0')) {
+            // only "1,000" to "999,999" could be thousands: "0,005", ",500" and "1234,500" cannot
             if (ambiguous) *ambiguous = true;
             return false;
         }

@@ -4,6 +4,8 @@ Newest first.
 
 ## Not released
 
+- "0,005", "-0,250", ",500" and "1234,500" are read as decimals: only one to three digits (not a leading 0) before a comma followed by exactly three digits ("2,500") could be thousands and are refused as ambiguous.
+
 - Numbers on the command line and in the window's commands (`--remote`) follow one rule: a point or one comma as the decimal
   sign, also before an exponent (`2,5e1`), and `,5` and `5,` as `.5` and `5.`. A comma followed by exactly three digits
   (`2,500`) is refused as ambiguous, the option named: `--stages: "2,500" is ambiguous: write 2.5 or 2500`. Before, the
