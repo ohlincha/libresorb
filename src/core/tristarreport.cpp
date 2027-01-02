@@ -954,6 +954,8 @@ bool readText(const QByteArray& data, Sample* s, QString* error) {
         return fail(error, QStringLiteral("the first column is a pressure, not P/P₀. ") + expected);
     static const QRegularExpression amountUnit(QStringLiteral("(\\x{00B5}|\\x{03BC}|\\bu|m|\\b)mol\\s*(/|g|kg|\\x{00B7})|mg\\s*/\\s*g|\\bg\\s*/\\s*g\\b|wt\\s*%"), QRegularExpression::CaseInsensitiveOption);
     if (above.contains(amountUnit)) {
+        static const QRegularExpression volume(QStringLiteral("cm3|cm\\x{00B3}|\\bcc\\b|\\bml\\b"), QRegularExpression::CaseInsensitiveOption);
+        if (above.contains(volume)) return fail(error, QStringLiteral("the lines above the points name two units of the quantity adsorbed. ") + expected);
         factor = quantityUnit(above);
         if (!(factor > 0)) return fail(error, QStringLiteral("the quantity adsorbed is not in cm³/g STP or mmol/g. ") + expected);
     }

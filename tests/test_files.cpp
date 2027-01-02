@@ -140,6 +140,7 @@ private slots:
         QTest::newRow("mol/kg, commas") << scaled("P/P0,Amount adsorbed [mol/kg]", ",", mmol) << 1.0;
         QTest::newRow("mg/g") << scaled("P/P0;Uptake (mg/g)", ";", 1.25) << 0.0;
         QTest::newRow("cm3/g, spaces") << scaled("P/P0 V(cm3/g STP)", " ", 1) << 1.0;
+        QTest::newRow("two units above") << scaled("Loaded with 2 mmol/g\nP/P0 V(cm3/g STP)", " ", 1) << 0.0;
         QTest::newRow("kPa, first column") << scaled("P (kPa)\tQuantity adsorbed (cm3/g STP)", "\t", 1) << 0.0;
     }
     void textQuantityUnits() {
