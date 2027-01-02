@@ -3349,7 +3349,12 @@ void MainWindow::onSignIn(const User& u, bool admin) {
     m_resumeSlug.clear();
     m_session->setUser(u.name, u.slug, admin);
     QString e;
-    if (!m_recorder->signIn(u.name, u.slug, u.group, admin, &e)) statusBar()->showMessage(e, 8000);
+    if (!m_recorder->signIn(u.name, u.slug, u.group, admin, &e)) {   // not modal: remote control goes on
+        auto* box = new QMessageBox(QMessageBox::Warning, "Usage log", e, QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+        statusBar()->showMessage(e, 15000);
+    }
     else if (resumed) statusBar()->showMessage("Signed in again: everything is as you left it.", 8000);
     m_signedIn = true;
     m_stack->setCurrentIndex(1);

@@ -390,6 +390,50 @@ private slots:
         QCOMPARE(int(r.size()), 2);
         QCOMPARE(usage::toCsv(r), written);
     }
+    void usageLogSemicolons() {   // saved again by a spreadsheet: ';', Windows-1252, dates with a space; read, and the next row added
+        QTemporaryDir root;
+        QDir().mkpath(usage::logsDir(root.path()));
+        QFile f(usage::csvFile(root.path()));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("start;end;user;folder;group;runs;problems;errors;notes;ended;log\r\n"
+                "2027-01-02 09:00;2027-01-02 10:00;G\xf6ran;goran;lab;2;;0;\"a; b\";signed out;a.jsonl\r\n");
+        f.close();
+        bool readable = false;
+        QVector<UsageRow> r = usage::read(root.path(), &readable);
+        QVERIFY(readable);
+        QCOMPARE(int(r.size()), 1);
+        QCOMPARE(r[0].user, QStringLiteral("G\u00f6ran"));
+        QCOMPARE(r[0].start, QDateTime(QDate(2027, 1, 2), QTime(9, 0)));
+        QCOMPARE(r[0].runs, 2);
+        UsageRow b = r[0];
+        b.log = "b.jsonl";
+        QVERIFY(usage::upsert(root.path(), b));
+        QCOMPARE(int(usage::read(root.path()).size()), 2);
+    }
+    void usageLogUnreadableKept() {   // a log that can't be read is never overwritten
+        QTemporaryDir root;
+        QDir().mkpath(usage::logsDir(root.path()));
+        const QList<QByteArray> bad = {"Date;Who\n02/01/2027;X\n",
+                                       "start,end,user,folder,group,runs,problems,errors,notes,ended,log\n02/01/2027 09:00,,X,x,,0,,0,,,a.jsonl\n"};
+        for (const QByteArray& b : bad) {
+            QFile f(usage::csvFile(root.path()));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(b);
+            f.close();
+            UsageRow n;
+            n.start = n.end = QDateTime(QDate(2027, 1, 3), QTime(8, 0));
+            n.log = "n.jsonl";
+            QString e;
+            QVERIFY(!usage::upsert(root.path(), n, &e));
+            QVERIFY(e.contains("kept as it is"));
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(f.readAll(), b);
+            f.close();
+            bool readable = true;
+            usage::read(root.path(), &readable);
+            QVERIFY(!readable);
+        }
+    }
 };
 
 QTEST_MAIN(TestFiles)

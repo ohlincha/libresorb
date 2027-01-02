@@ -37,6 +37,7 @@ private:
     sorb::Session* m_session;
     QSettings* m_settings;
     QVector<sorb::UsageRow> m_rows;   // newest first
+    bool m_usageReadable = true;      // logs/usage.csv could be read
     QVector<sorb::UsageRow> m_problemRows;
     QButtonGroup* m_tabGroup = nullptr;
     QPushButton *m_problemsTab = nullptr, *m_retire = nullptr;
