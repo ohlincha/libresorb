@@ -4,6 +4,10 @@
 #include "core/tristarreport.h"
 #include "core/usage.h"
 
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QProcess>
+
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -29,6 +33,23 @@ QByteArray utf16(const QString& s, bool bigEndian, bool bom) {
     for (const QChar c : s) put(c.unicode());
     return b;
 }
+// a synthetic AIF (the layout of the AIF dictionary's examples): adsorption and desorption loops, p in Pa, P0 101325 Pa.
+// head: the lines above the loops (units, gas, sample); amountScale: the amounts written are quantityAt / amountScale.
+QString aifFile(const QString& head, double amountScale, bool p0 = true) {
+    QString t = "# synthetic isotherm\n\ndata_synthetic_n2\n\n    _audit_aif_version  \"1.0.0\"\n" + head + "\n";
+    for (bool des : {false, true}) {
+        const QString pre = des ? "_desorp_" : "_adsorp_";
+        t += "    loop_\n        " + pre + "index\n        " + pre + "pressure\n" + (p0 ? "        " + pre + "p0\n" : QString()) + "        " + pre + "amount\n";
+        for (int i = 0; i < kN; ++i) {
+            if ((i > kTop) != des) continue;
+            t += QStringLiteral("        %1  %2  %3%4\n").arg(i + 1).arg(kX[i] * (p0 ? 101325.0 : 1), 0, 'f', p0 ? 3 : 4)
+                     .arg(p0 ? QStringLiteral("101325.0  ") : QString()).arg(quantityAt(i) / amountScale, 0, 'f', 6);
+        }
+        t += "\n";
+    }
+    return t;
+}
+
 // the plain table: header, then x<sep>n per line
 QString table(const QString& head, const QString& sep, const QString& eol, int decimals = 4) {
     QString t = head.isEmpty() ? QString() : head + eol;
@@ -264,6 +285,270 @@ private slots:
             }
             QCOMPARE(r.report.excluded, s.report.excluded);
         }
+    }
+    // ---------------------------------------------------------------- File ▸ Open: text and AIF as imported samples
+    void ownCsvExportImported() {   // the program's own CSV export opens again as an imported sample, name and mass kept
+        Sample s;
+        s.name = "Synthetic, exported";
+        s.massBefore = 0.25;
+        for (int i = 0; i < kN; ++i) {
+            Point p;
+            p.x = kX[i], p.p0 = 750, p.p = p.x * 750, p.n = quantityAt(i), p.desorption = i > kTop;
+            s.points << p;
+        }
+        Sample r;
+        QString e;
+        OpenQuestion q;
+        QVERIFY2(readIsotherm(file("export.csv", reportCsv(s, computeReport(s))), &r, &e, ReadChoices(), &q), qPrintable(e));
+        QVERIFY(!q.any() && q.taken.isEmpty());   // its units are named: nothing to ask
+        QCOMPARE(r.status, Status::Imported);
+        QCOMPARE(r.source, QString("export.csv"));
+        QCOMPARE(r.name, s.name);
+        QCOMPARE(r.massBefore, 0.25);
+        QVERIFY(r.degas.stages.isEmpty());   // no degas of 120 °C made up
+        isTheIsotherm(r);
+        // marked imported in the export and the report; the export opens again
+        const QByteArray again = reportCsv(r, computeReport(r));
+        QVERIFY(again.contains("imported from,\"export.csv\","));
+        QCOMPARE(reportJson(r, computeReport(r))["imported_from"].toString(), QString("export.csv"));
+        QVERIFY(!reportCsv(s, computeReport(s)).contains("imported from"));   // a sample measured here is not
+        Sample r2;
+        QVERIFY2(readIsotherm(file("export2.csv", again), &r2, &e), qPrintable(e));
+        isTheIsotherm(r2);
+        QCOMPARE(r2.name, s.name);
+    }
+    void genericCsvUnits_data() {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<bool>("asks");
+        QTest::addColumn<int>("likely");     // AmountUnit
+        QTest::addColumn<double>("scale");   // the file's values are quantityAt / scale
+        QTest::addColumn<QString>("heading");
+        auto tableScaled = [](const QString& head, const QString& sep, double scale, bool branch = false) {
+            QString t = head.isEmpty() ? QString() : head + "\n";
+            for (int i = 0; i < kN; ++i)
+                t += QString::number(kX[i], 'f', 2) + sep + QString::number(quantityAt(i) / scale, 'f', 6) + (branch ? sep + (i > kTop ? "d" : "a") : QString()) + "\n";
+            return t;
+        };
+        QTest::newRow("two columns, no unit") << tableScaled("P/P0,Q", ",", 1) << true << int(AmountUnit::Cm3Stp) << 1.0 << "Q";
+        QTest::newRow("two columns, n, mmol-sized") << tableScaled("P/P0\tn", "\t", 22.414) << true << int(AmountUnit::MmolPerG) << 22.414 << "n";
+        QTest::newRow("three columns, no unit") << tableScaled("P/P0;Quantity adsorbed;branch", ";", 1, true) << true << int(AmountUnit::Cm3Stp) << 1.0 << "Quantity adsorbed";
+        QTest::newRow("three columns, uptake") << tableScaled("P/P0;uptake;branch", ";", 22.414, true) << true << int(AmountUnit::MmolPerG) << 22.414 << "uptake";
+        QTest::newRow("no heading") << tableScaled({}, "\t", 1) << true << int(AmountUnit::Cm3Stp) << 1.0 << "";
+        QTest::newRow("unit named: cm3/g") << tableScaled("P/P0,Quantity adsorbed (cm3/g STP)", ",", 1) << false << 0 << 1.0 << "";
+        QTest::newRow("unit named: mmol/g") << tableScaled("P/P0,Quantity adsorbed (mmol/g)", ",", 22.414) << false << 0 << 1.0 << "";
+        QTest::newRow("three columns, unit named") << tableScaled("P/P0;Quantity adsorbed (mmol/g);branch", ";", 22.414, true) << false << 0 << 1.0 << "";
+    }
+    void genericCsvUnits() {   // a unit that is not named: stated as a question with the likely unit; as before (cm³/g STP) until answered
+        QFETCH(QString, text);
+        QFETCH(bool, asks);
+        QFETCH(int, likely);
+        QFETCH(double, scale);
+        QFETCH(QString, heading);
+        const QString f = file("generic.csv", text.toUtf8());
+        Sample s;
+        QString e;
+        OpenQuestion q;
+        QVERIFY2(readIsotherm(f, &s, &e, ReadChoices(), &q), qPrintable(e));
+        QCOMPARE(s.status, Status::Imported);
+        QCOMPARE(q.amount, asks);
+        QVERIFY(!q.pressure);
+        if (!asks) {
+            isTheIsotherm(s);
+            QVERIFY(q.taken.isEmpty());
+            return;
+        }
+        QCOMPARE(int(q.likelyAmount), likely);
+        QCOMPARE(q.amountHeading, heading);
+        QVERIFY(!q.massOffered);   // a text file names no gas
+        QCOMPARE(q.files, QStringList{"generic.csv"});
+        QCOMPARE(int(q.taken.size()), 1);
+        QVERIFY2(q.taken[0].contains("taken as cm³/g STP"), qPrintable(q.taken[0]));
+        QCOMPARE(q.taken[0].contains("look like mmol/g"), likely == int(AmountUnit::MmolPerG));
+        isTheIsotherm(s, 1 / scale);   // as the file reads
+        for (AmountUnit u : {AmountUnit::MmolPerG, AmountUnit::MolPerKg, AmountUnit::Cm3Stp}) {   // answered
+            ReadChoices c;
+            c.amount = u;
+            Sample a;
+            OpenQuestion qa;
+            QVERIFY2(readIsotherm(f, &a, &e, c, &qa), qPrintable(e));
+            isTheIsotherm(a, amountFactor(u) / scale);
+            QVERIFY2(qa.taken.value(0).contains("read as " + amountUnitName(u) + ", as chosen"), qPrintable(qa.taken.value(0)));
+        }
+        ReadChoices mass;
+        mass.amount = AmountUnit::MgPerG;
+        Sample m;
+        QVERIFY(!readIsotherm(f, &m, &e, mass, nullptr));
+        QVERIFY2(e.contains("mg/g needs the molar mass"), qPrintable(e));
+    }
+    void textPressureQuestion() {   // "P" without a unit, values below 1: P/P₀ or a pressure in bar? asked; P/P₀ until answered
+        QString t = "P\tV\n";
+        for (int i = 0; i < kN; ++i) t += QString::number(kX[i], 'f', 2) + "\t" + QString::number(quantityAt(i), 'f', 4) + "\n";
+        const QString f = file("pressure.txt", t.toUtf8());
+        Sample s;
+        QString e;
+        OpenQuestion q;
+        QVERIFY2(readIsotherm(f, &s, &e, ReadChoices(), &q), qPrintable(e));
+        QVERIFY(q.pressure && q.likelyPressure == PressureKind::Relative);
+        QVERIFY(q.amount);
+        isTheIsotherm(s);
+        QVERIFY(q.taken.join(' ').contains("taken as P/P₀"));
+        ReadChoices c;
+        c.pressure = PressureKind::Relative;
+        c.amount = AmountUnit::Cm3Stp;
+        QVERIFY2(readIsotherm(f, &s, &e, c, &q), qPrintable(e));
+        QVERIFY(!q.taken.join(' ').contains("taken as P/P₀"));
+        c.pressure = PressureKind::Bar;   // a pressure: without P₀, P/P₀ is not known
+        QVERIFY(!readIsotherm(f, &s, &e, c, &q));
+        QVERIFY2(e.contains("no saturation pressure"), qPrintable(e));
+        // a file with P/P0 named is not asked
+        QVERIFY(readIsotherm(file("rel.txt", ("P/P0\tV (cm3/g STP)\n" + t.section('\n', 1)).toUtf8()), &s, &e, ReadChoices(), &q));
+        QVERIFY(!q.any());
+    }
+    void aifBranchesAndUnits() {   // AIF: both branches, pressure in Pa with P0, mmol/g, mass in mg, temperature, degas
+        const QString head = "    _exptl_temperature  77.35\n    _exptl_date  2027-01-02T10:00:00Z\n    _exptl_instrument  'Synthetic bench'\n"
+                             "    _adsnt_material_name  \"Synthetic silica\"\n    _adsnt_sample_name  \"Synthetic AIF sample\"\n"
+                             "    _adsnt_sample_mass  101.5\n    _adsnt_degas_temperature  150\n    _adsnt_degas_time  3\n"
+                             "    _adsorptive_name  \"Nitrogen\"\n    _units_temperature  \"C\"\n    _units_pressure  \"Pa\"\n"
+                             "    _units_mass  \"mg\"\n    _units_time  \"h\"\n    _units_sorbed_amount  \"mmol/g\"\n";
+        // temperatures in °C here: 77.35 °C would not be a bath; use K for the bath and °C for the degas in a second file
+        QString kelvin = head;
+        kelvin.replace("_units_temperature  \"C\"", "_units_temperature  \"K\"").replace("_adsnt_degas_temperature  150", "_adsnt_degas_temperature  423.15");
+        Sample s;
+        QString e;
+        OpenQuestion q;
+        QVERIFY2(readIsotherm(file("iso.aif", aifFile(kelvin, 22.414).toUtf8()), &s, &e, ReadChoices(), &q), qPrintable(e));
+        QVERIFY(!q.any());
+        isTheIsotherm(s);
+        QCOMPARE(s.status, Status::Imported);
+        QCOMPARE(s.source, QString("iso.aif"));
+        QCOMPARE(s.name, QString("Synthetic AIF sample"));
+        QCOMPARE(s.comment, QString("Material: Synthetic silica"));
+        QVERIFY(std::abs(s.massBefore - 0.1015) < 1e-9);
+        QVERIFY(std::abs(s.method.gas.bathK - 77.35) < 1e-9);
+        QCOMPARE(s.method.gas.formula, QString("N2"));
+        QCOMPARE(s.instrument, QString("Synthetic bench"));
+        QCOMPARE(s.end.date(), QDate(2027, 1, 2));
+        QCOMPARE(int(s.degas.stages.size()), 1);
+        QVERIFY(std::abs(s.degas.stages[0].temp - 150) < 1e-6 && std::abs(s.degas.stages[0].soak - 180) < 1e-6);
+        QVERIFY(std::abs(s.points[3].p0 - 760.0) < 0.01 && std::abs(s.points[3].p - 0.30 * 760.0) < 0.01);   // Pa → mmHg
+        QCOMPARE(int(s.method.table.size()), kN);
+        // earlier files: _units_loading, _exptl_adsorptive, _adsnt_sample_id; cm³/g STP; kPa; argon at 87 K
+        const QString old = "    _exptl_temperature  87.3\n    _exptl_adsorptive  argon\n    _adsnt_sample_id  old-style\n"
+                            "    _units_pressure  kPa\n    _units_loading  'cm3(STP)/g'\n";
+        QString oldFile = aifFile(old, 1);
+        oldFile.replace("101325.0", "101.325");
+        for (int i = 0; i < kN; ++i) oldFile.replace(QString::number(kX[i] * 101325.0, 'f', 3), QString::number(kX[i] * 101.325, 'f', 6));
+        QVERIFY2(readIsotherm(file("old.aif", oldFile.toUtf8()), &s, &e, ReadChoices(), &q), qPrintable(e));
+        isTheIsotherm(s);
+        QCOMPARE(s.name, QString("old-style"));
+        QCOMPARE(s.method.gas.formula, QString("Ar"));
+        QCOMPARE(s.method.gas.csa, 0.142);
+        // mg/g with the gas named: converted with its molar mass
+        QVERIFY2(readIsotherm(file("mass.aif", aifFile("    _adsorptive_name  Nitrogen\n    _units_pressure  Pa\n    _units_sorbed_amount  mg/g\n",
+                                                        22.414 / 28.014).toUtf8()), &s, &e, ReadChoices(), &q), qPrintable(e));
+        isTheIsotherm(s);
+        // relative pressures without P0
+        QVERIFY2(readIsotherm(file("rel.aif", aifFile("    _units_pressure  relative\n    _units_sorbed_amount  mmol/g\n", 22.414, false).toUtf8()), &s, &e,
+                              ReadChoices(), &q), qPrintable(e));
+        isTheIsotherm(s);
+        QVERIFY(!q.any());
+    }
+    void aifQuestions() {   // AIF without units: the amount (mg/g offered: the gas is named) and, without P0, the pressure
+        const QString f = file("nounit.aif", aifFile("    _adsorptive_name  Nitrogen\n    _units_pressure  Pa\n", 22.414).toUtf8());
+        Sample s;
+        QString e;
+        OpenQuestion q;
+        QVERIFY2(readIsotherm(f, &s, &e, ReadChoices(), &q), qPrintable(e));
+        QVERIFY(q.amount && q.massOffered && !q.pressure);
+        QCOMPARE(q.likelyAmount, AmountUnit::MmolPerG);   // "amount", values below 60
+        QVERIFY(q.taken.value(0).contains("taken as cm³/g STP"));
+        ReadChoices c;
+        c.amount = AmountUnit::MmolPerG;
+        QVERIFY2(readIsotherm(f, &s, &e, c, &q), qPrintable(e));
+        isTheIsotherm(s);
+        c.amount = AmountUnit::MgPerG;
+        QVERIFY2(readIsotherm(f, &s, &e, c, &q), qPrintable(e));
+        isTheIsotherm(s, 1 / 28.014);
+        // no pressure unit and no P0, values below 1: asked; P/P₀ until answered
+        const QString g = file("nop0.aif", aifFile("    _units_sorbed_amount  mmol/g\n", 22.414, false).toUtf8());
+        QVERIFY2(readIsotherm(g, &s, &e, ReadChoices(), &q), qPrintable(e));
+        QVERIFY(q.pressure && !q.amount);
+        isTheIsotherm(s);
+        c = ReadChoices();
+        c.pressure = PressureKind::KPa;
+        QVERIFY(!readIsotherm(g, &s, &e, c, &q));
+        QVERIFY2(e.contains("no saturation pressure"), qPrintable(e));
+        // a pressure unit without P0: refused, not guessed
+        QVERIFY(!readIsotherm(file("pa.aif", aifFile("    _units_pressure  Pa\n    _units_sorbed_amount  mmol/g\n", 22.414, false).toUtf8()), &s, &e));
+        QVERIFY2(e.startsWith("pa.aif: ") && e.contains("saturation pressure"), qPrintable(e));
+        // broken tables are refused with the place
+        QString cut = aifFile("    _units_pressure  Pa\n    _units_sorbed_amount  mmol/g\n", 22.414);
+        cut.replace(QStringLiteral("101325.0  ") + QString::number(quantityAt(2) / 22.414, 'f', 6), "101325.0");
+        QVERIFY(!readIsotherm(file("cut.aif", cut.toUtf8()), &s, &e));
+        QVERIFY2(e.contains("whole number of rows"), qPrintable(e));
+        QCOMPARE(fileKind(file("named.txt", aifFile("    _units_pressure  Pa\n", 1).toUtf8())), FileKind::Aif);   // by content
+    }
+    void oneQuestionForSeveralFiles() {   // merged: the unit most files suggest; mg/g only if every file names its gas
+        OpenQuestion a, b, c, none;
+        a.amount = b.amount = c.amount = true;
+        a.files = {"a.csv"}, b.files = {"b.csv"}, c.files = {"c.aif"}, none.files = {"d.csv"};
+        a.likelyAmount = AmountUnit::Cm3Stp, b.likelyAmount = c.likelyAmount = AmountUnit::MmolPerG;
+        c.massOffered = true;
+        a.amountHeading = b.amountHeading = "Q";
+        none.taken = {"x"};
+        OpenQuestion m = mergeQuestions({a, b, c, none});
+        QVERIFY(m.amount && !m.pressure);
+        QCOMPARE(m.likelyAmount, AmountUnit::MmolPerG);
+        QCOMPARE(m.files, (QStringList{"a.csv", "b.csv", "c.aif"}));
+        QVERIFY(!m.massOffered);
+        QVERIFY(m.amountHeading.isEmpty());   // different names
+        QCOMPARE(m.taken, QStringList{"x"});
+        QCOMPARE(amountChoices(m.massOffered).size(), 3);
+        QVERIFY(questionText(m, false).startsWith("3 files: the quantity adsorbed has no unit"));
+        m = mergeQuestions({a, b});   // a tie: the first file's
+        QCOMPARE(m.likelyAmount, AmountUnit::Cm3Stp);
+        QVERIFY(questionText(m, false).contains("(\"Q\")"));
+        m = mergeQuestions({c});
+        QVERIFY(m.massOffered);
+        QCOMPARE(amountChoices(true).last(), AmountUnit::MgPerG);
+        QVERIFY(!mergeQuestions({none}).any());
+        AmountUnit u;
+        PressureKind p;
+        QVERIFY(amountUnitFromText("mmol/g", &u) && u == AmountUnit::MmolPerG);
+        QVERIFY(amountUnitFromText("cm³/g", &u) && u == AmountUnit::Cm3Stp);
+        QVERIFY(!amountUnitFromText("m3/t", &u));
+        QVERIFY(pressureKindFromText("P/P0", &p) && p == PressureKind::Relative);
+        QVERIFY(pressureKindFromText("kPa", &p) && p == PressureKind::KPa);
+    }
+    void cliAmountUnitOption() {   // the command line asks nothing: --amount-unit, else cm³/g STP, said in "notes"
+        QString t = "P/P0,n\n";
+        for (int i = 0; i < kN; ++i) t += QString::number(kX[i], 'f', 2) + "," + QString::number(quantityAt(i) / 22.414, 'f', 6) + "\n";
+        const QString f = file("cli.csv", t.toUtf8());
+        auto cli = [](const QStringList& a, int* code) {
+            QProcess p;
+            p.start(CLI_PATH, a);
+            p.waitForFinished(60000);
+            *code = p.exitCode();
+            return QJsonDocument::fromJson(p.readAllStandardOutput()).object();
+        };
+        int code = 0;
+        const QJsonObject plain = cli({"calc", f}, &code);
+        QCOMPARE(code, 0);
+        QVERIFY2(plain["notes"].toArray().first().toString().contains("taken as cm³/g STP. The values look like mmol/g."), qPrintable(QJsonDocument(plain).toJson()));
+        QCOMPARE(plain["imported_from"].toString(), QString("cli.csv"));
+        const QJsonObject mmol = cli({"calc", f, "--amount-unit", "mmol/g"}, &code);
+        QCOMPARE(code, 0);
+        QVERIFY(mmol["notes"].toArray().first().toString().contains("read as mmol/g, as chosen"));
+        const double vm = mmol["bet"].toObject()["monolayer_cm3_g"].toDouble(), vm1 = plain["bet"].toObject()["monolayer_cm3_g"].toDouble();
+        QVERIFY2(std::abs(vm / vm1 - 22.414) < 1e-3, qPrintable(QString::number(vm / vm1)));
+        cli({"calc", f, "--amount-unit", "kg"}, &code);
+        QCOMPARE(code, 2);
+        cli({"calc", f, "--pressure-unit", "psi"}, &code);
+        QCOMPARE(code, 2);
+        const QJsonObject imp = cli({"import", file("cli.aif", aifFile("    _units_pressure  Pa\n    _units_sorbed_amount  mmol/g\n", 22.414).toUtf8())}, &code);
+        QCOMPARE(code, 0);
+        QCOMPARE(imp["status"].toString(), QString("Imported"));
+        QCOMPARE(imp["source"].toString(), QString("cli.aif"));
     }
     void sampleFileRoundTrip() {   // save, open, save again: the same data, settings and bytes
         Sample s;
