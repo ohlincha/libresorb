@@ -1088,6 +1088,23 @@ private slots:
         for (QListWidget* l : w->findChildren<QListWidget*>())
             for (int i = 0; i < l->count(); ++i) listed = listed || (l->item(i)->text().startsWith("first\n") && l->item(i)->text().contains("Imported"));
         QVERIFY(listed);
+        // opened again unchanged: the same sample; changed (first value only, count and last value the same): a new sample, said
+        const ReadChoices mmol{AmountUnit::MmolPerG, PressureKind::Unset};
+        QStringList said = w->openSampleFiles({two[0]}, mmol);
+        QCOMPARE(int(w->session()->samples(false).size()), 3);
+        {
+            QFile f(two[0]);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QStringList lines = QString::fromUtf8(f.readAll()).split('\n');
+            f.close();
+            lines[1] = "0.05,0.123456";   // the first point; count and last value unchanged
+            const QString t = lines.join('\n');
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(t.toUtf8());
+        }
+        said = w->openSampleFiles({two[0]}, mmol);
+        QCOMPARE(int(w->session()->samples(false).size()), 4);
+        QVERIFY2(said.join(" ").contains("first.csv: changed since it was opened before"), qPrintable(said.join(" | ")));
         // --remote: no question; the option, else cm³/g STP, said in notes
         qputenv("LIBRESORB_REMOTE", m_dir.filePath("remote-text").toLocal8Bit());
         QString why;
@@ -1101,7 +1118,7 @@ private slots:
         QVERIFY2(r["ok"].toBool() && r["notes"].toArray().first().toString().contains("taken as cm³/g STP"), qPrintable(QJsonDocument(r).toJson()));
         QVERIFY(!ask(s, line({"open", two[0], "--amount-unit", "kg"}, m_dir.path()))["ok"].toBool());
         QCOMPARE(asked, 2);
-        QCOMPARE(int(w->session()->samples(false).size()), 5);
+        QCOMPARE(int(w->session()->samples(false).size()), 6);
         s.disconnectFromServer();
         qunsetenv("LIBRESORB_REMOTE");
     }
