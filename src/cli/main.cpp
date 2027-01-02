@@ -20,6 +20,7 @@
 //        with LibreSorb's own version of each
 //   LibreSorbCLI shadow degas --stages "60 10 150; 120 5 45" --station 1-6   (temperature °C, rate °C/min, soak min)
 #include "core/tristarreport.h"
+#include "core/clinumber.h"
 #include "core/commands.h"
 #include "qtcompat.h"
 #include "core/smartprep.h"
@@ -106,10 +107,17 @@ static int shadow(const QStringList& a) {
         for (const QString& st : opt(a, "--stages").split(';', qtcompat::SkipEmpty)) {
             const QStringList v = st.simplified().split(' ');
             if (v.size() != 3) return print(fail("--stages: three numbers per stage (°C, °C/min, min)"));
-            m.stages << DegasStage{v[0].toDouble(), v[1].toDouble(), v[2].toDouble()};
+            DegasStage d{0, 0, 0};
+            QString why;
+            if (!clinum::number("--stages", v[0], &d.temp, &why, 0, 500) || !clinum::number("--stages", v[1], &d.rate, &why, 0, 100) ||
+                !clinum::number("--stages", v[2], &d.soak, &why, 0, 100000))
+                return print(fail(why));
+            m.stages << d;
         }
         if (m.stages.isEmpty() || m.stages.size() > 5) return print(fail("--stages: 1 to 5 stages"));
-        const int station = opt(a, "--station", "1").toInt();
+        int station = 1;
+        QString why;
+        if (!clinum::integer("--station", opt(a, "--station", "1"), &station, &why, 1, 6)) return print(fail(why));
         const QByteArray c = cmd::degasCommand(station, m);
         return print({{"ok", true}, {"sent", false}, {"command", QString::fromLatin1(c)},
                       {"bytes", QString::fromLatin1(smartprep::frame('0', c))}});
@@ -124,7 +132,8 @@ static int shadow(const QStringList& a) {
     }
     if (samples.size() > 3) return print(fail("at most three samples (ports 1–3)"));
     const Sample& s = samples[0];
-    const double massOpt = opt(a, "--mass").isEmpty() ? 0 : opt(a, "--mass").toDouble();
+    double massOpt = 0;
+    if (a.contains("--mass") && !clinum::positive("--mass", opt(a, "--mass"), &massOpt, &e)) return print(fail(e));
     auto runsFor = [&](const QVector<int>& ports) {
         QVector<cmd::PortRun> runs;
         for (int i = 0; i < samples.size(); ++i)
@@ -133,7 +142,11 @@ static int shadow(const QStringList& a) {
     };
     if (sub == "build") {
         QVector<int> ports;
-        for (const QString& p : opts(a, "--port")) ports << p.toInt();
+        for (const QString& p : opts(a, "--port")) {
+            int port = 0;
+            if (!clinum::integer("--port", p, &port, &e, 1, 3)) return print(fail(e));
+            ports << port;
+        }
         if (!ports.isEmpty() && ports.size() != samples.size())
             return print(fail(QStringLiteral("give one --port per sample (%1 samples, %2 ports)").arg(samples.size()).arg(ports.size())));
         const QVector<cmd::PortRun> runs = runsFor(ports);
@@ -247,15 +260,19 @@ int main(int argc, char** argv) {
         QString e;
         if (!readIsotherm(a[1], &s, &e)) return print(fail(e));
         const int b = int(a.indexOf("--bet"));
-        if (b >= 0 && b + 2 < a.size()) {
-            s.report.betLo = a[b + 1].toDouble();
-            s.report.betHi = a[b + 2].toDouble();
+        if (b >= 0) {
+            if (b + 2 >= a.size()) return print(fail("--bet: two numbers, LO and HI (P/P0)"));
+            double lo = 0, hi = 0;
+            if (!clinum::number("--bet", a[b + 1], &lo, &e, 0, 1) || !clinum::number("--bet", a[b + 2], &hi, &e, 0, 1)) return print(fail(e));
+            if (!(lo < hi)) return print(fail(QStringLiteral("--bet: LO (%1) must be below HI (%2)").arg(a[b + 1], a[b + 2])));
+            s.report.betLo = lo;
+            s.report.betHi = hi;
         }
         s.report.tCurve = opt(a, "--t-curve", s.report.tCurve);
         s.report.bjhBranch = opt(a, "--bjh", s.report.bjhBranch);
         s.report.bjhCurve = opt(a, "--bjh-model", s.report.bjhCurve);
         if (a.contains("--mass")) {
-            s.massBefore = opt(a, "--mass").toDouble();
+            if (!clinum::positive("--mass", opt(a, "--mass"), &s.massBefore, &e)) return print(fail(e));
             s.massDegassed = NAN;
         }
         s.report.nldftKernel = opt(a, "--nldft", s.report.nldftKernel);
@@ -288,7 +305,7 @@ int main(int argc, char** argv) {
         QString e;
         if (!session.connectInstruments("sim", "sim", &e)) return print(fail(e));
         Sample s = session.newSample(opt(a, "--name", "simulated sample"));
-        s.massBefore = opt(a, "--mass", "0.1").toDouble();
+        if (!clinum::positive("--mass", opt(a, "--mass", "0.1"), &s.massBefore, &e)) return print(fail(e));
         s.method = opt(a, "--method", "full") == "bet" ? AnalysisMethod::betSixPoint() : AnalysisMethod::fullIsotherm();
         if (!session.startAnalysis(s, 1, &e)) return print(fail(e));
         for (int i = 0; i < 2000 && session.sampleOnPort(1) == s.id; ++i) {
@@ -311,6 +328,8 @@ int main(int argc, char** argv) {
                "       LibreSorbCLI shadow compare --smp FILE.SMP [--smp …] (--script MSG.bin | --recording SESSION) [--dir out] [--all]\n"
                "       LibreSorbCLI shadow degas --stages \"60 10 150; 120 5 45\" --station 1-6\n"
                "       LibreSorbCLI version\n"
+               "  Numbers: a point or one comma as the decimal sign (0.05 or 0,05); --stages: stages separated by ';',\n"
+               "  numbers in a stage by spaces. Anything that is not a number stops the command.\n"
                "       LibreSorbCLI --remote COMMAND   (drives the open window; --remote help lists the commands)\n",
                stderr);
     return 2;

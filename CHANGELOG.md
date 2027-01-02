@@ -2,6 +2,12 @@
 
 Newest first.
 
+## Not released
+
+- Command line: numbers take a point or one comma as the decimal sign (`--bet 0,05 0,30`, `--mass 0,25`). A value
+  that is not a number (`1,234.5`, `1,2,3`, a word), or out of range, stops the command with a message naming the
+  option. Before, such a value was read as 0 and the command went on. `--bet` without its two numbers is refused.
+
 ## 0.9.28 (2 January 2027)
 
 - The usage log (logs/usage.csv) saved again by a spreadsheet is read: semicolons or tabs between the columns,

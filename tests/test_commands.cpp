@@ -111,6 +111,7 @@ private slots:
         QCOMPARE(st, 1);
         QCOMPARE(back.stages.size(), 2);
         QCOMPARE(back.stages[1].soak, 45.0);
+        QVERIFY(!cmd::parseDegas("DEG0160 1x 150 ", &st, &back));   // a field that is not a number
         QCOMPARE(cmd::stationCommand("SKP", 6), QByteArray("SKP5"));
         const QVector<cmd::Command> cs = cmd::decodeSmartprep({{0.0, ";0STT;;0DEG0"}, {1.0, "160 10 150 ;;0CAN0;"}});
         QCOMPARE(cs.size(), 3);

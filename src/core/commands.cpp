@@ -550,7 +550,11 @@ bool parseDegas(const QByteArray& c, int* station, DegasMethod* m) {
     if (v.size() != 3 * n) return false;
     DegasMethod d;
     d.stages.clear();
-    for (int i = 0; i < n; ++i) d.stages << DegasStage{v[3 * i].toDouble(), v[3 * i + 1].toDouble(), v[3 * i + 2].toDouble()};
+    for (int i = 0; i < n; ++i) {   // a field that is not a number: not a degas command (was read as 0)
+        bool ok[3] = {false, false, false};
+        d.stages << DegasStage{v[3 * i].toDouble(&ok[0]), v[3 * i + 1].toDouble(&ok[1]), v[3 * i + 2].toDouble(&ok[2])};
+        if (!ok[0] || !ok[1] || !ok[2]) return false;
+    }
     if (station) *station = st + 1;
     if (m) *m = d;
     return true;
