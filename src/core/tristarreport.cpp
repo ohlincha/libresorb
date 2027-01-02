@@ -865,6 +865,11 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
         }
         return c;
     };
+    auto namesAmountUnit = [](const QString& n) {   // "Amount mmol g-1", "Quantity cm3/g STP", "(cm³/g STP)"
+        bool named = false;
+        headingAmountUnit(n, &named);
+        return named;
+    };
     int head = -1, xc = -1, nc = -1, pc = -1, p0c = -1, tc = -1, bc = -1, ec = -1;
     QChar sep;
     QStringList names;
@@ -899,7 +904,7 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
             else if (n.contains(pressure)) pc = pc < 0 ? k : pc;
         }
         // two columns without units ("P/P0,Q") are read as before; without P/P₀, a pressure and its saturation pressure
-        if (xc >= 0 && nc >= 0 && (names.size() > 2 || names[nc].contains(unitIn))) head = i;
+        if (xc >= 0 && nc >= 0 && (names.size() > 2 || namesAmountUnit(names[nc]))) head = i;
         else if (xc < 0 && pc >= 0 && p0c >= 0 && nc >= 0) head = i;
     }
     if (head < 0) return true;
@@ -928,17 +933,19 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
     // pressure divided by P₀, the unit of the other column (or none: P/P₀ still known, the pressures in mmHg not)
     const bool chosenAbsolute = choices.pressure != PressureKind::Unset && choices.pressure != PressureKind::Relative;
     double pUnit = pc >= 0 ? pressureUnit(names[pc]) : 0, p0Unit = p0c >= 0 ? pressureUnit(names[p0c]) : 0;
+    // a pressure and a saturation pressure where only one names its unit: the other has the same unit, whatever
+    // unit was chosen (the choice is for columns that name none)
+    if (pc >= 0 && p0c >= 0) {
+        if (pUnit == 0 && p0Unit > 0) pUnit = p0Unit;
+        else if (p0Unit == 0 && pUnit > 0) p0Unit = pUnit;
+    }
     if (chosenAbsolute) {
         if (pc >= 0 && pUnit == 0) pUnit = sorb::pressureFactor(choices.pressure);
         if (p0c >= 0 && p0Unit == 0) p0Unit = sorb::pressureFactor(choices.pressure);
     }
     const bool fromP0 = xc < 0;   // P/P₀ = pressure ÷ saturation pressure, row by row
     bool ratioOnly = false;       // neither column names a unit: P/P₀ known, the pressures not
-    if (fromP0) {
-        if (pUnit == 0 && p0Unit > 0) pUnit = p0Unit;
-        else if (p0Unit == 0 && pUnit > 0) p0Unit = pUnit;
-        else if (pUnit == 0 && p0Unit == 0) pUnit = p0Unit = 1, ratioOnly = true;
-    }
+    if (fromP0 && pUnit == 0 && p0Unit == 0) pUnit = p0Unit = 1, ratioOnly = true;
     const QString tName = tc >= 0 ? names[tc].toLower() : QString();
     const double tUnit = tName.contains("(min") || tName.contains("[min") ? 1 : tName.contains("(h)") || tName.contains("[h]") ? 60
                        : tName.contains("(s)") || tName.contains("[s]") ? 1 / 60.0 : NAN;

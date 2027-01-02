@@ -249,9 +249,9 @@ bool parse(const QByteArray& data, Sample* s, QString* error, const ReadChoices&
         chosenAbsolute = false;
     } else if (chosenAbsolute) {
         pf = pressureFactor(choices.pressure);
-    } else if (choices.pressure == PressureKind::Relative) {
-        relative = true;
     }
+    // "relative" chosen: for pressures without a unit in a file without saturation pressures (decided below)
+    const bool chosenRelative = choices.pressure == PressureKind::Relative && pu.isEmpty();
     const double molarMass = gas ? gas->molarMass : 0;   // mg/g only for a gas the file names
     double af = 1;   // cm³ STP/g per unit
     if (!au.isEmpty()) {
@@ -319,8 +319,10 @@ bool parse(const QByteArray& data, Sample* s, QString* error, const ReadChoices&
         }
     }
     if (raw.isEmpty()) return fail(error, QStringLiteral("no points. ") + expected);
-    if (!p0Column && haveGlobalP0)   // no P₀ column: the file's one P₀ for every point
-        for (Raw& r : raw) r.p0 = globalP0;
+    if (haveGlobalP0)   // rows of a table without its own P₀ column: the file's one P₀
+        for (Raw& r : raw)
+            if (std::isnan(r.p0)) r.p0 = globalP0;
+    const bool noP0 = std::none_of(raw.begin(), raw.end(), [](const Raw& r) { return !std::isnan(r.p0); });
     const bool anyP0 = std::all_of(raw.begin(), raw.end(), [](const Raw& r) { return !std::isnan(r.p0); });
     if (missingP0) {
         const QString note = QStringLiteral("%1 point(s) have no saturation pressure in the file; the P₀ of the nearest point of the same table is used.").arg(missingP0);
@@ -328,12 +330,22 @@ bool parse(const QByteArray& data, Sample* s, QString* error, const ReadChoices&
         if (q) q->taken << note;
     }
     if (b.more) s->note(QStringLiteral("The file has %1 more data blocks; the first (%2) is read.").arg(b.more).arg(b.name));
+    // a file with saturation pressures: P/P₀ is the pressure divided by them, whatever was chosen
+    if (chosenRelative && noP0) relative = true;
+    else if (chosenRelative) {
+        const QString note = QStringLiteral("The file gives saturation pressures (_adsorp_p0); P/P₀ is the pressure divided by them, not the pressure read as P/P₀.");
+        s->note(note);
+        if (q) q->taken << note;
+    }
     // P/P₀: the pressure divided by P₀, or the pressure itself when it is relative; without P₀ and unit, ask
     bool asRelative = relative;
     if (!relative && !anyP0) {
         const bool small = std::all_of(raw.begin(), raw.end(), [](const Raw& r) { return r.p >= 0 && r.p < 1.2; });
-        if (p0Column)
+        if (p0Column && noP0)
             return fail(error, QStringLiteral("the table has a saturation pressure column (_adsorp_p0), but no value in it, so P/P₀ is not known. ") + expected);
+        if (p0Column)
+            return fail(error, QStringLiteral("a table without a saturation pressure column (_adsorp_p0 or _desorp_p0), and the file has no P₀ of its own (_exptl_p0), "
+                                              "so P/P₀ is not known for its points. ") + expected);
         if (pu.isEmpty() && small) {
             if (q) q->pressure = true, q->likelyPressure = PressureKind::Relative;
             if (chosenAbsolute)

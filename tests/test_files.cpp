@@ -560,6 +560,7 @@ private slots:
         QTest::newRow("mmol/g") << "P/P0,mmol/g,branch" << 22.414 << ",a";
         QTest::newRow("(mmol g^-1)") << "P/P0,n (mmol g^-1),branch" << 22.414 << ",a";
         QTest::newRow("cm3/g STP") << "P/P0,V cm3/g STP,branch" << 1.0 << ",a";
+        QTest::newRow("Quantity cm3/g STP") << "P/P0,Quantity cm3/g STP" << 1.0 << "";   // two columns, a unit without brackets
         QTest::newRow("cm³ g⁻¹") << QStringLiteral("P/P0,Quantity cm³ g⁻¹,branch") << 1.0 << ",a";
     }
     void reviewUnitNamedOnce() {
@@ -707,6 +708,74 @@ private slots:
         b.points[0].n = 9;   // the first value changed, count and last value the same
         QVERIFY(openedKey(a) != openedKey(b));
         QCOMPARE(openedNameKey(a), openedNameKey(b));
+    }
+    // ---------------------------------------------------------------- review 2027-01-02 (agy), synthetic inputs
+    void reviewP0InheritsUnit() {   // (1) only P or only P₀ names a unit: the other has it; a chosen unit does not mix in
+        struct Case {
+            QString head;
+            double fp, fp0, factor;
+        };
+        const Case cases[] = {{"Pressure (kPa),P0,Quantity (cm3/g STP)", 101.325, 101.325, 7.500617}, {"P,P0 (bar),Quantity (cm3/g STP)", 1.01325, 1.01325, 750.0617}};
+        for (const auto& [head, fp, fp0, factor] : cases) {
+            QString t = head + "\n";
+            for (int i = 0; i <= kTop; ++i) t += QStringLiteral("%1,%2,%3\n").arg(kX[i] * fp, 0, 'f', 8).arg(fp0, 0, 'f', 5).arg(quantityAt(i), 0, 'f', 6);
+            const QString f = file("onep.csv", t.toUtf8());
+            for (PressureKind k : {PressureKind::Unset, PressureKind::Bar, PressureKind::KPa}) {
+                ReadChoices c;
+                c.pressure = k;
+                Sample s;
+                QString e;
+                OpenQuestion q;
+                QVERIFY2(readIsotherm(f, &s, &e, c, &q), qPrintable(head + ": " + e));
+                QCOMPARE(int(s.points.size()), kTop + 1);
+                QVERIFY2(std::abs(s.points[3].x - kX[3]) < 1e-6, qPrintable(head + ": " + QString::number(s.points[3].x)));
+                QVERIFY2(std::abs(s.points[3].p0 - fp0 * factor) < 1e-3, qPrintable(head + ": " + QString::number(s.points[3].p0)));
+            }
+        }
+    }
+    void reviewTwoColumnsUnitNamed() {   // (2) "P/P0,Amount mmol g-1": read by name, converted once, with or without a unit chosen
+        QString t = "P/P0,Amount mmol g-1\n";
+        for (int i = 0; i <= kTop; ++i) t += QString::number(kX[i], 'f', 2) + "," + QString::number(quantityAt(i) / 22.414, 'f', 8) + "\n";
+        const QString f = file("twomm.csv", t.toUtf8());
+        for (AmountUnit a : {AmountUnit::Unset, AmountUnit::MmolPerG, AmountUnit::Cm3Stp}) {
+            Sample s;
+            QString e;
+            OpenQuestion q;
+            QVERIFY2(readIsotherm(f, &s, &e, ReadChoices{a, PressureKind::Unset}, &q), qPrintable(e));
+            QVERIFY(!q.amount);
+            QVERIFY2(std::abs(s.points[3].n - quantityAt(3)) < 1e-4, qPrintable(QString::number(s.points[3].n)));
+        }
+    }
+    void reviewAifRelativeKeepsP0() {   // (3) "relative" chosen: a file with saturation pressures still divides by them
+        const QString head = "data_x\n_units_sorbed_amount cm3/g\nloop_\n_adsorp_pressure _adsorp_p0 _adsorp_amount\n";
+        ReadChoices rel;
+        rel.pressure = PressureKind::Relative;
+        Sample s;
+        QString e;
+        OpenQuestion q;
+        QVERIFY2(readIsotherm(file("barp0.aif", (head + "0.10132 1.0132 2\n0.5066 1.0132 3\n").toUtf8()), &s, &e, rel, &q), qPrintable(e));
+        QVERIFY2(std::abs(s.points[0].x - 0.1) < 1e-9 && std::abs(s.points[1].x - 0.5) < 1e-9, qPrintable(QString::number(s.points[0].x)));
+        QVERIFY2(q.taken.join(" ").contains("divided by them"), qPrintable(q.taken.join(" | ")));
+        QVERIFY2(readIsotherm(file("mmp0.aif", (head + "76 760 2\n380 760 3\n").toUtf8()), &s, &e, rel, &q), qPrintable(e));   // not refused
+        QVERIFY(std::abs(s.points[1].x - 0.5) < 1e-9);
+        // no saturation pressure at all: the pressures are P/P₀, as chosen
+        QVERIFY2(readIsotherm(file("relnop0.aif", "data_x\n_units_sorbed_amount cm3/g\nloop_\n_adsorp_pressure _adsorp_amount\n0.1 2\n0.5 3\n"), &s, &e, rel, &q), qPrintable(e));
+        QVERIFY(std::abs(s.points[1].x - 0.5) < 1e-12);
+    }
+    void reviewAifGlobalP0ForLoopWithout() {   // (4) a desorption table without P₀ beside an adsorption table with it: the file's P₀
+        const QString loops = "loop_\n_adsorp_pressure _adsorp_p0 _adsorp_amount\n10 100 2\n50 100 3\n"
+                              "loop_\n_desorp_pressure _desorp_amount\n40 2.9\n20 2.2\n";
+        Sample s;
+        QString e;
+        OpenQuestion q;
+        QVERIFY2(readIsotherm(file("mixp0.aif", ("data_x\n_units_pressure kPa\n_units_sorbed_amount cm3/g\n_exptl_p0 80\n" + loops).toUtf8()), &s, &e, ReadChoices(), &q),
+                 qPrintable(e));
+        QCOMPARE(int(s.points.size()), 4);
+        QVERIFY(std::abs(s.points[1].x - 0.5) < 1e-12);   // the table's own P₀ stays
+        QVERIFY2(s.points[2].desorption && std::abs(s.points[2].x - 0.5) < 1e-12 && std::abs(s.points[3].x - 0.25) < 1e-12, qPrintable(QString::number(s.points[2].x)));
+        // no P₀ of the file's own: refused, and the reason is the table without P₀, not an empty column
+        QVERIFY(!readIsotherm(file("mixnop0.aif", ("data_x\n_units_pressure kPa\n_units_sorbed_amount cm3/g\n" + loops).toUtf8()), &s, &e, ReadChoices(), &q));
+        QVERIFY2(!e.contains("no value in it") && e.contains("_desorp_p0"), qPrintable(e));
     }
     void sampleFileRoundTrip() {   // save, open, save again: the same data, settings and bytes
         Sample s;
