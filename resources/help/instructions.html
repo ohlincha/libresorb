@@ -53,7 +53,13 @@ measurement.</li>
 
 <h3>Older samples</h3>
 <ul>
-<li><b>File ▸ Open sample files (.SMP, .XLS, .xlsx, .json)…</b> opens files from the old software (.SMP), its English report set saved as an Excel file (.XLS or .xlsx, with the results it states compared with ours) or LibreSorb sample files (.json, e.g. from another PC), with every method here. Degas and Analysis then show the sample as it was treated (its degas programme, analysis method and isotherm); <b>Clear</b> (or a click on a station or port) makes room for the next sample; the opened sample and its data stay in Results.</li>
+<li><b>File ▸ Open sample files (.SMP, .XLS, .xlsx, .json, CSV, text, AIF)…</b> opens files from the old software (.SMP), its English report set saved as an Excel file (.XLS or .xlsx, with the results it states compared with ours) or LibreSorb sample files (.json, e.g. from another PC), with every method here. Degas and Analysis then show the sample as it was treated (its degas programme, analysis method and isotherm); <b>Clear</b> (or a click on a station or port) makes room for the next sample; the opened sample and its data stay in Results.</li>
+<li>The same entry opens isotherms as text or CSV (P/P₀ and the quantity adsorbed, with pressure, P₀, time and branch columns
+if named; LibreSorb's own CSV export too) and AIF files (the adsorption information file, with adsorption and desorption
+branches). They become imported samples, marked "Imported" in the list, the report and the CSV export. If the quantity
+adsorbed has no unit, one question for all files opened together asks which unit (cm³/g STP, mmol/g, mol/kg, or mg/g when
+the file names the gas); the likely one is preselected. A first column named "P" without a unit is asked about the same
+way (P/P₀ or a pressure).</li>
 <li><b>Import a folder of sample files…</b> reads a whole archive, with its subfolders.</li>
 <li><b>File ▸ Load example samples</b> gives one isotherm of each type to look around.</li>
 </ul>

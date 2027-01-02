@@ -56,7 +56,7 @@ The window listens from the start; only the window opened first does. Start with
 
 ```
 LibreSorbCLI --remote simulator on                # the instrument menu: Simulator
-LibreSorbCLI --remote open sample.json            # a sample file (.SMP, .XLS, .xlsx, .json)
+LibreSorbCLI --remote open sample.json            # a sample file (.SMP, .XLS, .xlsx, .json, CSV or text, AIF)
 LibreSorbCLI --remote results bet_from 0.05       # a setting of the Results page
 LibreSorbCLI --remote results nldft               # a result tab; values prints its numbers
 LibreSorbCLI --remote report sample.pdf           # export FILE.csv, picture FILE.png the same way
@@ -105,7 +105,7 @@ LibreSorbCLI calc sample.smp --nldft silica-cyl-ads
 LibreSorbCLI import sample.smp --out sample.json
 ```
 
-`calc` reads `.smp`, `.json`, reports as `.XLS` or `.xlsx`, and CSV with P/P₀ and quantity. All commands, also for AI assistants:
+`calc` reads `.smp`, `.json`, reports as `.XLS` or `.xlsx`, CSV with P/P₀ and quantity, and AIF. All commands, also for AI assistants:
 [AGENTS.md](AGENTS.md).
 
 ## Build

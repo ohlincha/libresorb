@@ -2,6 +2,15 @@
 
 Newest first.
 
+## Not released
+
+- File ▸ Open takes isotherms as text or CSV (LibreSorb's own CSV export too) and AIF files (adsorption and desorption
+  branches, their units). They open as imported samples, marked "Imported" in the list, the report and the CSV export.
+- A quantity adsorbed without a unit: the window asks which unit (cm³/g STP, mmol/g, mol/kg; mg/g when the file names
+  the gas), the likely one preselected, one question for all files opened together. A first column "P" without a unit
+  is asked about the same way. The command line and `--remote open` ask nothing: `--amount-unit` and `--pressure-unit`,
+  else cm³/g STP and P/P₀ as before; `notes` in the result says which was taken. `import` reads text and AIF too.
+
 ## 0.9.29 (2 January 2027)
 
 - Usage log: a quote inside a cell (not at its start) is an ordinary character, and an end time that can't be read

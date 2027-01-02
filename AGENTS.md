@@ -19,7 +19,8 @@ LibreSorbCLI calc FILE [--bet LO HI] [--t-curve harkins-jura|halsey|broekhoff-de
                   [--bjh-model halsey|harkins-jura|kjs] [--mass G]
                   [--nldft auto|carbon-slit-eq|carbon-slit-ads|silica-cyl-eq|silica-cyl-ads] [--nldft-branch adsorption|desorption]
                   [--material carbon|silica|oxide|zeolite|mof|clay|iron-oxide|mineral|cellulose|polymer|other]
-LibreSorbCLI import FILE.SMP [--out FILE.json]
+                  [--amount-unit cm3/g|mmol/g|mol/kg|mg/g] [--pressure-unit p/p0|mmHg|kPa|bar]
+LibreSorbCLI import FILE.SMP|FILE.csv|FILE.aif [--out FILE.json] [--amount-unit U] [--pressure-unit U]
 LibreSorbCLI version
 ```
 
@@ -31,8 +32,12 @@ LibreSorbCLI version
   surface-in-the-tube check). A first line that names the columns (separated by tabs, semicolons or commas) is followed: P/P0 and the quantity
   by name, with pressure, saturation pressure, time, branch and `excluded` columns if there (LibreSorb's own CSV export reads back);
   mmol/g is converted, a mass (mg/g) or a unit not known is refused. UTF-8, UTF-16 and Latin-1; any line ends.
+  Also an AIF (adsorption information file: `_adsorp_`/`_desorp_` loops with pressure, p0 and amount, units from `_units_…`).
+  A text or AIF file opens as an imported sample (`imported_from` in the report). Nothing is asked: a quantity without a
+  unit is cm³/g STP unless `--amount-unit` says otherwise, a first column "P" without a unit is P/P₀ unless `--pressure-unit`
+  says otherwise; `notes` says which was taken.
 - A file without an isotherm is an error (`"ok": false`), whatever its kind; `calc` never answers `ok` with 0 points.
-- `import`: an `.smp` file (or an Excel report) as LibreSorb's sample (JSON), printed or written to `--out`.
+- `import`: an `.smp` file (or an Excel report, a text/CSV isotherm, an AIF) as LibreSorb's sample (JSON), printed or written to `--out`.
 
 ## The report
 
@@ -73,6 +78,7 @@ One command at a time: while one is carried out or the program closes, only `sta
 - `ok: false` with `choices`: one of them is the next command. A question of the program stays open in the window:
   `--remote dialog` shows it, `--remote dialog yes` answers it. Never answer a question about runs without asking the operator.
 - `menu` lists all menu entries; `menu settings/appearance/dark` carries one out.
+- `open FILE [--amount-unit U] [--pressure-unit U]`: as File ▸ Open, without its unit question; `notes` says which unit was taken.
 - `export FILE.csv`, `report FILE.pdf`, `picture FILE.png`: an existing file needs `--replace`.
 - What the window refuses is refused here, too: rules 1 and 2 above hold.
 - `simulator on`: the simulator, to try the commands without the instruments.
