@@ -2,7 +2,7 @@
 
 Newest first.
 
-## Not released
+## 0.9.30 (2 January 2027)
 
 - File ▸ Open takes isotherms as text or CSV (LibreSorb's own CSV export too) and AIF files (adsorption and desorption
   branches, their units). They open as imported samples, marked "Imported" in the list, the report and the CSV export.
