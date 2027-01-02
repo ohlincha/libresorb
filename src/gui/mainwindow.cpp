@@ -3079,12 +3079,15 @@ QStringList MainWindow::importFiles(const QStringList& files, bool keepMethods, 
             choices.pressure = kinds[k];
         }
     }
-    auto key = [](const Sample& s) {
-        const double n = s.points.isEmpty() ? 0 : s.points.last().n;
-        return QStringLiteral("%1|%2|%3|%4").arg(s.source.toLower(), s.name).arg(s.points.size()).arg(n, 0, 'g', 10);
-    };
+    // opened before: the same file name, sample name and every point (openedKey); a changed file opens as a new sample, said
+    auto key = [](const Sample& s) { return openedKey(s); };
     QHash<QString, QString> have;   // key -> id
-    for (const Sample& s : m_session->samples(false)) have.insert(key(s), s.id);
+    QSet<QString> names;            // file and sample names opened before
+    for (const Sample& s : m_session->samples(false)) have.insert(key(s), s.id), names.insert(openedNameKey(s));
+    auto changed = [&](const Sample& s, const QString& f) {
+        if (names.contains(openedNameKey(s)))
+            taken << QFileInfo(f).fileName() + ": changed since it was opened before; opened as a new sample (the earlier one is kept).";
+    };
     QStringList bad;
     QString last;
     int ok = 0, same = 0, i = 0;
@@ -3112,10 +3115,11 @@ QStringList MainWindow::importFiles(const QStringList& files, bool keepMethods, 
                 last = have.value(key(probe));
                 continue;
             }
+            changed(probe, f);
             if (m_session->copyInSample(&probe, QFileInfo(f).fileName(), &e)) {
                 ++ok;
                 last = probe.id;
-                have.insert(key(probe), probe.id);
+                have.insert(key(probe), probe.id), names.insert(openedNameKey(probe));
                 if (keepMethods && probe.status == Status::Complete) {
                     if (!probe.degas.stages.isEmpty()) keepUsedMethod("degas", probe.degas.name, probe.degas.toJson());
                     keepUsedMethod("analysis", probe.method.name, probe.method.toJson());
@@ -3135,9 +3139,11 @@ QStringList MainWindow::importFiles(const QStringList& files, bool keepMethods, 
             last = have.value(key(probe));   // opened again: shown as before
             continue;
         }
+        changed(probe, f);
         Sample s;
         OpenQuestion q;
         if (m_session->importSmp(f, &s, &e, choices, &q)) {
+            names.insert(openedNameKey(s));
             for (const QString& t : q.taken) taken << QFileInfo(f).fileName() + ": " + t;
             ++ok;
             last = s.id;

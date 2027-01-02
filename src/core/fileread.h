@@ -3,6 +3,7 @@
 // likely; the window asks one question for all files opened together, the command line and --remote take an option
 // (--amount-unit, --pressure-unit) and say in the result which unit was taken. Never a question without a window.
 #include <QString>
+#include "core/sample.h"
 #include <QStringList>
 #include <QVector>
 
@@ -50,5 +51,11 @@ double pressureFactor(PressureKind p);           // mmHg per unit; 0 for P/P₀
 
 // the likely unit of a quantity adsorbed without one: from the column's name, then from the largest value
 AmountUnit likelyAmountUnit(const QString& heading, double largest);
+
+// What identifies a file opened before: its name, the sample's name and every measured point (a hash of them), so that a
+// changed file is never taken for the one opened before
+QString openedKey(const Sample& s);
+// the same without the points: the file and sample names (a changed file has the same name key and another openedKey)
+QString openedNameKey(const Sample& s);
 
 }  // namespace sorb

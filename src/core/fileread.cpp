@@ -2,6 +2,7 @@
 
 #include "core/tristarreport.h"
 
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QMap>
@@ -151,6 +152,16 @@ AmountUnit likelyAmountUnit(const QString& heading, double largest) {
     if (largest > 60) return AmountUnit::Cm3Stp;
     if (heading.contains(molar)) return AmountUnit::MmolPerG;
     return AmountUnit::Cm3Stp;
+}
+
+QString openedNameKey(const Sample& s) { return s.source.toLower() + QLatin1Char('|') + s.name; }
+
+QString openedKey(const Sample& s) {
+    QCryptographicHash h(QCryptographicHash::Sha1);
+    for (const Point& p : s.points)
+        h.addData(QStringLiteral("%1 %2 %3 %4 %5;").arg(p.x, 0, 'g', 12).arg(p.n, 0, 'g', 12).arg(p.p, 0, 'g', 12).arg(p.p0, 0, 'g', 12)
+                      .arg(p.desorption ? 'd' : 'a').toUtf8());
+    return openedNameKey(s) + QStringLiteral("|%1|").arg(s.points.size()) + QString::fromLatin1(h.result().toHex());
 }
 
 }  // namespace sorb
