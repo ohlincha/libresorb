@@ -263,8 +263,22 @@ QVector<Remote::Named> Remote::controls(QWidget* scope, bool all) const {
     return out;
 }
 
-QJsonObject Remote::put(const QString& what, QWidget* w, const QString& t) const {   // as if typed. Empty: done
-    if (!w->isEnabled()) return no(what + ": not possible now");
+// The text a numeric line edit (one with a validator: the masses) takes for t: t itself, or the number written with a point
+// when only that passes the validator ("2,5e-1" as 0.25). Empty: nothing in it. *why is set when t is refused.
+static QString numericText(const QString& what, const QLineEdit* e, const QString& t, QString* why) {
+    if (t.trimmed().isEmpty()) return QString();   // cleared ("not weighed")
+    double v = 0;
+    if (!clinum::parseNumber(t, &v)) return *why = clinum::unreadable(what, t), QString();
+    for (QString x : {t.trimmed(), clinum::exact(v)}) {
+        int at = 0;
+        if (e->validator()->validate(x, at) == QValidator::Acceptable) return x;
+    }
+    *why = u("%1: \"%2\" is not possible here").arg(what, t);
+    return QString();
+}
+
+// Whether t is a value w can take (numbers, on/off), without setting anything: checked before a command does anything.
+QJsonObject Remote::check(const QString& what, QWidget* w, const QString& t) const {
     double v = 0;
     bool ambiguous = false;   // numbers as on the command line: "2,5" is 2.5, "2,500" is refused as ambiguous
     const bool good = clinum::parseNumber(t, &v, &ambiguous);
@@ -272,12 +286,38 @@ QJsonObject Remote::put(const QString& what, QWidget* w, const QString& t) const
     if (ambiguous && numeric) return no(clinum::unreadable(what, t));
     if (auto* d = qobject_cast<QDoubleSpinBox*>(w)) {
         if (!good || v < d->minimum() || v > d->maximum()) return no(u("%1: a number from %2 to %3%4").arg(what).arg(d->minimum()).arg(d->maximum()).arg(d->suffix()));
-        d->setValue(v), emit d->editingFinished();
     } else if (auto* s = qobject_cast<QSpinBox*>(w)) {
         if (!good || v != std::floor(v) || v < s->minimum() || v > s->maximum()) return no(u("%1: a whole number from %2 to %3%4").arg(what).arg(s->minimum()).arg(s->maximum()).arg(s->suffix()));
+    } else if (qobject_cast<QCheckBox*>(w)) {
+        if (t != "on" && t != "off") return no(what + ": on or off", {"on", "off"});
+    } else if (auto* e = qobject_cast<QLineEdit*>(w); e && e->validator() && !e->isReadOnly()) {
+        QString why;
+        numericText(what, e, t, &why);
+        if (!why.isEmpty()) return no(why);
+    }
+    return {};
+}
+
+// A cell of a table: a number in a cell that holds a number (the degas stages) is read as on the command line.
+static QJsonObject cellCheck(const QString& what, const QTableWidget* t, int r, int c, const QString& v) {
+    double x = 0;
+    const QTableWidgetItem* it = t->item(r, c);
+    if (v == "select" || !it || !(it->flags() & Qt::ItemIsEditable) || t->editTriggers() == QAbstractItemView::NoEditTriggers) return {};
+    if (!clinum::parseNumber(it->text(), &x)) return {};
+    QString why;
+    return clinum::number(what, v, &x, &why) ? QJsonObject() : no(why);
+}
+
+QJsonObject Remote::put(const QString& what, QWidget* w, const QString& t) const {   // as if typed. Empty: done
+    if (!w->isEnabled()) return no(what + ": not possible now");
+    if (const QJsonObject e = check(what, w, t); !e.isEmpty()) return e;
+    double v = 0;
+    clinum::parseNumber(t, &v);
+    if (auto* d = qobject_cast<QDoubleSpinBox*>(w)) {
+        d->setValue(v), emit d->editingFinished();
+    } else if (auto* s = qobject_cast<QSpinBox*>(w)) {
         s->setValue(int(v)), emit s->editingFinished();
     } else if (auto* c = qobject_cast<QCheckBox*>(w)) {
-        if (t != "on" && t != "off") return no(what + ": on or off", {"on", "off"});
         if (c->isChecked() != (t == "on")) c->click();
     } else if (auto* b = qobject_cast<QComboBox*>(w)) {
         const int k = find(texts(b), t);
@@ -286,7 +326,9 @@ QJsonObject Remote::put(const QString& what, QWidget* w, const QString& t) const
         else b->setCurrentIndex(k), emit b->activated(k);
     } else if (auto* e = qobject_cast<QLineEdit*>(w)) {
         if (e->isReadOnly()) return no(what + ": read only");
-        e->setText(t), emit e->textEdited(t), emit e->editingFinished();
+        QString why;
+        const QString x = e->validator() ? numericText(what, e, t, &why) : t;
+        e->setText(x), emit e->textEdited(x), emit e->editingFinished();
     } else if (auto* l = qobject_cast<QListWidget*>(w)) {
         const int k = find(texts(l), t);
         if (k < 0) return no(what + ": one line of the list (its beginning, if only one begins so)", texts(l));
@@ -305,6 +347,35 @@ QJsonObject Remote::list(QWidget* scope) const {
         } else if (!qobject_cast<XYPlot*>(x.w)) set[x.name] = value(x.w);
     }
     return {{"settings", set}, {"buttons", buttons}};
+}
+
+// ROW COLUMN of a table (counted from 1) as indexes.
+QJsonObject Remote::cell(const QString& name, const QTableWidget* t, const QStringList& a, int* r, int* c) const {
+    QString why;
+    if (a.size() < 3 || !clinum::integer(name, a[0], r, &why, 1, t->rowCount()) || !clinum::integer(name, a[1], c, &why, 1, t->columnCount()))
+        return no(u("%1 ROW COLUMN VALUE: row 1 to %2, column 1 to %3").arg(name).arg(t->rowCount()).arg(t->columnCount()));
+    --*r, --*c;
+    return {};
+}
+
+// NAME VALUE (or TABLE ROW COLUMN VALUE) in scope: the value checked, before anything is done (a page shown, a value set).
+// A name not found, or a control that is not set by a number or on/off, is left to use().
+QJsonObject Remote::valueCheck(QWidget* scope, const QStringList& a) const {
+    if (a.size() < 2) return {};
+    QStringList names;
+    const auto all = controls(scope);
+    for (const Named& x : all) names << x.name;
+    const int k = find(names, a[0]);
+    if (k < 0) return {};
+    QWidget* w = all[k].w;
+    if (qobject_cast<QAbstractButton*>(w) && !qobject_cast<QCheckBox*>(w)) return {};
+    if (auto* t = qobject_cast<QTableWidget*>(w)) {
+        int r = 0, c = 0;
+        if (const QJsonObject e = cell(names[k], t, a.mid(1), &r, &c); !e.isEmpty()) return e;
+        if (t->cellWidget(r, c)) return check(names[k], t->cellWidget(r, c), QStringList(a.mid(3)).join(' '));
+        return cellCheck(names[k], t, r, c, QStringList(a.mid(3)).join(' '));
+    }
+    return check(names[k], w, QStringList(a.mid(1)).join(' '));
 }
 
 // COMMAND: all settings and buttons of a page or dialog. COMMAND NAME VALUE: sets. COMMAND BUTTON: presses it.
@@ -333,18 +404,19 @@ QJsonObject Remote::use(const QString& command, QWidget* scope, QStringList a) {
         });
     }
     if (a.isEmpty()) return ok({{name, value(w)}, {"choices", QJsonArray::fromStringList(texts(w))}});
+    if (const QJsonObject e = valueCheck(scope, QStringList(n) + a); !e.isEmpty()) return e;
     const QPointer<QWidget> where = scope;
     return act([this, w, where, name, a] {
         if (!w || !where) return no(name + ": gone");
         if (auto* t = qobject_cast<QTableWidget*>(w.data())) {
-            const int r = a.value(0).toInt() - 1, c = a.value(1).toInt() - 1;
-            if (a.size() < 3 || r < 0 || c < 0 || r >= t->rowCount() || c >= t->columnCount())
-                return no(u("%1 ROW COLUMN VALUE: row 1 to %2, column 1 to %3").arg(name).arg(t->rowCount()).arg(t->columnCount()));
+            int r = 0, c = 0;
+            if (const QJsonObject e = cell(name, t, a, &r, &c); !e.isEmpty()) return e;
             t->setCurrentCell(r, c);
             const QString v = QStringList(a.mid(2)).join(' ');
             if (QWidget* in = t->cellWidget(r, c)) { if (const auto e = put(name, in, v); !e.isEmpty()) return e; }
             else if (v == "select") emit t->cellClicked(r, c);
             else if (!t->item(r, c) || !(t->item(r, c)->flags() & Qt::ItemIsEditable) || t->editTriggers() == QAbstractItemView::NoEditTriggers) return no(name + ": this cell is shown only; \"select\" selects its row", {"select"});
+            else if (const QJsonObject e = cellCheck(name, t, r, c, v); !e.isEmpty()) return e;
             else t->item(r, c)->setText(v);
         } else if (const auto e = put(name, w, a.join(' ')); !e.isEmpty()) return e;
         return where ? ok(list(where)) : ok(state());
@@ -475,10 +547,15 @@ Remote::Remote(MainWindow* w) : QObject(w), m_w(w) {
     static const char* const args[] = {"[station N | NAME VALUE | BUTTON | stages ROW COLUMN VALUE]", "[port N | NAME VALUE | BUTTON]", "[NAME VALUE | BUTTON | compare NAME NAME ...]"};
     static const char* const examples[] = {"degas station 2", "analysis port 1", "results bet_from 0.05"};
     for (int i = 0; i < 3; ++i) add(names[i], args[i], pageHelp[i], examples[i], [this, i](const QStringList& a) {
+        // every value checked before the page is shown (showing another page and coming back fills the form anew: entries lost)
+        int n = 0;
+        const bool choose = i < 2 && a.value(0) == (i ? "port" : "station");
+        if (choose) {
+            QString why;
+            if (!clinum::integer(a[0], a.value(1), &n, &why, 1, i ? 3 : 6)) return no(why);
+        } else if (const QJsonObject e = valueCheck(m_w->m_views->widget(i), a); !e.isEmpty()) return e;
         if (m_w->m_views->currentIndex() != i) m_w->showView(i);   // (showing it again would fill its form anew: entries lost)
-        if (i < 2 && a.value(0) == (i ? "port" : "station")) {
-            const int n = a.value(1).toInt(), most = i ? 3 : 6;
-            if (n < 1 || n > most) return no(u("%1: 1 to %2").arg(a[0]).arg(most));
+        if (choose) {
             return act([this, i, n] { i ? m_w->selectPort(n - 1) : m_w->selectStation(n - 1); return QJsonObject(); });
         }
         if (i == 2 && a.value(0) == "compare") {

@@ -19,6 +19,7 @@
 #include <QMessageBox>
 #include <QLabel>
 #include <QListWidget>
+#include <QTableWidget>
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -687,6 +688,48 @@ private slots:
             QVERIFY2(r["error"].toString().contains("TAB") && r["error"].toString().contains(bad), qPrintable(bad + ": " + QJsonDocument(r).toJson()));
         }
         w->m_session->clearUser();
+    }
+    // numbers through the remote: checked before anything is done; a decimal comma in a stage is saved as the number
+    void remoteNumbersCheckedFirst() {
+        std::unique_ptr<MainWindow> w(window(ini(), m_dir.filePath("numbers-data")));
+        w->showView(0);
+        settleDown();
+        // a mass that is not a number (NaN, inf, a word) is refused; the mass typed before stays
+        w->m_dgMass->setText("0.25");
+        for (const QString& bad : {"NaN", "inf", "abc", "1234.5"}) {
+            const QJsonObject r = command(*w, {"degas", "mass_g", bad});
+            QVERIFY2(!r["ok"].toBool() && r["error"].toString().contains(bad), qPrintable(bad + ": " + QJsonDocument(r).toJson()));
+            settleDown();
+            QCOMPARE(w->m_dgMass->text(), QString("0.25"));
+        }
+        QVERIFY(command(*w, {"degas", "mass_g", "0,5"}).isEmpty());
+        settleDown();
+        QCOMPARE(w->m_dgMass->text(), QString("0.5"));
+        // a stage with a decimal comma is read as the number (it was saved as 0); one that is not a number is refused
+        QVERIFY(command(*w, {"degas", "stages", "1", "3", "2,5"}).isEmpty());
+        settleDown();
+        QVector<sorb::DegasStage> st;
+        QVERIFY(w->stagesRead(&st));
+        QCOMPARE(st.value(0).soak, 2.5);
+        const QJsonObject nan = command(*w, {"degas", "stages", "1", "3", "nan"});
+        QVERIFY2(nan["error"].toString().contains("not a number"), qPrintable(QJsonDocument(nan).toJson()));
+        QVERIFY(command(*w, {"degas", "stages", "1", "3", "1,500"})["error"].toString().contains("ambiguous"));
+        settleDown();
+        QCOMPARE(w->m_dgStages->item(0, 2)->text(), QString("2,5"));
+        // a port refused: the page stays, the entries of the Degas form are kept
+        w->m_dgName->setText("Alumina");
+        const QJsonObject port = command(*w, {"analysis", "port", "2,500"});
+        QVERIFY2(port["error"].toString().contains("port: \"2,500\" is ambiguous"), qPrintable(QJsonDocument(port).toJson()));
+        QVERIFY(command(*w, {"analysis", "port", "7"})["error"].toString().contains("port"));
+        QVERIFY(!command(*w, {"degas", "station", "abc"})["ok"].toBool());
+        settleDown();
+        QCOMPARE(w->m_views->currentIndex(), 0);
+        QCOMPARE(w->m_dgName->text(), QString("Alumina"));
+        QCOMPARE(w->m_dgMass->text(), QString("0.5"));
+        QVERIFY(command(*w, {"analysis", "port", "2,0"}).isEmpty());   // a whole number
+        settleDown();
+        QCOMPARE(w->m_views->currentIndex(), 1);
+        QCOMPARE(command(*w, {"state"})["analysis_port_selected"].toInt(), 2);
     }
     // compare NAME NAME: the lines are checked when it is carried out, each of them (the list may have become shorter)
     void remoteCompareAfterTheListShrank() {

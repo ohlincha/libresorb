@@ -1,4 +1,5 @@
 #include "gui/mainwindow.h"
+#include "core/clinumber.h"
 #include "qtcompat.h"
 
 #include "core/compare.h"
@@ -676,15 +677,13 @@ QWidget* MainWindow::buildDegas() {
         if (m_dgStages->rowCount() > 1) m_dgStages->removeRow(m_dgStages->rowCount() - 1);
     });
     connect(save, &QPushButton::clicked, this, [this] {
+        DegasMethod m;
+        m.stages.clear();
+        if (!stagesRead(&m.stages)) return;   // before the name is asked: a stage that is not a number is never saved as 0
         bool ok = false;
         const QString name = QInputDialog::getText(this, "Save degas method", "Name", QLineEdit::Normal, m_dgMethod->currentText(), &ok).trimmed();
         if (!ok || name.isEmpty()) return;
-        DegasMethod m;
         m.name = name;
-        m.stages.clear();
-        for (int r = 0; r < m_dgStages->rowCount(); ++r)
-            m.stages.append({m_dgStages->item(r, 0)->text().toDouble(), m_dgStages->item(r, 1)->text().toDouble(),
-                             m_dgStages->item(r, 2)->text().toDouble()});
         QString e;
         if (!saveJson(m_session->methodsDir() + "/degas/" + methodFileName(name), m.toJson(), &e)) QMessageBox::warning(this, "Degas method", e);
         loadDegasMethods();
@@ -2838,6 +2837,20 @@ void MainWindow::refreshResult() {
 
 // ---------------------------------------------------------------- actions
 
+// The stages in the table, numbers read as on the command line ("2,5" is 2.5); false (and said) when one is not a number.
+bool MainWindow::stagesRead(QVector<DegasStage>* out) {
+    for (int r = 0; r < m_dgStages->rowCount(); ++r) {
+        double v[3] = {0, 0, 0};
+        for (int c = 0; c < 3; ++c)
+            if (!m_dgStages->item(r, c) || !clinum::parseNumber(m_dgStages->item(r, c)->text(), &v[c])) {
+                QMessageBox::warning(this, "Degas", QStringLiteral("Stage %1: enter numbers.").arg(r + 1));
+                return false;
+            }
+        *out << DegasStage{v[0], v[1], v[2]};
+    }
+    return true;
+}
+
 void MainWindow::startDegas() {
     Sample s;
     const QString id = m_dgSample->currentData().toString();
@@ -2847,16 +2860,7 @@ void MainWindow::startDegas() {
     s.massBefore = massValue(m_dgMass);
     const DegasMethod chosen = DegasMethod::fromJson(m_dgMethod->currentData().toJsonObject());
     s.degas.stages.clear();
-    for (int r = 0; r < m_dgStages->rowCount(); ++r) {
-        bool a = false, b = false, c = false;
-        const DegasStage g{m_dgStages->item(r, 0)->text().toDouble(&a), m_dgStages->item(r, 1)->text().toDouble(&b),
-                           m_dgStages->item(r, 2)->text().toDouble(&c)};
-        if (!a || !b || !c) {
-            QMessageBox::warning(this, "Degas", QStringLiteral("Stage %1: enter numbers.").arg(r + 1));
-            return;
-        }
-        s.degas.stages << g;
-    }
+    if (!stagesRead(&s.degas.stages)) return;
     s.degas.name = sameMethod(QJsonObject{{"stages", s.degas.toJson()["stages"]}}, QJsonObject{{"stages", chosen.toJson()["stages"]}})
                        ? chosen.name
                        : s.degas.summary();

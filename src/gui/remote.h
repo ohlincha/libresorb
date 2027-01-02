@@ -27,6 +27,7 @@ class TestWindow;
 class QAction;
 class QLocalServer;
 class QLocalSocket;
+class QTableWidget;
 class QWidget;
 
 class Remote : public QObject {
@@ -74,6 +75,9 @@ private:
     QVector<QPair<QString, QAction*>> entries() const;
     QJsonObject use(const QString& command, QWidget* scope, QStringList a);
     QJsonObject put(const QString& what, QWidget* w, const QString& t) const;
+    QJsonObject check(const QString& what, QWidget* w, const QString& t) const;
+    QJsonObject valueCheck(QWidget* scope, const QStringList& a) const;
+    QJsonObject cell(const QString& name, const QTableWidget* t, const QStringList& a, int* r, int* c) const;
     QJsonObject list(QWidget* scope) const;
     QJsonObject state() const;
     QJsonObject question(QWidget* d) const;

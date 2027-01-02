@@ -125,6 +125,7 @@ private:
     int runsInProgress() const;
     bool confirmEndRuns(const QString& what);
     void startDegas();
+    bool stagesRead(QVector<sorb::DegasStage>* out);
     void startAnalysis();
     void stationGas(bool open);
     void loadDegasMethods();
