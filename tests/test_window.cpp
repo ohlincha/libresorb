@@ -1105,6 +1105,26 @@ private slots:
         said = w->openSampleFiles({two[0]}, mmol);
         QCOMPARE(int(w->session()->samples(false).size()), 4);
         QVERIFY2(said.join(" ").contains("first.csv: changed since it was opened before"), qPrintable(said.join(" | ")));
+        {   // changed again, and the sample cannot be written: not opened, and not said to be opened as a new sample
+            QFile f(two[0]);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QByteArray kept = f.readAll();
+            f.close();
+            QByteArray t = kept;
+            t.replace("0.05,0.123456", "0.05,0.234567");
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(t);
+            f.close();
+            const QString dir = samplesDir(w->session()->dataRoot(), w->session()->userSlug());
+            const QFileDevice::Permissions perm = QFile::permissions(dir);
+            QVERIFY(QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+            said = w->openSampleFiles({two[0]}, mmol);
+            QFile::setPermissions(dir, perm);
+            QCOMPARE(int(w->session()->samples(false).size()), 4);
+            QVERIFY2(said.join(" ").contains("not opened: first.csv") && !said.join(" ").contains("changed since"), qPrintable(said.join(" | ")));
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(kept);
+        }
         // --remote: no question; the option, else cm³/g STP, said in notes
         qputenv("LIBRESORB_REMOTE", m_dir.filePath("remote-text").toLocal8Bit());
         QString why;

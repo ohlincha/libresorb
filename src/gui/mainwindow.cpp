@@ -3084,9 +3084,9 @@ QStringList MainWindow::importFiles(const QStringList& files, bool keepMethods, 
     QHash<QString, QString> have;   // key -> id
     QSet<QString> names;            // file and sample names opened before
     for (const Sample& s : m_session->samples(false)) have.insert(key(s), s.id), names.insert(openedNameKey(s));
-    auto changed = [&](const Sample& s, const QString& f) {
-        if (names.contains(openedNameKey(s)))
-            taken << QFileInfo(f).fileName() + ": changed since it was opened before; opened as a new sample (the earlier one is kept).";
+    auto changed = [&](const Sample& s) { return names.contains(openedNameKey(s)); };   // said only once it is opened
+    auto sayChanged = [&](bool was, const QString& f) {
+        if (was) taken << QFileInfo(f).fileName() + ": changed since it was opened before; opened as a new sample (the earlier one is kept).";
     };
     QStringList bad;
     QString last;
@@ -3115,8 +3115,9 @@ QStringList MainWindow::importFiles(const QStringList& files, bool keepMethods, 
                 last = have.value(key(probe));
                 continue;
             }
-            changed(probe, f);
+            const bool wasChanged = changed(probe);
             if (m_session->copyInSample(&probe, QFileInfo(f).fileName(), &e)) {
+                sayChanged(wasChanged, f);
                 ++ok;
                 last = probe.id;
                 have.insert(key(probe), probe.id), names.insert(openedNameKey(probe));
@@ -3139,10 +3140,11 @@ QStringList MainWindow::importFiles(const QStringList& files, bool keepMethods, 
             last = have.value(key(probe));   // opened again: shown as before
             continue;
         }
-        changed(probe, f);
+        const bool wasChanged = changed(probe);
         Sample s;
         OpenQuestion q;
         if (m_session->importSmp(f, &s, &e, choices, &q)) {
+            sayChanged(wasChanged, f);
             names.insert(openedNameKey(s));
             for (const QString& t : q.taken) taken << QFileInfo(f).fileName() + ": " + t;
             ++ok;
