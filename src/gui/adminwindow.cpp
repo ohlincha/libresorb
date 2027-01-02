@@ -371,7 +371,13 @@ void AdminWindow::exportCsv() {
     const QString f = QFileDialog::getSaveFileName(this, "Export the usage log", QDir::homePath() + "/usage.csv", "CSV (*.csv)");
     if (f.isEmpty()) return;
     QFile out(f);
-    const QByteArray b = usage::toCsv(usage::read(m_session->dataRoot()));
+    bool stillReadable = true;
+    const QVector<UsageRow> now = usage::read(m_session->dataRoot(), &stillReadable);   // read again: it may have changed while the dialog was open
+    if (!stillReadable) {
+        QMessageBox::warning(this, "Export CSV", usage::unreadableText(m_session->dataRoot()));
+        return;
+    }
+    const QByteArray b = usage::toCsv(now);
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(b) != b.size())
         QMessageBox::warning(this, "Export CSV", "Can't write " + f);
 }
