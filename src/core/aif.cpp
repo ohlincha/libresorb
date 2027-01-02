@@ -127,16 +127,22 @@ struct Gas {
     const char* name;
     double molarMass;   // g/mol
     double csa;         // nm², 0: nitrogen's kept
+    double liquid;      // g/cm³ of the liquid adsorbate for pore volumes; 0: nitrogen's kept; NaN: none (no pore volumes)
     QStringList words;
 };
 // molar masses: IUPAC standard atomic weights; cross-sections: N₂ 0.162 nm² (the program's value), Ar 0.142 nm² and
-// Kr 0.202 nm² (ISO 9277, as listed in report.cpp)
+// Kr 0.202 nm² (ISO 9277, as listed in report.cpp).
+// Liquid densities for pore volumes (Gurvich: the adsorbate in the pores as the bulk liquid at the bath temperature):
+// argon at its normal boiling point (87.3 K), 1.395 g/cm³ (34.93 mol/L; saturated liquid, NIST Chemistry WebBook, Thermophysical
+// Properties of Fluid Systems, from the equation of state of Tegeler, Span and Wagner, J. Phys. Chem. Ref. Data 28 (1999) 779).
+// Krypton is measured at 77 K, below its triple point (115.8 K): there is no liquid at that temperature and no generally agreed
+// density of the adsorbate (supercooled liquid or solid values are in use), so no pore volume is given for krypton.
 const Gas* gasFor(const QString& n) {
     static const QVector<Gas> gases{
-        {"N2", "Nitrogen", 28.014, 0, {"nitrogen", "n2"}},       {"Ar", "Argon", 39.948, 0.142, {"argon", "ar"}},
-        {"Kr", "Krypton", 83.798, 0.202, {"krypton", "kr"}},      {"CO2", "Carbon dioxide", 44.009, 0, {"carbon dioxide", "co2"}},
-        {"O2", "Oxygen", 31.998, 0, {"oxygen", "o2"}},            {"CH4", "Methane", 16.043, 0, {"methane", "ch4"}},
-        {"H2", "Hydrogen", 2.016, 0, {"hydrogen", "h2"}},         {"H2O", "Water", 18.015, 0, {"water", "h2o"}}};
+        {"N2", "Nitrogen", 28.014, 0, 0, {"nitrogen", "n2"}},            {"Ar", "Argon", 39.948, 0.142, 1.395, {"argon", "ar"}},
+        {"Kr", "Krypton", 83.798, 0.202, NAN, {"krypton", "kr"}},        {"CO2", "Carbon dioxide", 44.009, 0, 0, {"carbon dioxide", "co2"}},
+        {"O2", "Oxygen", 31.998, 0, 0, {"oxygen", "o2"}},                {"CH4", "Methane", 16.043, 0, 0, {"methane", "ch4"}},
+        {"H2", "Hydrogen", 2.016, 0, 0, {"hydrogen", "h2"}},             {"H2O", "Water", 18.015, 0, 0, {"water", "h2o"}}};
     const QString l = n.trimmed().toLower();
     for (const Gas& g : gases)
         if (g.words.contains(l)) return &g;
@@ -162,11 +168,24 @@ bool parse(const QByteArray& data, Sample* s, QString* error, const ReadChoices&
         m.gas.name = gas->name;
         m.gas.formula = gas->formula;
         if (gas->csa > 0) m.gas.csa = gas->csa;
-        s->note(QStringLiteral("Adsorptive %1: cross-section %2 nm²; the liquid density of N₂ is used for pore volumes.")
-                    .arg(gas->name).arg(m.gas.csa, 0, 'f', 3));
+        QString liquid;
+        if (std::isnan(gas->liquid)) {   // 0: no pore volumes (report.cpp)
+            m.gas.density = 0;
+            liquid = QStringLiteral("no pore volumes: at 77 K krypton is below its triple point, and there is no agreed density of the adsorbate");
+        } else if (gas->liquid > 0) {
+            m.gas.density = gas->molarMass / (gas->liquid * 22414.0);   // cm³ liquid per cm³ STP
+            liquid = QStringLiteral("pore volumes with the liquid density of %1, %2 g/cm³").arg(QString::fromLatin1(gas->name).toLower()).arg(gas->liquid, 0, 'f', 3);
+        } else {
+            liquid = QStringLiteral("the liquid density of N₂ is used for pore volumes");
+        }
+        const QString note = QStringLiteral("Adsorptive %1: cross-section %2 nm²; %3.").arg(gas->name).arg(m.gas.csa, 0, 'f', 3).arg(liquid);
+        s->note(note);
+        if (q) q->taken << note;
     } else if (!gas && !gasName.isEmpty()) {
         m.gas.name = m.gas.formula = gasName.left(40);
-        s->note(QStringLiteral("Adsorptive %1: not known to LibreSorb; the constants of N₂ are used.").arg(gasName.left(40)));
+        const QString note = QStringLiteral("Adsorptive %1: not known to LibreSorb; the constants of N₂ are used.").arg(gasName.left(40));
+        s->note(note);
+        if (q) q->taken << note;
     }
     if (const QString t = b.value({"_exptl_temperature"}); !t.isEmpty()) {
         bool ok = false;
@@ -208,14 +227,30 @@ bool parse(const QByteArray& data, Sample* s, QString* error, const ReadChoices&
         if (!t.isValid()) t = QDateTime(QDate::fromString(d.left(10), Qt::ISODate), QTime(0, 0));
         if (t.isValid()) s->start = s->end = t;
     }
-    // units of the points
+    // units of the points; an explicit pressure unit (--pressure-unit, the window's answer) applies to the pressures and P₀
     const QString pu = b.value({"_units_pressure"}), au = b.value({"_units_sorbed_amount", "_units_loading"});
     const QString pl = pu.toLower();
-    const bool relative = pl.contains("relative") || pl.contains("p/p0") || pl.contains(QStringLiteral("p/p₀"));
+    bool relative = pl.contains("relative") || pl.contains("p/p0") || pl.contains(QStringLiteral("p/p₀"));
     double pf = 0;   // mmHg per unit; 0: not named
     if (!pu.isEmpty() && !relative) {
         pf = QString(pl).remove(QLatin1Char(0x20)) == QLatin1String("mpa") ? 7500.617 : textunits::pressure("(" + pu + ")");
         if (!(pf > 0)) return fail(error, QStringLiteral("the pressure unit \"%1\" is not known. Expected is Pa, kPa, MPa, bar, mbar, mmHg, Torr, atm, psi or relative.").arg(pu.left(20)));
+    }
+    // a unit chosen (--pressure-unit, the window's answer) is for pressures the file gives without one; a unit the file
+    // names stays, and the result says so
+    bool chosenAbsolute = choices.pressure != PressureKind::Unset && choices.pressure != PressureKind::Relative;
+    if (choices.pressure != PressureKind::Unset && !pu.isEmpty()) {
+        const bool same = relative ? choices.pressure == PressureKind::Relative : chosenAbsolute && std::abs(pressureFactor(choices.pressure) / pf - 1) < 1e-6;
+        if (!same) {
+            const QString note = QStringLiteral("The file gives the pressures in %1 (_units_pressure); read so, not as %2.").arg(pu.left(20), pressureKindName(choices.pressure));
+            s->note(note);
+            if (q) q->taken << note;
+        }
+        chosenAbsolute = false;
+    } else if (chosenAbsolute) {
+        pf = pressureFactor(choices.pressure);
+    } else if (choices.pressure == PressureKind::Relative) {
+        relative = true;
     }
     const double molarMass = gas ? gas->molarMass : 0;   // mg/g only for a gas the file names
     double af = 1;   // cm³ STP/g per unit
@@ -232,22 +267,30 @@ bool parse(const QByteArray& data, Sample* s, QString* error, const ReadChoices&
         if (!(af > 0)) return fail(error, QStringLiteral("the unit of the quantity adsorbed \"%1\" is not known. Expected is cm³/g STP, mmol/g, mol/kg or mg/g.").arg(au.left(20)));
         if (af != 1) s->note(QStringLiteral("The quantity adsorbed in the file is in %1; converted to cm³/g STP (22.414 cm³ STP per mmol).").arg(au.left(20)));
     }
-    // the points: adsorption, then desorption
+    // the points: adsorption, then desorption. A loop is an adsorption or desorption table by its tags (any of them, not only
+    // the first); the columns are found by name.
     struct Raw {
         double p, p0, n;
         bool des;
     };
     QVector<Raw> raw;
-    bool anyP0 = true;
+    int missingP0 = 0;   // rows without P₀ ("?" or ".") in a table that has P₀ for other rows
+    bool p0Column = false;
+    const QString globalP0Text = b.value({"_exptl_p0", "_adsorp_p0", "_exptl_saturation_pressure"});
+    bool okGlobal = false;
+    const double globalP0 = globalP0Text.isEmpty() ? NAN : number(globalP0Text, &okGlobal);
+    const bool haveGlobalP0 = okGlobal && globalP0 > 0;
     for (bool des : {false, true}) {
         const QString pre = des ? QStringLiteral("_desorp_") : QStringLiteral("_adsorp_");
         for (const Loop& lp : b.loops) {
-            if (!lp.tags[0].startsWith(pre)) continue;
+            if (!std::any_of(lp.tags.begin(), lp.tags.end(), [&](const QString& t) { return t.startsWith(pre); })) continue;
             const int pc = int(lp.tags.indexOf(pre + "pressure")), p0c = int(lp.tags.indexOf(pre + "p0"));
             int nc = int(lp.tags.indexOf(pre + "amount"));
             if (nc < 0) nc = int(lp.tags.indexOf(pre + "amount_excess"));
             if (nc < 0) nc = int(lp.tags.indexOf(pre + "amount_absolute"));
             if (pc < 0 || nc < 0) return fail(error, QStringLiteral("the table of %1 has no %2pressure or %2amount. ").arg(lp.tags[0], pre) + expected);
+            p0Column = p0Column || p0c >= 0;
+            const int first = int(raw.size());
             for (int r = 0; r < lp.rows(); ++r) {
                 bool okP = false, okN = false, okP0 = false;
                 const double p = number(lp.at(r, pc), &okP), n = number(lp.at(r, nc), &okN);
@@ -255,20 +298,45 @@ bool parse(const QByteArray& data, Sample* s, QString* error, const ReadChoices&
                 if (!okP || !okN || !std::isfinite(n))
                     return fail(error, QStringLiteral("row %1 of the %2 table (\"%3\", \"%4\") is not a pressure and a quantity. ")
                                            .arg(r + 1).arg(des ? "desorption" : "adsorption", lp.at(r, pc).left(20), lp.at(r, nc).left(20)) + expected);
-                if (!(okP0 && p0 > 0)) anyP0 = false;
+                if (p0c >= 0 && !(okP0 && p0 > 0)) {
+                    const QString v = lp.at(r, p0c).trimmed();
+                    if (v != "?" && v != ".")
+                        return fail(error, QStringLiteral("row %1 of the %2 table: the saturation pressure \"%3\" is not a pressure. ")
+                                               .arg(r + 1).arg(des ? "desorption" : "adsorption", v.left(20)) + expected);
+                }
                 raw << Raw{p, okP0 && p0 > 0 ? p0 : NAN, n, des};
+            }
+            // a row without P₀ in a table with P₀: the P₀ of the nearest row before it (else after it) in the same table,
+            // else the file's own P₀ item
+            for (int r = first; r < raw.size(); ++r) {
+                if (!std::isnan(raw[r].p0) || p0c < 0) continue;
+                double near = NAN;
+                for (int k = r - 1; k >= first && std::isnan(near); --k) near = raw[k].p0;
+                for (int k = r + 1; k < raw.size() && std::isnan(near); ++k) near = raw[k].p0;
+                if (std::isnan(near) && haveGlobalP0) near = globalP0;
+                if (!std::isnan(near)) raw[r].p0 = near, ++missingP0;
             }
         }
     }
     if (raw.isEmpty()) return fail(error, QStringLiteral("no points. ") + expected);
+    if (!p0Column && haveGlobalP0)   // no P₀ column: the file's one P₀ for every point
+        for (Raw& r : raw) r.p0 = globalP0;
+    const bool anyP0 = std::all_of(raw.begin(), raw.end(), [](const Raw& r) { return !std::isnan(r.p0); });
+    if (missingP0) {
+        const QString note = QStringLiteral("%1 point(s) have no saturation pressure in the file; the P₀ of the nearest point of the same table is used.").arg(missingP0);
+        s->note(note);
+        if (q) q->taken << note;
+    }
     if (b.more) s->note(QStringLiteral("The file has %1 more data blocks; the first (%2) is read.").arg(b.more).arg(b.name));
     // P/P₀: the pressure divided by P₀, or the pressure itself when it is relative; without P₀ and unit, ask
     bool asRelative = relative;
     if (!relative && !anyP0) {
         const bool small = std::all_of(raw.begin(), raw.end(), [](const Raw& r) { return r.p >= 0 && r.p < 1.2; });
+        if (p0Column)
+            return fail(error, QStringLiteral("the table has a saturation pressure column (_adsorp_p0), but no value in it, so P/P₀ is not known. ") + expected);
         if (pu.isEmpty() && small) {
             if (q) q->pressure = true, q->likelyPressure = PressureKind::Relative;
-            if (choices.pressure != PressureKind::Unset && choices.pressure != PressureKind::Relative)
+            if (chosenAbsolute)
                 return fail(error, QStringLiteral("the pressures are in %1, and the file has no saturation pressure (_adsorp_p0), so P/P₀ is not known.")
                                        .arg(pressureKindName(choices.pressure)));
             asRelative = true;
@@ -281,7 +349,7 @@ bool parse(const QByteArray& data, Sample* s, QString* error, const ReadChoices&
             return fail(error, QStringLiteral("not every point has its saturation pressure (_adsorp_p0), so P/P₀ is not known. "
                                               "LibreSorb reads isotherms below the saturation pressure. ") + expected);
         }
-    } else if (!relative && pu.isEmpty()) {
+    } else if (!relative && pf == 0) {
         s->note(QStringLiteral("The file names no pressure unit; P/P₀ is the pressure divided by P₀ (pressures in mmHg not known)."));
     }
     for (const Raw& r : raw) {

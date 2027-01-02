@@ -267,8 +267,10 @@ Report computeReport(const Sample& s) {
         r.tplot = calc::tplot(r.adsX, r.adsN, calc::curveFromName(o.tCurve), o.tMin, o.tMax,
                               r.bet.valid ? r.bet.area : NAN, den);
     // total pore volume: the adsorption point nearest to the chosen P/P0, if one is within 0.01
+    // (a liquid density of 0: none known for the gas at its temperature, e.g. krypton at 77 K: no pore volumes)
+    const bool liquid = den > 0;
     calc::PoreVolume tpv = calc::totalPoreVolume(r.adsX, r.adsN, o.tpvAt, den);
-    if (tpv.ok && std::abs(tpv.x - o.tpvAt) <= 0.01) r.tpv = tpv;
+    if (liquid && tpv.ok && std::abs(tpv.x - o.tpvAt) <= 0.01) r.tpv = tpv;
     const bool des = o.bjhBranch != "adsorption";
     const QVector<double>& bjx = des ? r.desX : r.adsX;
     const QVector<double>& bjn = des ? r.desN : r.adsN;
@@ -301,8 +303,10 @@ Report computeReport(const Sample& s) {
         if (r.adsX[i] <= o.mpHi + 1e-9) mx << r.adsX[i], mn << r.adsN[i];
     }
     const double bath = s.method.gas.bathK;
-    r.dr = calc::dubinin(dx, dn, false, 2.0, false, o.dubBeta, bath, csa, den);
-    r.da = calc::dubinin(dx, dn, true, o.daExponent, o.daOptimise, o.dubBeta, bath, csa, den);
+    if (liquid) {
+        r.dr = calc::dubinin(dx, dn, false, 2.0, false, o.dubBeta, bath, csa, den);
+        r.da = calc::dubinin(dx, dn, true, o.daExponent, o.daOptimise, o.dubBeta, bath, csa, den);
+    }
     if (n2) r.mp = calc::mpMethod(mx, mn, calc::curveFromName(o.mpCurve), 0.2, den);
     if (n2) r.alphaS = calc::alphaS(r.adsX, r.adsN, calc::curveFromName(o.asCurve), o.asLo, o.asHi, den);
     // reading the isotherm: BET C over the usual range (not the chosen one), loop, type
