@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 0.9.28 (2 January 2027)
+
+- The usage log (logs/usage.csv) saved again by a spreadsheet is read: semicolons or tabs between the columns,
+  Windows-1252 text, dates written back as "2027-01-02 09:00". Before, such a log was read as empty and the next
+  sign-in replaced it with one row: the earlier sessions were lost.
+- A usage log that can't be read for certain (a column the program does not write, a row of another width, a quote
+  left open, a date that can't be read) is never changed: it is kept as it is, and the reason is given at sign-in and
+  in the admin window. Export CSV says so, too.
+
 ## 0.9.27 (2 January 2027)
 
 - Text isotherms (`calc`): a first line with column names is followed, so a copy of the instrument's table (P/P₀, pressure, quantity) no longer takes the pressure for the quantity; without names such a table is refused. LibreSorb's own CSV export reads back (branches, pressures, exclusions). mmol/g and mol/kg are converted to cm³/g STP; mg/g, a pressure in the first column (kPa, mmHg …) and units not known are refused. UTF-16 (with or without BOM), Latin-1 and lines ending in CR alone are read.
