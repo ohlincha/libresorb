@@ -8,6 +8,7 @@ Newest first.
 - BJH: when most pores lie below 10 nm, a line says that the Kelvin equation gives such diameters about 20–30 % too small (IUPAC 2015) and that NLDFT does better when its kernel suits the material (not with the KJS curve, which is calibrated for them).
 - Krypton: when the method's cross-section is not 0.202 nm² (the TriStar's table has 0.210), the BET area is also given with 0.202 nm², the value in ISO 9277:2010. Help says that no single value is generally valid.
 - Help: what the average pore width 4V/A means.
+- Free space: tooltips and Help say it is the gas needed to fill the empty room of the tube.
 
 ## 0.9.25 (1 January 2027)
 
