@@ -176,7 +176,14 @@ inline bool jsonNumber(const QString& name, const QJsonValue& v, double* out, QS
 
 // A whole number in a request: a JSON number without a fraction, or text read by integer().
 inline bool jsonInteger(const QString& name, const QJsonValue& v, int* out, QString* why, int lo, int hi) {
-    if (v.isDouble()) return wholeInRange(name, exact(v.toDouble()), v.toDouble(), out, why, lo, hi);
+    if (v.isDouble()) {
+        const double d = v.toDouble();
+        if (!std::isfinite(d)) {   // floor(inf) == inf: without this inf would pass as whole and be "outside" the range
+            *why = QStringLiteral("%1: \"%2\" is not a number").arg(name, shown(d));
+            return false;
+        }
+        return wholeInRange(name, exact(d), d, out, why, lo, hi);
+    }
     if (v.isString()) return integer(name, v.toString(), out, why, lo, hi);
     *why = QStringLiteral("%1: \"%2\" is not a whole number").arg(name, jsonText(v));
     return false;

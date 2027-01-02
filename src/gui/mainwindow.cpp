@@ -2839,16 +2839,26 @@ void MainWindow::refreshResult() {
 
 // The stages in the table, numbers read as on the command line ("2,5" is 2.5); false (and said) when one is not a number.
 bool MainWindow::stagesRead(QVector<DegasStage>* out) {
+    const QString why = stagesProblem(out);
+    if (why.isEmpty()) return true;
+    QMessageBox::warning(this, "Degas", why);
+    return false;
+}
+
+// The stages as on the command line: a decimal comma is read, "2,500" refused as ambiguous (as --stages and "degas stages").
+QString MainWindow::stagesProblem(QVector<DegasStage>* out) const {
     for (int r = 0; r < m_dgStages->rowCount(); ++r) {
         double v[3] = {0, 0, 0};
-        for (int c = 0; c < 3; ++c)
-            if (!m_dgStages->item(r, c) || !clinum::parseNumber(m_dgStages->item(r, c)->text(), &v[c])) {
-                QMessageBox::warning(this, "Degas", QStringLiteral("Stage %1: enter numbers.").arg(r + 1));
-                return false;
-            }
+        for (int c = 0; c < 3; ++c) {
+            bool ambiguous = false;
+            const QTableWidgetItem* it = m_dgStages->item(r, c);
+            if (it && clinum::parseNumber(it->text(), &v[c], &ambiguous)) continue;
+            if (ambiguous) return clinum::unreadable(QStringLiteral("Stage %1").arg(r + 1), it->text());
+            return QStringLiteral("Stage %1: enter numbers.").arg(r + 1);
+        }
         *out << DegasStage{v[0], v[1], v[2]};
     }
-    return true;
+    return QString();
 }
 
 void MainWindow::startDegas() {

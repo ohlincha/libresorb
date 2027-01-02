@@ -126,6 +126,7 @@ private:
     bool confirmEndRuns(const QString& what);
     void startDegas();
     bool stagesRead(QVector<sorb::DegasStage>* out);
+    QString stagesProblem(QVector<sorb::DegasStage>* out) const;   // empty: all stages read
     void startAnalysis();
     void stationGas(bool open);
     void loadDegasMethods();

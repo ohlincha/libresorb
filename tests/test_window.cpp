@@ -512,6 +512,7 @@ private slots:
         CHECK(send({"results"})["settings"].toObject()["bet_from"].toString().startsWith("0.07"));
         CHECK(send({"results", "bet_from", "0,06"})["settings"].toObject()["bet_from"].toString().startsWith("0.06"));
         CHECK(send({"wait", "1,000"})["error"].toString().startsWith("wait: \"1,000\" is ambiguous: write 1 or 1000"));
+        for (const QString x : {"nan", "abc", "-5"}) CHECK(send(QStringList{"wait", x})["error"].toString().startsWith(QString("wait: \"%1\"").arg(x)));
         CHECK(!send({"values"})["values"].toArray().isEmpty());
         CHECK(send({"results", "nldft"})["ok"].toBool());
         CHECK(send({"state"})["result_tab"].toString() == "nldft");
@@ -716,6 +717,23 @@ private slots:
         QVERIFY(command(*w, {"degas", "stages", "1", "3", "1,500"})["error"].toString().contains("ambiguous"));
         settleDown();
         QCOMPARE(w->m_dgStages->item(0, 2)->text(), QString("2,5"));
+        // an ambiguous row or column is refused as such, the table named
+        for (const QStringList& rc : {QStringList{"1,000", "1"}, QStringList{"1", "1,000"}}) {
+            const QJsonObject e = command(*w, QStringList{"degas", "stages"} + rc + QStringList{"60"});
+            QVERIFY2(e["error"].toString().startsWith("stages: \"1,000\" is ambiguous: write 1 or 1000"), qPrintable(QJsonDocument(e).toJson()));
+        }
+        settleDown();
+        // typed in the window: "2,500" refused as ambiguous (as --stages), not "enter numbers"
+        {
+            const QString before = w->m_dgStages->item(0, 0)->text();
+            w->m_dgStages->item(0, 0)->setText("2,500");
+            QVector<sorb::DegasStage> typed;
+            QCOMPARE(w->stagesProblem(&typed), QString("Stage 1: \"2,500\" is ambiguous: write 2.5 or 2500"));
+            w->m_dgStages->item(0, 0)->setText("abc");
+            QCOMPARE(w->stagesProblem(&typed), QString("Stage 1: enter numbers."));
+            w->m_dgStages->item(0, 0)->setText(before);
+            QVERIFY(w->stagesProblem(&typed).isEmpty());
+        }
         // a port refused: the page stays, the entries of the Degas form are kept
         w->m_dgName->setText("Alumina");
         const QJsonObject port = command(*w, {"analysis", "port", "2,500"});

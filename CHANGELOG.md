@@ -7,6 +7,8 @@ Newest first.
 - A degas stage written with a decimal comma (`2,5`) is saved as that number: Save method wrote 0. A stage that is not a
   number is said before the method's name is asked. Through `--remote`, a mass or a stage that is not a number (`NaN`) is
   refused, and a value refused (`analysis port 2,500`) no longer shows another page first: the Degas form keeps its entries.
+  A stage typed as `2,500` in the window, and a row or column `1,000` in `degas stages`, is refused as ambiguous (it said
+  "enter numbers" or gave the table's size); `wait abc` names `wait` and the value.
 
 - "0,005", "-0,250", ",500" and "1234,500" are read as decimals: only one to three digits (not a leading 0) before a comma followed by exactly three digits ("2,500") could be thousands and are refused as ambiguous.
 

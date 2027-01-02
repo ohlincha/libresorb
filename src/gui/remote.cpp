@@ -352,8 +352,10 @@ QJsonObject Remote::list(QWidget* scope) const {
 // ROW COLUMN of a table (counted from 1) as indexes.
 QJsonObject Remote::cell(const QString& name, const QTableWidget* t, const QStringList& a, int* r, int* c) const {
     QString why;
-    if (a.size() < 3 || !clinum::integer(name, a[0], r, &why, 1, t->rowCount()) || !clinum::integer(name, a[1], c, &why, 1, t->columnCount()))
+    if (a.size() < 3 || !clinum::integer(name, a[0], r, &why, 1, t->rowCount()) || !clinum::integer(name, a[1], c, &why, 1, t->columnCount())) {
+        if (why.contains(u("ambiguous"))) return no(why);   // "stages: "1,000" is ambiguous: write 1 or 1000"
         return no(u("%1 ROW COLUMN VALUE: row 1 to %2, column 1 to %3").arg(name).arg(t->rowCount()).arg(t->columnCount()));
+    }
     --*r, --*c;
     return {};
 }
@@ -992,7 +994,7 @@ void Remote::read(QLocalSocket* s) {
             bool good = true, ambiguous = false;
             if (!a.isEmpty()) good = clinum::parseNumber(a.at(0).toVariant().toString(), &t, &ambiguous) && t >= 0 && t <= 86400;
             if (ambiguous) { send(s, no(clinum::unreadable(u("wait"), a.at(0).toVariant().toString()) + u(". How many seconds?"), {"wait 600"})); continue; }
-            if (!good) { send(s, no(u("How many seconds?"), {"wait 600"})); continue; }
+            if (!good) { send(s, no(u("wait: \"%1\" is not a number of seconds from 0 to 86400. How many seconds?").arg(a.at(0).toVariant().toString()), {"wait 600"})); continue; }
             if (running()) {
                 QStringList args;
                 for (const auto& v : a) args << v.toVariant().toString();

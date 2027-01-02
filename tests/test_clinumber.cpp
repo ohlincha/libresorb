@@ -81,6 +81,11 @@ private slots:
         QVERIFY(clinum::integer("--station", "6,0", &n, &why, 1, 6));   // whole, never rounded
         QCOMPARE(n, 6);
         QVERIFY(!clinum::integer("--station", "4294967297", &n, &why, 1, 6));
+        // a JSON infinity or NaN is not a number, not "outside" the range
+        for (double d : {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+            QVERIFY(!clinum::jsonInteger("--station", QJsonValue(d), &n, &why, 1, 6));
+            QVERIFY2(why.startsWith("--station: ") && why.contains("not a number") && !why.contains("outside"), qPrintable(why));
+        }
     }
     void ambiguous() {   // a comma and exactly three digits: 2.5 or 2500?
         double v = 0;
