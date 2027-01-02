@@ -520,7 +520,7 @@ Remote::Remote(MainWindow* w) : QObject(w), m_w(w) {
             if (amount ? !sorb::amountUnitFromText(v, &c.amount) : !sorb::pressureKindFromText(v, &c.pressure))
                 return no(opt + ": " + (v.isEmpty() ? QStringLiteral("the value is missing") : v + QStringLiteral(" is not known")) +
                               (amount ? ". cm3/g, mmol/g, mol/kg or mg/g." : ". p/p0, mmHg, kPa or bar."), {"open FILE " + opt + (amount ? " mmol/g" : " p/p0")});
-            a.remove(k, std::min(2, int(a.size()) - k));
+            for (int n = std::min(2, int(a.size()) - k); n > 0; --n) a.removeAt(k);   // (Qt 5.6 for XP has no remove(i, n))
         }
         const QString f = path(a.join(' '));
         if (!QFileInfo(f).isFile()) return no(a.isEmpty() ? u("Which file?") : "No such file: " + f, {"open FILE"});
