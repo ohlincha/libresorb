@@ -2,7 +2,7 @@
 
 Newest first.
 
-## Not released
+## 0.9.31 (2 January 2027)
 
 - A degas stage written with a decimal comma (`2,5`) is saved as that number: Save method wrote 0. A stage that is not a
   number is said before the method's name is asked. Through `--remote`, a mass or a stage that is not a number (`NaN`) is
