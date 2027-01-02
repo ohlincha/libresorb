@@ -8,7 +8,8 @@ Newest first.
   that is not a number (`1,234.5`, `1,2,3`, a word), or out of range, stops the command with a message naming the
   option. Before, such a value was read as 0 and the command went on. `--bet` without its two numbers is refused.
   All options are checked first (exit 2), before a file is read or written, a data folder made or the simulator
-  connected: an option without its value (also before another option), one given twice, an unknown one, degas stages
+  connected: an option without its value (also before another option) or with an empty one, one given twice, an unknown
+  one (also after `version`), degas stages
   outside the method's limits (20–400 °C, ramp above 0 to 50 °C/min, soak 0–9999 min), a mass the start message
   can't carry. Remote `admin TAB` refuses a TAB that is not a whole number.
 

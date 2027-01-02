@@ -63,11 +63,13 @@ struct Opts {
     bool has(const QString& n) const { return val.contains(n) || flags.contains(n); }
     QString one(const QString& n, const QString& def = {}) const { return val.value(n).value(0, def); }
 };
+// an option name is "--" followed by a letter; "-1" or "-0,5" are values
+static bool isOpt(const QString& w) { return w.size() > 2 && w.startsWith("--") && w[2].isLetter(); }
 // spec: option -> number of values (0: a flag); lists: options that may be given more than once
 static bool readOpts(const QStringList& a, int from, const QHash<QString, int>& spec, const QSet<QString>& lists, Opts* o, QString* e) {
     for (int i = from; i < a.size(); ++i) {
         const QString& w = a[i];
-        if (!w.startsWith("--")) {
+        if (!isOpt(w)) {
             o->pos << w;
             continue;
         }
@@ -79,8 +81,10 @@ static bool readOpts(const QStringList& a, int from, const QHash<QString, int>& 
             continue;
         }
         for (int k = 1; k <= n; ++k)
-            if (i + k >= a.size() || a[i + k].startsWith("--"))
+            if (i + k >= a.size() || isOpt(a[i + k]))
                 return *e = n == 1 ? w + ": the value is missing" : QStringLiteral("%1: %2 values expected").arg(w).arg(n), false;
+            else if (a[i + k].trimmed().isEmpty())
+                return *e = w + ": the value is empty", false;
         o->val[w] += a.mid(i + 1, n);
         i += n;
     }
@@ -306,7 +310,10 @@ int main(int argc, char** argv) {
     const QStringList a = app.arguments().mid(1);
     const QString cmd = a.value(0);
     if (cmd == "shadow") return shadow(a);
-    if (cmd == "version" || cmd == "--version") return print({{"ok", true}, {"version", LIBRESORB_VERSION}});
+    if (cmd == "version" || cmd == "--version") {
+        if (a.size() > 1) return usage(a[1] + ": not an option of version");
+        return print({{"ok", true}, {"version", LIBRESORB_VERSION}});
+    }
     Opts op;
     QString oe;
     if (cmd == "calc") {
@@ -364,7 +371,7 @@ int main(int argc, char** argv) {
         if (!readOpts(a, 1, {{"--name", 1}, {"--mass", 1}, {"--method", 1}, {"--data-root", 1}}, {}, &op, &oe)) return usage(oe);
         if (!op.pos.isEmpty()) return usage(op.pos[0] + ": not an option of simulate");
         double mass = 0;
-        if (!clinum::positive("--mass", op.one("--mass", "0.1"), &mass, &oe)) return usage(oe);
+        if (!massAsSent(op.one("--mass", "0.1"), &mass, &oe)) return usage(oe);   // the same 32-bit check as shadow build
         const QString method = op.one("--method", "full");
         if (method != "bet" && method != "full") return usage("--method: bet or full, not " + method);
         QTemporaryDir tmp;

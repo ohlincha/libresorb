@@ -113,6 +113,14 @@ private slots:
             {"simulate", "--data-root", root, "--mass", "--name", "x"},
             {"simulate", "--data-root", root, "--mass", "0.1", "--mass", "0.2"},
             {"simulate", "--data-root", root, "--method", "fast"},
+            {"simulate", "--data-root", root, "--mass", "1e-50"},
+            {"simulate", "--data-root", root, "--mass", "1e40"},
+            {"simulate", "--data-root", root, "--nmae", "x"},
+            {"simulate", "--data-root", root, "--name", ""},
+            {"version", "--unknown"},
+            {"--version", "--unknown"},
+            {"shadow", "build", "--smp", "", "--out", out},
+            {"shadow", "build", "--smp", smp, "--out", out, "--al"},
             {"shadow", "degas", "--stages", "450 0 10000", "--station", "1"},
             {"shadow", "degas", "--stages", "450 10 10", "--station", "1"},
             {"shadow", "degas", "--stages", "60 0 10", "--station", "1"},
@@ -138,6 +146,11 @@ private slots:
         int code = -1;
         QCOMPARE(cli({"shadow", "degas", "--stages", "20 50 9999; 400 0,5 0", "--station", "6"}, &code)["ok"].toBool(), true);
         QCOMPARE(code, 0);
+        QCOMPARE(cli({"version"}, &code)["ok"].toBool(), true);
+        QCOMPARE(code, 0);
+        // a negative number is a value, not an option: refused by its own limit, naming --mass
+        const QJsonObject neg = cli({"calc", smp, "--mass", "-0,5"}, &code);
+        QVERIFY2(code == 2 && neg["error"].toString().contains("--mass") && !neg["error"].toString().contains("missing"), qPrintable(neg["error"].toString()));
     }
 };
 
