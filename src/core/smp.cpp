@@ -243,9 +243,10 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
         const double T = m.gas.bathK > 0 ? m.gas.bathK : 77.3;
         const double C = std::isnan(m.gas.nonideality) ? 0 : m.gas.nonideality;
         const bool fsOk = !std::isnan(o.coldFs) && !std::isnan(o.warmFs) && o.coldFs > 1.0;
-        int top = 0;   // points after the highest P/P0 are the desorption branch
-        for (int i = 1; i < pts.size(); ++i)
-            if (pts[i].x > pts[top].x) top = i;
+        auto usable = [&](const Rec& r) { return r.p > 0 && r.p < 2000 && r.x >= 0 && r.x < 1.2; };
+        int top = -1;   // points after the highest usable P/P0 are the desorption branch
+        for (int i = 0; i < pts.size(); ++i)
+            if (usable(pts[i]) && (top < 0 || pts[i].x > pts[top].x)) top = i;
         for (int i = 0; i < pts.size(); ++i) {
             const Rec& r = pts[i];
             if (!(mass > 0) || !fsOk) continue;

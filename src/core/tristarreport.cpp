@@ -772,7 +772,11 @@ double quantityUnit(const QString& heading, bool named = true) {
         micro(QStringLiteral("(\\x{00B5}|\\x{03BC}|\\bu)mol")), milli(QStringLiteral("mmol")),
         perKg(QStringLiteral("mol\\s*(/|\\s|\\x{00B7})\\s*kg|mol\\s*kg")), mol(QStringLiteral("\\bmol\\b")),
         volume(QStringLiteral("cm3|cm\\x{00B3}|cm\\^3|\\bcc\\b|\\bml\\b|ccstp|cm\\s*3"));
-    if (h.contains(micro)) return 22.414e-3;
+    static const QRegularExpression milliPerKg(QStringLiteral("mmol\\s*(/|\\s|\\x{00B7})\\s*kg|mmol\\s*kg")),
+        perOther(QStringLiteral("mol\\s*/\\s*(?!g\\b|kg\\b)[a-z]"));   // per something other than g or kg: not known
+    if (h.contains(perOther)) return NAN;
+    if (h.contains(micro)) return h.contains(perKg) ? 22.414e-6 : 22.414e-3;
+    if (h.contains(milliPerKg)) return 22.414e-3;
     if (h.contains(milli) || h.contains(perKg)) return 22.414;
     if (h.contains(mol)) return 22414;
     if (h.contains(volume)) return 1;
@@ -808,7 +812,9 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
         pressure(QStringLiteral("pressure|^\\s*p\\s*([(\\[]|$)|^\\s*p\\s*/\\s*(mmhg|kpa|torr|pa|bar)"), QRegularExpression::CaseInsensitiveOption),
         saturation(QStringLiteral("saturation|^\\s*p\\s*(0|o|\\x{2080}|sat)\\b|^\\s*p\\s*(0|o|\\x{2080})\\s*[(\\[/]"), QRegularExpression::CaseInsensitiveOption),
         time(QStringLiteral("time"), QRegularExpression::CaseInsensitiveOption), branch(QStringLiteral("branch"), QRegularExpression::CaseInsensitiveOption),
-        excluded(QStringLiteral("excluded"), QRegularExpression::CaseInsensitiveOption), unitIn(QStringLiteral("[(\\[]"));
+        excluded(QStringLiteral("excluded"), QRegularExpression::CaseInsensitiveOption), unitIn(QStringLiteral("[(\\[]")),
+        notQuantity(QStringLiteral("dead|free\\s*space|void|cell|tube|dosed"), QRegularExpression::CaseInsensitiveOption);
+    bool twoUnits = false;
     auto cells = [](const QString& l, QChar sep) {
         QStringList c = l.split(sep);
         for (QString& x : c) {
@@ -832,6 +838,7 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
         if (sep.isNull()) continue;
         names = cells(l, sep);
         xc = nc = pc = p0c = tc = bc = ec = -1;
+        twoUnits = false;
         for (int k = 0; k < names.size(); ++k) {
             const QString& n = names[k];
             if (n.contains(relativeName())) { if (xc < 0) xc = k; }
@@ -839,7 +846,10 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
             else if (n.contains(branch)) bc = bc < 0 ? k : bc;
             else if (n.contains(time)) tc = tc < 0 ? k : tc;
             else if (n.contains(saturation)) p0c = p0c < 0 ? k : p0c;
-            else if (n.contains(quantity)) nc = nc < 0 ? k : nc;
+            else if (n.contains(quantity) && !n.contains(notQuantity)) {
+                if (nc < 0) nc = k;
+                else if (quantityUnit(n, n.contains(unitIn)) != quantityUnit(names[nc], names[nc].contains(unitIn))) twoUnits = true;
+            }
             else if (n.contains(pressure)) pc = pc < 0 ? k : pc;
         }
         // two columns without units ("P/P0,Q") are read as before
@@ -848,6 +858,7 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
     if (head < 0) return true;
     *handled = true;
     const char* const expected = "Expected is a first line that names the columns (P/P₀ and the quantity adsorbed, with its unit), then one point per line.";
+    if (twoUnits) return fail(error, QStringLiteral("two columns of the quantity adsorbed in different units. ") + expected);
     const double nUnit = quantityUnit(names[nc], names[nc].contains(unitIn));
     if (nUnit == 0) return fail(error, QStringLiteral("the quantity adsorbed is a mass (\"%1\"). Expected is cm³/g STP or mmol/g.").arg(names[nc]));
     if (std::isnan(nUnit)) return fail(error, QStringLiteral("the unit of the quantity adsorbed (\"%1\") is not known. Expected is cm³/g STP or mmol/g.").arg(names[nc]));
@@ -875,7 +886,9 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
             continue;
         }
         const QStringList c = cells(lines[i], sep);
-        if (s->points.isEmpty() && c.size() <= std::max(xc, nc) && !letters(l)) {   // the points have another separator than the names
+        bool firstNumber = false;
+        l.split(QRegularExpression(QStringLiteral("\\s+"))).value(0).toDouble(&firstNumber);
+        if (s->points.isEmpty() && c.size() <= std::max(xc, nc) && (firstNumber || !letters(l))) {   // the points have another separator than the names
             *handled = false;
             return true;
         }
@@ -914,6 +927,9 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
         if (bc >= 0 && !c.value(bc).isEmpty()) {
             p.desorption = c.value(bc).startsWith('d', Qt::CaseInsensitive);
             marked = true;
+        } else if (bc < 0 && c.size() > names.size()) {   // a letter after the named columns: the branch, as the plain layout has it
+            const QString b = c.value(names.size()).toLower();
+            if (b == "a" || b == "d" || b == "ads" || b == "des") p.desorption = b.startsWith('d'), marked = true;
         }
         const QString ex = c.value(ec).toLower();
         if (ec >= 0 && (ex == "yes" || ex == "x" || ex == "1" || ex == "true")) s->report.excluded << int(s->points.size());
@@ -952,6 +968,14 @@ bool readText(const QByteArray& data, Sample* s, QString* error) {
     double factor = 1;
     if (!above.contains(relativeName()) && pressureUnit(above) > 0)
         return fail(error, QStringLiteral("the first column is a pressure, not P/P₀. ") + expected);
+    {   // a unit named above the points that is not known (e.g. "m3/t"): refused, not taken as cm³/g
+        QString rest;   // the line just above the points: the column names
+        for (const QString& l : above.split('\n')) if (!l.trimmed().isEmpty()) rest = l;
+        rest.remove(relativeName());
+        static const QRegularExpression slashUnit(QStringLiteral("[a-z\\x{00B5}\\x{00B3}0-9]+\\s*/\\s*[a-z]+"), QRegularExpression::CaseInsensitiveOption);
+        if (rest.contains(slashUnit) && std::isnan(quantityUnit(rest)) && !(pressureUnit(rest) > 0))
+            return fail(error, QStringLiteral("the unit named above the points (\"%1\") is not known. ").arg(rest.trimmed().left(40)) + expected);
+    }
     static const QRegularExpression amountUnit(QStringLiteral("(\\x{00B5}|\\x{03BC}|\\bu|m|\\b)mol\\s*(/|g|kg|\\x{00B7})|mg\\s*/\\s*g|\\bg\\s*/\\s*g\\b|wt\\s*%"), QRegularExpression::CaseInsensitiveOption);
     if (above.contains(amountUnit)) {
         static const QRegularExpression volume(QStringLiteral("cm3|cm\\x{00B3}|\\bcc\\b|\\bml\\b"), QRegularExpression::CaseInsensitiveOption);
@@ -984,7 +1008,7 @@ bool readText(const QByteArray& data, Sample* s, QString* error) {
             if (!(a && b && k && x > 0)) continue;
             lo = std::min(lo, y / x), hi = std::max(hi, y / x), ++rows;
         }
-        if (rows >= 3 && lo > 1.2 && hi < lo * 1.03)
+        if (rows >= 3 && ((lo > 1.2 && hi < lo * 1.03) || (lo > 0 && hi < lo * 1.01)))   // (also a pressure in bar or atm: the ratio near 1)
             return fail(error, QStringLiteral("the second column is P/P₀ × %1, a pressure, not the quantity adsorbed. Name the columns in a first line "
                                               "(P/P0, pressure (mmHg), quantity (cm3/g STP)), separated by tabs, semicolons or commas.").arg(lo, 0, 'f', 1));
     }

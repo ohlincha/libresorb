@@ -194,6 +194,32 @@ private slots:
     }
 
     // ---------------------------------------------------------------- LibreSorb's own files
+    // codex review 01-02: each must be refused, or read as stated
+    void codexRefused_data() {
+        QTest::addColumn<QByteArray>("data");
+        QTest::newRow("two quantity units") << QByteArray("P/P0,Quantity (mmol/g),Quantity (cm3/g)\n0.1,2,50\n0.2,3,70\n");
+        QTest::newRow("nameless, pressure in bar") << QByteArray("0.1 0.1 12\n0.2 0.2 20\n0.3 0.3 28\n");
+        QTest::newRow("unknown unit, no brackets") << QByteArray("P/P0 Quantity m3/t\n0.1 12\n0.2 20\n0.3 28\n");
+    }
+    void codexRefused() {
+        QFETCH(QByteArray, data);
+        Sample s;
+        QString e;
+        QVERIFY2(!readIsotherm(file("bad.txt", data), &s, &e), "read instead of refused");
+    }
+    void codexRead() {
+        Sample s;
+        QString e;
+        QVERIFY2(readIsotherm(file("kg.txt", "P/P0,Quantity (mmol/kg)\n0.1,1\n0.2,2\n"), &s, &e), qPrintable(e));   // mmol/kg: 0.022414 per unit
+        QVERIFY(std::abs(s.points[0].n - 0.022414) < 1e-9);
+        QVERIFY2(readIsotherm(file("dead.txt", "P/P0,Dead volume (cm3),Quantity adsorbed (cm3/g)\n0.1,15,42\n0.2,15,50\n"), &s, &e), qPrintable(e));
+        QCOMPARE(s.points[0].n, 42.0);
+        QVERIFY2(readIsotherm(file("br.txt", "P/P0,Quantity (cm3/g)\n0.1,10,a\n0.5,30,a\n0.4,25,a\n"), &s, &e), qPrintable(e));   // the letters kept
+        QVERIFY(!s.points[2].desorption);
+        QVERIFY2(readIsotherm(file("sp.txt", "P/P0\tQuantity (cm3/g)\n0.1 12 a\n0.5 30 a\n0.3 20 d\n"), &s, &e), qPrintable(e));   // points with spaces, letters
+        QCOMPARE(int(s.points.size()), 3);
+        QVERIFY(s.points[2].desorption);
+    }
     void ownCsvExportReadBack() {   // File ▸ Export results (CSV): the isotherm in it is read, with its branches and exclusions
         Sample s;
         s.name = "Synthetic, exported";
