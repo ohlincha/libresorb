@@ -155,6 +155,41 @@ private slots:
         isTheIsotherm(s, factor);
     }
 
+    void textNamedColumnsEdges_data() {   // a table with column names: nothing left out or misread without a word
+        QTest::addColumn<QByteArray>("data");
+        QTest::addColumn<QString>("says");   // empty: read as 3 points 0.05 12.3, 0.5 80.25, 0.3 60 (the last desorption)
+        const QByteArray h = "P/P0\tP (mmHg)\tQuantity adsorbed (cm3/g STP)\n";
+        QTest::newRow("plain") << h + "0.05\t37.5\t12.3\n0.5\t375\t80.25\n0.3\t225\t60\n" << "";
+        QTest::newRow("units line, remark, empty line") << h + "\t(mmHg)\t(cm3/g)\n0.05\t37.5\t12.3\n\n0.5\t375\t80.25\nremark\n0.3\t225\t60\n\n" << "";
+        QTest::newRow("pressure cell empty") << h + "0.05\t\t12.3\n0.5\t375\t80.25\n0.3\t225\t60\n" << "";
+        QTest::newRow("quantity missing") << h + "0.05\t37.5\t12.3\n0.5\t375\t\n0.3\t225\t60\n" << "line 3";
+        QTest::newRow("quantity not a number") << h + "0.05\t37.5\t12.3\n0.5\t375\tNaN\n0.3\t225\t60\n" << "line 3";
+        QTest::newRow("P/P0 text") << h + "0.05\t37.5\t12.3\nn/a\t375\t80.25\n0.3\t225\t60\n" << "line 3";
+        QTest::newRow("columns do not fit") << QByteArray("P/P0;P (mmHg);P0 (mmHg);n (cm3/g STP)\n0.05;37.5;750;12.3\n0.5;80.25;750;375\n") << "do not fit";
+        QTest::newRow("pressure unit not known") << QByteArray("P/P0,P (inHg),Quantity (cm3/g STP)\n0.05,1.1,12.3\n") << "not known";
+        QTest::newRow("quantity unit not known") << QByteArray("P/P0,Quantity (m3/t)\n0.05,12.3\n") << "not known";
+        QTest::newRow("branch column") << QByteArray("branch,P/P0,quantity (cm3/g STP)\nads,0.05,12.3\na,0.5,80.25\nd,0.3,60\n") << "";
+    }
+    void textNamedColumnsEdges() {
+        QFETCH(QByteArray, data);
+        QFETCH(QString, says);
+        Sample s;
+        QString e;
+        const bool ok = readIsotherm(file("edge.txt", data), &s, &e);
+        if (!says.isEmpty()) {
+            QVERIFY(!ok);
+            QVERIFY2(e.contains(says), qPrintable(e));
+            return;
+        }
+        QVERIFY2(ok, qPrintable(e));
+        QCOMPARE(int(s.points.size()), 3);
+        QCOMPARE(s.points[0].x, 0.05);
+        QCOMPARE(s.points[0].n, 12.3);
+        QCOMPARE(s.points[1].n, 80.25);
+        QCOMPARE(s.points[2].n, 60.0);
+        QVERIFY(!s.points[1].desorption && s.points[2].desorption);
+    }
+
     // ---------------------------------------------------------------- LibreSorb's own files
     void ownCsvExportReadBack() {   // File ▸ Export results (CSV): the isotherm in it is read, with its branches and exclusions
         Sample s;

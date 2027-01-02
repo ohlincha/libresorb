@@ -2,6 +2,11 @@
 
 Newest first.
 
+## Not released
+
+- Text isotherms (`calc`): a first line with column names is followed, so a copy of the instrument's table (P/P₀, pressure, quantity) no longer takes the pressure for the quantity; without names such a table is refused. LibreSorb's own CSV export reads back (branches, pressures, exclusions). mmol/g and mol/kg are converted to cm³/g STP; mg/g, a pressure in the first column (kPa, mmHg …) and units not known are refused. UTF-16 (with or without BOM), Latin-1 and lines ending in CR alone are read.
+- Sample files: an unknown value of a point (saved as null) opens as unknown again, not as 0.
+
 ## 0.9.26 (2 January 2027)
 
 - BJH: two results side by side, "as the TriStar" and "corrected", in the results, the plot (corrected dashed), the report, the CSV (both tables) and the JSON (`bjh`, `bjh_corrected`). In the last step, from the lowest pressure to zero, the TriStar thins the film on the open pores by whatever volume is left; the corrected result thins it by the thickness curve's film at that pressure. They agree from about 5 nm up; for cylinders of 3 nm computed back from their own isotherm the TriStar's rule gives 3.12 nm and 11 % more volume, the corrected one 2.97 nm and the right volume.

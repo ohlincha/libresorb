@@ -28,7 +28,9 @@ LibreSorbCLI version
 - `calc`: the report for a sample file: the analyser's `.smp`, its software's report set saved
   as `.XLS` or `.xlsx` (the results stated there: `stated_results`, against ours: `stated_comparison`), LibreSorb's `.json`, or a text file of
   `P/P0, quantity [, a|d]` (cm³/g STP; without the third column, the points after the highest P/P0 are the desorption branch; give `--mass` for the
-  surface-in-the-tube check).
+  surface-in-the-tube check). A first line that names the columns (separated by tabs, semicolons or commas) is followed: P/P0 and the quantity
+  by name, with pressure, saturation pressure, time, branch and `excluded` columns if there (LibreSorb's own CSV export reads back);
+  mmol/g is converted, a mass (mg/g) or a unit not known is refused. UTF-8, UTF-16 and Latin-1; any line ends.
 - A file without an isotherm is an error (`"ok": false`), whatever its kind; `calc` never answers `ok` with 0 points.
 - `import`: an `.smp` file (or an Excel report) as LibreSorb's sample (JSON), printed or written to `--out`.
 
