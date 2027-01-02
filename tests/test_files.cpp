@@ -200,6 +200,8 @@ private slots:
         QTest::newRow("two quantity units") << QByteArray("P/P0,Quantity (mmol/g),Quantity (cm3/g)\n0.1,2,50\n0.2,3,70\n");
         QTest::newRow("nameless, pressure in bar") << QByteArray("0.1 0.1 12\n0.2 0.2 20\n0.3 0.3 28\n");
         QTest::newRow("unknown unit, no brackets") << QByteArray("P/P0 Quantity m3/t\n0.1 12\n0.2 20\n0.3 28\n");
+        QTest::newRow("units row with a mass") << QByteArray("P/P0,Pressure,Quantity Adsorbed\n,mmHg,mg/g\n0.05,38.0,1.0\n0.10,76.0,2.0\n");
+        QTest::newRow("unknown unit after a slash") << QByteArray("P/P0,Pressure (mmHg),Quantity / m3/t\n0.05,38.0,10.0\n0.10,76.0,20.0\n");
     }
     void codexRefused() {
         QFETCH(QByteArray, data);
@@ -219,6 +221,17 @@ private slots:
         QVERIFY2(readIsotherm(file("sp.txt", "P/P0\tQuantity (cm3/g)\n0.1 12 a\n0.5 30 a\n0.3 20 d\n"), &s, &e), qPrintable(e));   // points with spaces, letters
         QCOMPARE(int(s.points.size()), 3);
         QVERIFY(s.points[2].desorption);
+        // agy 01-02
+        QVERIFY2(readIsotherm(file("bom.txt", "\xEF\xBB\xBFQ (mmol/g),P/P0\n0.5,0.05\n1.0,0.10\n"), &s, &e), qPrintable(e));   // BOM before the first name
+        QVERIFY(std::abs(s.points[0].x - 0.05) < 1e-12 && std::abs(s.points[0].n - 0.5 * 22.414) < 1e-9);
+        QVERIFY2(readIsotherm(file("units.txt", "P/P0,Pressure,Quantity Adsorbed\n,mmHg,mmol/g\n0.05,38.0,1.0\n0.10,76.0,2.0\n"), &s, &e), qPrintable(e));
+        QVERIFY(std::abs(s.points[0].n - 22.414) < 1e-9);
+        QVERIFY2(readIsotherm(file("kgv.txt", "P/P0,Quantity Adsorbed (cm3/kg STP)\n0.05,1000\n0.10,2000\n"), &s, &e), qPrintable(e));
+        QVERIFY(std::abs(s.points[0].n - 1.0) < 1e-9);
+        QVERIFY2(readIsotherm(file("carry.txt", "P/P0,Quantity (cm3/g)\n0.10,1.0,a\n0.50,2.0\n0.90,3.0,d\n0.50,2.5\n"), &s, &e), qPrintable(e));
+        QVERIFY(!s.points[1].desorption && s.points[3].desorption);
+        for (const char* t : {"# N2 at 77 K, P0 = 760 mmHg\n0.05 10.2\n0.10 15.3\n0.20 18.0\n", "# Sample A/B\n0.05 10.2\n0.10 15.3\n0.20 18.0\n"})
+            QVERIFY2(readIsotherm(file("plain.txt", t), &s, &e), qPrintable(e));   // a remark above plain points: read as before
     }
     void ownCsvExportReadBack() {   // File ▸ Export results (CSV): the isotherm in it is read, with its branches and exclusions
         Sample s;
