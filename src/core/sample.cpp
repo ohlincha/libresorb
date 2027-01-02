@@ -469,8 +469,8 @@ Sample Sample::fromJson(const QJsonObject& o) {
     }
     for (const QJsonValue& v : a["points"].toArray()) {
         const QJsonArray r = v.toArray();
-        s.points.append({r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble(), r[4].toDouble(), r[5].toInt() != 0,
-                         r.size() > 6 ? r[6].toDouble() : NAN});
+        auto at = [&](int k) { return r.at(k).isNull() ? NAN : r.at(k).toDouble(); };   // NaN is saved as null
+        s.points.append({at(0), at(1), at(2), at(3), at(4), r[5].toInt() != 0, r.size() > 6 ? at(6) : NAN});
     }
     if (s.instrument != "simulator" && !(s.end.isValid() && s.start.isValid() && s.start.daysTo(s.end) >= 45)) {
         QVector<double*> points, p0;

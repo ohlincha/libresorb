@@ -1,0 +1,280 @@
+// Reading and writing files, on synthetic data only: text isotherms in other encodings, line ends and layouts (column
+// names, units), LibreSorb's own CSV export read back, and the sample file (.json) saved and opened again.
+#include "core/report.h"
+#include "core/tristarreport.h"
+
+#include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <cmath>
+
+using namespace sorb;
+
+namespace {
+// a BET-like isotherm with C = 80, Qm = 5 cm³/g STP up to 0.35, then desorption (invented values)
+const double kX[] = {0.05, 0.10, 0.20, 0.30, 0.50, 0.70, 0.90, 0.99, 0.80, 0.60, 0.40};
+constexpr int kN = 11, kTop = 7;
+double quantityAt(int i) {
+    const double x = kX[i];
+    return 5 * 80 * x / ((1 - x) * (1 + 79 * x)) + (i > kTop ? 0.5 : 0);
+}
+QByteArray utf16(const QString& s, bool bigEndian, bool bom) {
+    QByteArray b;
+    auto put = [&](ushort u) {
+        if (bigEndian) b.append(char(u >> 8)).append(char(u & 0xFF));
+        else b.append(char(u & 0xFF)).append(char(u >> 8));
+    };
+    if (bom) put(0xFEFF);
+    for (const QChar c : s) put(c.unicode());
+    return b;
+}
+// the plain table: header, then x<sep>n per line
+QString table(const QString& head, const QString& sep, const QString& eol, int decimals = 4) {
+    QString t = head.isEmpty() ? QString() : head + eol;
+    for (int i = 0; i < kN; ++i) t += QString::number(kX[i], 'f', 2) + sep + QString::number(quantityAt(i), 'f', decimals) + eol;
+    return t;
+}
+}  // namespace
+
+class TestFiles : public QObject {
+    Q_OBJECT
+    QTemporaryDir m_dir;
+    QString file(const QString& name, const QByteArray& d) {
+        QFile f(m_dir.filePath(name));
+        if (!f.open(QIODevice::WriteOnly)) return {};
+        f.write(d);
+        return f.fileName();
+    }
+    static void isTheIsotherm(const Sample& s, double factor = 1) {
+        QCOMPARE(int(s.points.size()), kN);
+        for (int i = 0; i < kN; ++i) {
+            QCOMPARE(s.points[i].x, kX[i]);
+            QVERIFY2(std::abs(s.points[i].n - quantityAt(i) * factor) < 1e-3 * factor, qPrintable(QString::number(s.points[i].n)));
+            QCOMPARE(s.points[i].desorption, i > kTop);
+        }
+    }
+private slots:
+    // ---------------------------------------------------------------- encodings and line ends
+    void textEncodings_data() {
+        QTest::addColumn<QByteArray>("data");
+        const QString t = table(QStringLiteral("P/P₀\tQuantity adsorbed (cm³/g STP)"), "\t", "\r\n");
+        QTest::newRow("UTF-8") << t.toUtf8();
+        QTest::newRow("UTF-8, BOM") << QByteArray("\xEF\xBB\xBF") + t.toUtf8();
+        QTest::newRow("UTF-16 LE, BOM") << utf16(t, false, true);
+        QTest::newRow("UTF-16 BE, BOM") << utf16(t, true, true);
+        QTest::newRow("UTF-16 LE") << utf16(t, false, false);
+        QTest::newRow("UTF-16 BE") << utf16(t, true, false);
+        QTest::newRow("Latin-1") << table(QStringLiteral("P/P0\tQuantity adsorbed (cm³/g STP)"), "\t", "\n").toLatin1();
+        QTest::newRow("UTF-16 LE, no header") << utf16(table({}, "\t", "\r\n"), false, false);
+    }
+    void textEncodings() {
+        QFETCH(QByteArray, data);
+        Sample s;
+        QString e;
+        QVERIFY2(readIsotherm(file("enc.txt", data), &s, &e), qPrintable(e));
+        isTheIsotherm(s);
+    }
+    void textLineEnds_data() {
+        QTest::addColumn<QByteArray>("data");
+        QTest::newRow("LF") << table("P/P0,Q", ",", "\n").toUtf8();
+        QTest::newRow("CRLF") << table("P/P0,Q", ",", "\r\n").toUtf8();
+        QTest::newRow("CR") << table("P/P0,Q", ",", "\r").toUtf8();
+        QTest::newRow("CR, no header") << table({}, " ", "\r").toUtf8();
+        QTest::newRow("trailing blank lines") << (table("P/P0,Q", ",", "\r\n") + "\r\n \r\n\t\r\n\r\n").toUtf8();
+        QTest::newRow("no end of line at the end") << table("P/P0;Q", ";", "\n").chopped(1).toUtf8();
+    }
+    void textLineEnds() {
+        QFETCH(QByteArray, data);
+        Sample s;
+        QString e;
+        QVERIFY2(readIsotherm(file("eol.csv", data), &s, &e), qPrintable(e));
+        isTheIsotherm(s);
+    }
+
+    // ---------------------------------------------------------------- columns and units
+    // A copy of the instrument's isotherm table: P/P0, absolute pressure, quantity. The pressure is not the quantity.
+    void textPressureColumn_data() {
+        QTest::addColumn<QByteArray>("data");
+        QTest::addColumn<double>("perMmHg");   // 0: refused
+        auto three = [](const QString& head, const QString& sep, double perMmHg, bool comma = false) {
+            QString t = head.isEmpty() ? QString() : head + "\n";
+            for (int i = 0; i < kN; ++i) {
+                QString l = QString::number(kX[i], 'f', 6) + sep + QString::number(kX[i] * 750 * perMmHg, 'f', 4) + sep + QString::number(quantityAt(i), 'f', 4);
+                t += (comma ? l.replace('.', ',') : l) + "\n";
+            }
+            return t.toUtf8();
+        };
+        QTest::newRow("tabs, mmHg") << three(QStringLiteral("Relative Pressure (P/Po)\tAbsolute Pressure (mmHg)\tQuantity Adsorbed (cm³/g STP)"), "\t", 1) << 1.0;
+        QTest::newRow("semicolons, kPa, decimal commas") << three(QStringLiteral("P/P0;P (kPa);Quantity adsorbed (cm3/g STP)"), ";", 0.133322, true) << 0.133322;
+        QTest::newRow("commas, Torr") << three(QStringLiteral("p/p0,p (Torr),V (cm3/g STP)"), ",", 1) << 1.0;
+        QTest::newRow("no header") << three({}, "\t", 1) << 0.0;
+    }
+    void textPressureColumn() {
+        QFETCH(QByteArray, data);
+        QFETCH(double, perMmHg);
+        Sample s;
+        QString e;
+        const bool ok = readIsotherm(file("p.txt", data), &s, &e);
+        if (perMmHg == 0) {
+            QVERIFY2(!ok, "the pressure column was read as the quantity");
+            QVERIFY2(e.contains("pressure"), qPrintable(e));
+            return;
+        }
+        QVERIFY2(ok, qPrintable(e));
+        isTheIsotherm(s);
+        QVERIFY2(std::abs(s.points[3].p - 0.3 * 750) < 0.05, qPrintable(QString::number(s.points[3].p)));
+        QVERIFY2(std::abs(s.points[3].p0 - 750) < 0.1, qPrintable(QString::number(s.points[3].p0)));
+    }
+    void textQuantityUnits_data() {
+        QTest::addColumn<QByteArray>("data");
+        QTest::addColumn<double>("factor");   // to cm³/g STP; 0: refused
+        const double mmol = 1 / 22.414;
+        auto scaled = [](const QString& head, const QString& sep, double f) {
+            QString t = head + "\n";
+            for (int i = 0; i < kN; ++i) t += QString::number(kX[i], 'f', 2) + sep + QString::number(quantityAt(i) * f, 'f', 6) + "\n";
+            return t.toUtf8();
+        };
+        QTest::newRow("mmol/g, tabs") << scaled("P/P0\tQuantity adsorbed (mmol/g)", "\t", mmol) << 1.0;
+        QTest::newRow("mmol/g, spaces") << scaled("P/P0 n(mmol/g)", " ", mmol) << 1.0;
+        QTest::newRow("mol/kg, commas") << scaled("P/P0,Amount adsorbed [mol/kg]", ",", mmol) << 1.0;
+        QTest::newRow("mg/g") << scaled("P/P0;Uptake (mg/g)", ";", 1.25) << 0.0;
+        QTest::newRow("cm3/g, spaces") << scaled("P/P0 V(cm3/g STP)", " ", 1) << 1.0;
+        QTest::newRow("kPa, first column") << scaled("P (kPa)\tQuantity adsorbed (cm3/g STP)", "\t", 1) << 0.0;
+    }
+    void textQuantityUnits() {
+        QFETCH(QByteArray, data);
+        QFETCH(double, factor);
+        Sample s;
+        QString e;
+        const bool ok = readIsotherm(file("u.txt", data), &s, &e);
+        if (factor == 0) {
+            QVERIFY2(!ok, "read without the unit");
+            return;
+        }
+        QVERIFY2(ok, qPrintable(e));
+        isTheIsotherm(s, factor);
+    }
+
+    // ---------------------------------------------------------------- LibreSorb's own files
+    void ownCsvExportReadBack() {   // File ▸ Export results (CSV): the isotherm in it is read, with its branches and exclusions
+        Sample s;
+        s.name = "Synthetic, exported";
+        s.massBefore = 0.25;
+        for (int i = 0; i < kN; ++i) {
+            Point p;
+            p.x = kX[i];
+            p.p0 = 750 + i * 0.1;
+            p.p = p.x * p.p0;
+            p.n = quantityAt(i);
+            p.t = 10 + i * 7.5;
+            p.desorption = i > kTop;
+            s.points << p;
+        }
+        s.points[9].desorption = true;   // a branch as marked, not guessed
+        s.report.excluded = {2, 9};
+        for (const QByteArray& csv : {isothermCsv(s), reportCsv(s, computeReport(s))}) {
+            Sample r;
+            QString e;
+            QVERIFY2(readIsotherm(file("export.csv", csv), &r, &e), qPrintable(e));
+            QCOMPARE(int(r.points.size()), kN);
+            for (int i = 0; i < kN; ++i) {
+                QCOMPARE(r.points[i].x, s.points[i].x);
+                QVERIFY(std::abs(r.points[i].n - s.points[i].n) < 1e-5);
+                QVERIFY(std::abs(r.points[i].p - s.points[i].p) < 1e-4);
+                QVERIFY(std::abs(r.points[i].p0 - s.points[i].p0) < 1e-3);
+                QVERIFY(std::abs(r.points[i].t - s.points[i].t) < 0.06);
+                QCOMPARE(r.points[i].desorption, s.points[i].desorption);
+            }
+            QCOMPARE(r.report.excluded, s.report.excluded);
+        }
+    }
+    void sampleFileRoundTrip() {   // save, open, save again: the same data, settings and bytes
+        Sample s;
+        s.id = "2701-001";
+        s.name = QStringLiteral("Silica \"A\", 5 µm; ½ g");
+        s.owner = QStringLiteral("Guest Ö");
+        s.ownerSlug = "guest";
+        s.comment = "line one\nline two\ttab";
+        s.source = "a.SMP";
+        s.material = "silica";
+        s.created = QDateTime(QDate(2027, 1, 2), QTime(10, 11, 12));
+        s.status = Status::Complete;
+        s.tubeMass = 20.123456789;
+        s.massBefore = 0.2512;
+        s.massDegassed = 0.2498;
+        s.degas.name = "Two stages";
+        s.degas.stages = {{90, 10, 60}, {300, 5, 480}};
+        s.station = 3;
+        s.plannedPort = 2;
+        s.degasStart = s.created.addSecs(60);
+        s.degasEnd = s.created.addSecs(7200);
+        s.degasTrace = {{0, 25}, {5.5, 80.25}};
+        s.degasSkipped = true;
+        s.degasSkipAt = s.created.addSecs(3600);
+        s.degasSkipTo = 1;
+        s.degasSkipTemp = 88.5;
+        s.degasOldFlag = true;
+        s.degasInstrument = "SmartPrep";
+        s.method = AnalysisMethod::micropores();
+        s.method.note = "note";
+        s.method.gas.name = "Argon";
+        s.method.gas.bathK = 87.3;
+        s.method.table[0].calcMask = 0x201;
+        s.method.freeSpace = "calculated";
+        s.port = 2;
+        s.start = s.created.addSecs(8000);
+        s.end = s.created.addSecs(30000);
+        for (int i = 0; i < kN; ++i) {
+            Point p;
+            p.x = kX[i];
+            p.p0 = 750.125;
+            p.p = p.x * p.p0;
+            p.n = quantityAt(i) + 1e-9 * i;
+            p.t = 12.5 + i;
+            p.desorption = i > kTop;
+            p.dosed = i == 3 ? NAN : 40.0 + i;
+            s.points << p;
+        }
+        s.points[0].p0 = NAN;   // not known (an imported point at P/P0 0)
+        s.points[1].t = NAN;
+        s.p0Readings = {{0, 750.1}, {120, 750.3}};
+        s.warmFs = 8.1234;
+        s.coldFs = 24.5678;
+        s.uncertain = "taken up again";
+        s.instrument = "TriStar 3000";
+        s.note("first", s.created);
+        s.note(QStringLiteral("second, µ and ³"), s.created.addSecs(1));
+        s.report.betLo = 0.07;
+        s.report.betHi = 0.25;
+        s.report.tCurve = "halsey";
+        s.report.bjhBranch = "adsorption";
+        s.report.dubKind = "astakhov";
+        s.report.daOptimise = false;
+        s.report.nldftKernel = "silica-cyl-eq";
+        s.report.fRatioRef = "2612-003";
+        s.report.excluded = {4, 1};
+        s.stated = QJsonObject{{"bet_area_m2_g", 123.4}};
+        s.path = m_dir.filePath("round.json");
+        QString e;
+        QVERIFY2(s.save(&e), qPrintable(e));
+        QFile f1(s.path);
+        QVERIFY(f1.open(QIODevice::ReadOnly));
+        const QByteArray first = f1.readAll();
+        f1.close();
+        Sample r;
+        QVERIFY2(Sample::load(s.path, &r, &e), qPrintable(e));
+        QVERIFY(std::isnan(r.points[0].p0));
+        QVERIFY(std::isnan(r.points[1].t));
+        QVERIFY(std::isnan(r.points[3].dosed));
+        QCOMPARE(r.points[5].n, s.points[5].n);
+        QCOMPARE(QJsonDocument(r.toJson()).toJson(), QJsonDocument(s.toJson()).toJson());
+        r.path = m_dir.filePath("round2.json");
+        QVERIFY2(r.save(&e), qPrintable(e));
+        QFile f2(r.path);
+        QVERIFY(f2.open(QIODevice::ReadOnly));
+        QCOMPARE(f2.readAll(), first);
+    }
+};
+
+QTEST_MAIN(TestFiles)
+#include "test_files.moc"
