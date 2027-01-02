@@ -362,6 +362,12 @@ void AdminWindow::openSession(const UsageRow& r) {
 }
 
 void AdminWindow::exportCsv() {
+    bool readable = true;
+    usage::read(m_session->dataRoot(), &readable);
+    if (!readable) {   // exporting would write an empty log (perhaps over the real one)
+        QMessageBox::warning(this, "Export CSV", usage::unreadableText(m_session->dataRoot()));
+        return;
+    }
     const QString f = QFileDialog::getSaveFileName(this, "Export the usage log", QDir::homePath() + "/usage.csv", "CSV (*.csv)");
     if (f.isEmpty()) return;
     QFile out(f);

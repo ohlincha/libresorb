@@ -3352,7 +3352,8 @@ void MainWindow::onSignIn(const User& u, bool admin) {
     if (!m_recorder->signIn(u.name, u.slug, u.group, admin, &e)) {   // not modal: remote control goes on
         auto* box = new QMessageBox(QMessageBox::Warning, "Usage log", e, QMessageBox::Ok, this);
         box->setAttribute(Qt::WA_DeleteOnClose);
-        box->open();
+        box->setWindowModality(Qt::NonModal);
+        box->show();
         statusBar()->showMessage(e, 15000);
     }
     else if (resumed) statusBar()->showMessage("Signed in again: everything is as you left it.", 8000);
