@@ -5,6 +5,7 @@ Newest first.
 ## Not released
 
 - Text isotherms (`calc`): a first line with column names is followed, so a copy of the instrument's table (P/P₀, pressure, quantity) no longer takes the pressure for the quantity; without names such a table is refused. LibreSorb's own CSV export reads back (branches, pressures, exclusions). mmol/g and mol/kg are converted to cm³/g STP; mg/g, a pressure in the first column (kPa, mmHg …) and units not known are refused. UTF-16 (with or without BOM), Latin-1 and lines ending in CR alone are read.
+- TriStar .SMP: a point whose pressure or P/P₀ cannot be is left out with a line in the sample's log (was left out without a word).
 - Sample files: an unknown value of a point (saved as null) opens as unknown again, not as 0.
 
 ## 0.9.26 (2 January 2027)

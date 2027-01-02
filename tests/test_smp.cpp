@@ -210,6 +210,17 @@ private slots:
         const Report r = computeReport(smp);
         QVERIFY(r.bet.ok);
         QVERIFY(std::abs(r.bet.vm - vm) < 1e-6);
+
+        // a point whose pressure cannot be (0 mmHg) is left out, and the sample's log says so
+        QByteArray cut = file;
+        const double p4 = xs[3] * p0, zero = 0;
+        const int at = int(cut.indexOf(QByteArray(reinterpret_cast<const char*>(&p4), 8)));
+        QVERIFY(at > 0);
+        cut.replace(at, 8, QByteArray(reinterpret_cast<const char*>(&zero), 8));
+        Sample left;
+        QVERIFY2(smp::parse(cut, &left, &e), qPrintable(e));
+        QCOMPARE(int(left.points.size()), int(xs.size()) - 1);
+        QVERIFY2(!left.log.isEmpty() && left.log.last().text.contains("point 4"), qPrintable(left.log.isEmpty() ? QString() : left.log.last().text));
     }
 
     void roomTemperature() {   // a bath at 298 K: no cold zone to correct for, not a division by zero

@@ -205,6 +205,7 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
     }
 
     // collected data
+    QStringList leftOut;   // points whose pressure cannot be
     if (sub.contains(303)) {
         const Buf& cd = sub[303];
         o.instrument = "TriStar 3000 S/N " + cd.str(4, 26);
@@ -247,7 +248,11 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
             if (pts[i].x > pts[top].x) top = i;
         for (int i = 0; i < pts.size(); ++i) {
             const Rec& r = pts[i];
-            if (!(r.p > 0 && r.p < 2000) || !(mass > 0) || !fsOk) continue;
+            if (!(mass > 0) || !fsOk) continue;
+            if (!(r.p > 0 && r.p < 2000) || !(r.x >= 0 && r.x < 1.2)) {
+                leftOut << QString::number(i + 1);
+                continue;
+            }
             Point p;
             p.x = r.x;
             p.p = r.p;
@@ -287,6 +292,8 @@ bool parse(const QByteArray& data, Sample* s, QString* error) {
     if (o.degasStart.isValid()) o.degasInstrument = QStringLiteral("SmartPrep");
     // a finished run reads as one measured here; anything else stays "Imported" (not offered for a new analysis)
     o.status = !o.points.isEmpty() && o.end.isValid() ? Status::Complete : Status::Imported;
+    if (!leftOut.isEmpty())
+        o.note(QStringLiteral("Left out: point %1 of the file (pressure or P/P₀ out of range).").arg(leftOut.join(", ")), o.end.isValid() ? o.end : o.created);
     if (o.points.isEmpty()) o.note("Imported without measured points");
     return true;
 }
