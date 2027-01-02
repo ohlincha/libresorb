@@ -6,6 +6,7 @@
 // The software leaves the headings of the isotherm table empty: the columns have a fixed order, which is checked with the
 // numbers (P / (P/P0) must be the saturation pressure), and the units are those of the other tables of the same file.
 // English reports in cm³/g STP and mmHg or kPa; anything else is refused.
+#include "core/fileread.h"
 #include "core/sample.h"
 
 namespace sorb {
@@ -17,9 +18,12 @@ bool parse(const QByteArray& data, Sample* sample, QString* error);   // the fil
 
 }  // namespace tristarreport
 
-// Any file with an isotherm: .SMP, an Excel report, LibreSorb's .json, or text with P/P0, quantity[, a|d]; by content.
+// Any file with an isotherm: .SMP, an Excel report, LibreSorb's .json, an AIF (aif.h), or text with P/P0, quantity[, a|d]; by content.
 // A file without measured points is an error that says what was expected.
 bool readIsotherm(const QString& path, Sample* sample, QString* error);
+// The same, with the answers to what a text or AIF file leaves open (fileread.h); q: what it left open, and what was taken.
+// Text and AIF files come back as imported samples (status Imported, source the file name).
+bool readIsotherm(const QString& path, Sample* sample, QString* error, const ReadChoices& choices, OpenQuestion* q);
 // The instrument's own files, .SMP or an Excel report (needPoints false: also a sample file not measured yet)
 bool readInstrumentFile(const QString& path, Sample* sample, QString* error, bool needPoints = true);
 

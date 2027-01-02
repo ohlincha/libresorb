@@ -1,5 +1,6 @@
 #include "core/tristarreport.h"
 
+#include "core/aif.h"
 #include "core/inflate.h"
 #include "core/smp.h"
 
@@ -808,10 +809,31 @@ const QRegularExpression& relativeName() {
     return re;
 }
 
+// A quantity adsorbed without a unit: the answer (or cm³/g STP, as before), and what the file leaves open for the window.
+bool amountAnswer(Sample* s, const QString& heading, const ReadChoices& c, OpenQuestion* q, QString* error) {
+    double top = 0;
+    for (const Point& p : s->points) top = std::max(top, p.n);
+    const AmountUnit likely = likelyAmountUnit(heading, top);
+    if (q) q->amount = true, q->likelyAmount = likely, q->amountHeading = heading.trimmed();
+    if (c.amount == AmountUnit::MgPerG)
+        return fail(error, QStringLiteral("mg/g needs the molar mass of the gas, and a text file does not name the gas. Give cm³/g STP, mmol/g or mol/kg."));
+    const AmountUnit u = c.amount == AmountUnit::Unset ? AmountUnit::Cm3Stp : c.amount;
+    const double f = amountFactor(u);
+    for (Point& p : s->points) p.n *= f;
+    QString note = c.amount == AmountUnit::Unset
+                       ? QStringLiteral("The file names no unit for the quantity adsorbed; taken as cm³/g STP.") +
+                             (likely != AmountUnit::Cm3Stp ? QStringLiteral(" The values look like %1.").arg(amountUnitName(likely)) : QString())
+                       : QStringLiteral("The file names no unit for the quantity adsorbed; read as %1, as chosen%2.")
+                             .arg(amountUnitName(u), f != 1 ? QStringLiteral(", converted to cm³/g STP (22.414 cm³ STP per mmol)") : QString());
+    s->note(note);
+    if (q) q->taken << note;
+    return true;
+}
+
 // A table whose first line names its columns, separated by tabs, semicolons or commas: P/P₀ and the quantity found by name,
 // pressure, saturation pressure, time, branch and "excluded" if there (as LibreSorb's own CSV export and copies of the
 // instrument's table). handled false: no such heading, the file is read as before.
-bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* handled) {
+bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* handled, const ReadChoices& choices, OpenQuestion* q) {
     *handled = false;
     static const QRegularExpression quantity(QStringLiteral("quantit|adsorbed|\\bamount|uptake|loading|volume|^\\s*[vnq]\\s*([(\\[]|$)|^\\s*[vnq]_?ads"),
                                              QRegularExpression::CaseInsensitiveOption),
@@ -876,7 +898,8 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
     }
     if (twoUnits) return fail(error, QStringLiteral("two columns of the quantity adsorbed in different units. ") + expected);
     auto namesUnit = [&](const QString& n) { return n.contains(unitIn) || QString(n).remove(relativeName()).contains('/'); };
-    const double nUnit = quantityUnit(names[nc], namesUnit(names[nc]));
+    const bool unitMissing = !namesUnit(names[nc]);
+    const double nUnit = quantityUnit(names[nc], !unitMissing);
     if (nUnit == 0) return fail(error, QStringLiteral("the quantity adsorbed is a mass (\"%1\"). Expected is cm³/g STP or mmol/g.").arg(names[nc]));
     if (std::isnan(nUnit)) return fail(error, QStringLiteral("the unit of the quantity adsorbed (\"%1\") is not known. Expected is cm³/g STP or mmol/g.").arg(names[nc]));
     const double pUnit = pc >= 0 ? pressureUnit(names[pc]) : 0, p0Unit = p0c >= 0 ? pressureUnit(names[p0c]) : 0;
@@ -956,6 +979,7 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
     if (s->points.isEmpty()) return fail(error, QStringLiteral("no points under the column names. ") + expected);
     if (commas) s->note("The numbers in the file have a decimal comma (0,5 is 0.5).");
     if (nUnit != 1) s->note(QStringLiteral("The quantity adsorbed in the file is in %1; converted to cm³/g STP (22.414 cm³ STP per mmol).").arg(names[nc]));
+    if (unitMissing && !amountAnswer(s, names[nc], choices, q, error)) return false;
     if (!marked) {
         int top = 0;
         for (int i = 1; i < s->points.size(); ++i)
@@ -965,15 +989,37 @@ bool namedColumns(const QStringList& lines, Sample* s, QString* error, bool* han
     return true;
 }
 
-bool readText(const QByteArray& data, Sample* s, QString* error) {
+// LibreSorb's own CSV export: the sample's name and mass from the summary above the isotherm (report.cpp, reportCsv)
+bool ownExportSummary(const QStringList& lines, Sample* s) {
+    if (!lines.value(0).trimmed().startsWith(QLatin1String("quantity,value,unit"))) return true;
+    for (int i = 1; i < lines.size() && !lines[i].trimmed().isEmpty(); ++i) {
+        const QString l = lines[i].trimmed();
+        const int comma = l.indexOf(',');
+        const QString key = l.left(comma);
+        QString rest = l.mid(comma + 1);
+        if (key == QLatin1String("sample") && rest.startsWith('"')) {
+            const int end = rest.lastIndexOf('"');
+            if (end > 0) s->name = rest.mid(1, end - 1).replace(QLatin1String("\"\""), QLatin1String("\""));
+            continue;
+        }
+        bool ok = false;
+        const double v = rest.section(',', 0, 0).toDouble(&ok);
+        if (!ok || !(v > 0)) continue;
+        if (key == QLatin1String("sample mass before degas")) s->massBefore = v;
+        else if (key == QLatin1String("degassed sample mass")) s->massDegassed = v;
+    }
+    return true;
+}
+
+bool readText(const QByteArray& data, Sample* s, QString* error, const ReadChoices& choices, OpenQuestion* q) {
     const char* const expected = "Expected are lines of P/P₀, quantity adsorbed (cm³/g STP) and, if wanted, a or d for the branch, with decimal points.";
     *s = Sample();
     s->massBefore = NAN;   // not in the file
     bool des = false, marked = false;
     const QStringList lines = decodeText(data).split(QRegularExpression(QStringLiteral("\r\n|\r|\n")));
     bool named = false;
-    const bool namedOk = namedColumns(lines, s, error, &named);
-    if (named || !namedOk) return namedOk;
+    const bool namedOk = namedColumns(lines, s, error, &named, choices, q);
+    if (named || !namedOk) return namedOk && ownExportSummary(lines, s);
     // without column names: the words of the lines above the points say what the columns are
     QString above;
     for (const QString& l : lines) {
@@ -996,6 +1042,12 @@ bool readText(const QByteArray& data, Sample* s, QString* error) {
         if (rest.contains(slashUnit) && std::isnan(quantityUnit(rest)) && !(pressureUnit(rest) > 0))
             return fail(error, QStringLiteral("the unit named above the points (\"%1\") is not known. ").arg(rest.trimmed().left(40)) + expected);
     }
+    // the first column named as a pressure, without a unit: P/P₀ or a pressure? (P in bar is close to P/P₀ for N₂ at 77 K)
+    static const QRegularExpression pressureWord(QStringLiteral("^\\s*\"?\\s*(p\\b|press)"), QRegularExpression::CaseInsensitiveOption);
+    const bool pressureOpen = !header.isEmpty() && !header.contains(relativeName()) && header.contains(pressureWord);
+    if (pressureOpen && choices.pressure != PressureKind::Unset && choices.pressure != PressureKind::Relative)
+        return fail(error, QStringLiteral("the first column is a pressure in %1, and the file has no saturation pressure, so P/P₀ is not known. "
+                                          "Name the columns in a first line (P/P0, pressure (mmHg), quantity (cm3/g STP)).").arg(pressureKindName(choices.pressure)));
     static const QRegularExpression amountUnit(QStringLiteral("(\\x{00B5}|\\x{03BC}|\\bu|m|\\b)mol\\s*(/|g|kg|\\x{00B7})|mg\\s*/\\s*g|\\bg\\s*/\\s*g\\b|wt\\s*%"), QRegularExpression::CaseInsensitiveOption);
     if (above.contains(amountUnit)) {
         static const QRegularExpression volume(QStringLiteral("cm3|cm\\x{00B3}|\\bcc\\b|\\bml\\b"), QRegularExpression::CaseInsensitiveOption);
@@ -1003,6 +1055,8 @@ bool readText(const QByteArray& data, Sample* s, QString* error) {
         factor = quantityUnit(above);
         if (!(factor > 0)) return fail(error, QStringLiteral("the quantity adsorbed is not in cm³/g STP or mmol/g. ") + expected);
     }
+    static const QRegularExpression volumeUnit(QStringLiteral("cm3|cm\\x{00B3}|cm\\^3|\\bcc\\b|\\bml\\b|ccstp|cm\\s*3"), QRegularExpression::CaseInsensitiveOption);
+    const bool unitMissing = !above.contains(amountUnit) && !above.contains(volumeUnit);
     const bool separates = std::any_of(lines.begin(), lines.end(), [](const QString& l) {
         const QStringList c = fields(l.trimmed(), false);
         bool a = false, b = false;
@@ -1072,6 +1126,18 @@ bool readText(const QByteArray& data, Sample* s, QString* error) {
         return fail(error, QStringLiteral("every P/P₀ in the file is 0 or 1. ") + expected);   // "1,12": one number with a decimal comma
     if (commas.ok()) s->note("The numbers in the file have a decimal comma (0,5 is 0.5).");
     if (factor != 1) s->note(QStringLiteral("The quantity adsorbed in the file is in mol; converted to cm³/g STP (22.414 cm³ STP per mmol)."));
+    if (unitMissing) {
+        const QStringList h = fields(header, false);
+        if (!amountAnswer(s, h.size() >= 2 ? h[1] : QString(), choices, q, error)) return false;
+    }
+    if (pressureOpen) {
+        if (q) q->pressure = true, q->likelyPressure = PressureKind::Relative;
+        if (choices.pressure == PressureKind::Unset) {
+            const QString note = QStringLiteral("The first column (\"%1\") names no unit; taken as P/P₀.").arg(fields(header, false).value(0).left(30));
+            s->note(note);
+            if (q) q->taken << note;
+        }
+    }
     if (!marked) {   // unmarked: desorption is everything after the highest P/P0
         int top = 0;
         for (int i = 1; i < s->points.size(); ++i)
@@ -1134,9 +1200,25 @@ bool readInstrumentFile(const QString& path, Sample* s, QString* error, bool nee
     return !needPoints || s->hasData() || named(path, fail(error, kNoPoints), error);
 }
 
-bool readIsotherm(const QString& path, Sample* s, QString* error) {
+// a text or AIF file: an imported sample, not measured here
+static void markImported(const QString& path, Sample* s) {
+    s->status = Status::Imported;
+    s->source = QFileInfo(path).fileName();
+    if (!s->created.isValid()) s->created = QDateTime::currentDateTime();
+}
+
+bool readIsotherm(const QString& path, Sample* s, QString* error) { return readIsotherm(path, s, error, ReadChoices(), nullptr); }
+
+bool readIsotherm(const QString& path, Sample* s, QString* error, const ReadChoices& choices, OpenQuestion* q) {
+    if (q) *q = OpenQuestion(), q->files = QStringList{QFileInfo(path).fileName()};
     QByteArray d;
     if (!load(path, &d, error)) return false;
+    if (fileKind(path) == FileKind::Aif) {
+        if (!aif::parse(d, s, error, choices, q)) return named(path, false, error);
+        if (s->name.isEmpty()) s->name = QFileInfo(path).completeBaseName();
+        markImported(path, s);
+        return true;
+    }
     const QString suffix = QFileInfo(path).suffix().toLower();
     if (suffix == "smp" || suffix == "xls" || suffix == "xlsx" || d.startsWith("^vMIC") || tristarreport::isExcel(d))
         return readInstrumentFile(path, s, error);
@@ -1144,9 +1226,16 @@ bool readIsotherm(const QString& path, Sample* s, QString* error) {
         if (!Sample::load(path, s, error)) return named(path, false, error);
         return s->hasData() || named(path, fail(error, kNoPoints), error);
     }
-    if (!readText(d, s, error)) return named(path, false, error);
-    s->name = QFileInfo(path).completeBaseName();
+    if (!readText(d, s, error, choices, q)) return named(path, false, error);
+    if (s->name.isEmpty()) s->name = QFileInfo(path).completeBaseName();
+    markImported(path, s);
     return true;
 }
 
 }  // namespace sorb
+
+namespace sorb::textunits {
+QString decode(const QByteArray& d) { return decodeText(d); }
+double quantity(const QString& unit) { return quantityUnit(unit, true); }
+double pressure(const QString& unit) { return pressureUnit(unit); }
+}  // namespace sorb::textunits

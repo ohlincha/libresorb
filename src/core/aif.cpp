@@ -1,0 +1,311 @@
+#include "core/aif.h"
+
+#include <QMap>
+#include <QRegularExpression>
+#include <algorithm>
+#include <cmath>
+
+namespace sorb {
+namespace {
+
+bool fail(QString* error, const QString& e) {
+    if (error) *error = e;
+    return false;
+}
+
+struct Token {
+    QString text;
+    bool quoted = false;
+};
+
+// STAR/CIF tokens: whitespace separates them; '…' and "…" quote (the closing quote is one followed by a space or the
+// line end); a line beginning with ';' opens a text field up to the next such line; '#' starts a remark
+QVector<Token> tokens(const QString& text) {
+    QVector<Token> out;
+    const QStringList lines = text.split(QRegularExpression(QStringLiteral("\r\n|\r|\n")));
+    for (int li = 0; li < lines.size(); ++li) {
+        const QString& l = lines[li];
+        if (l.startsWith(';')) {   // a text field
+            QString field = l.mid(1);
+            while (++li < lines.size() && !lines[li].startsWith(';')) field += '\n' + lines[li];
+            out.append({field.trimmed(), true});
+            continue;
+        }
+        int i = 0;
+        while (i < l.size()) {
+            if (l[i].isSpace()) {
+                ++i;
+                continue;
+            }
+            if (l[i] == '#') break;
+            if (l[i] == '\'' || l[i] == '"') {
+                const QChar qc = l[i];
+                int j = i + 1;
+                while (j < l.size() && !(l[j] == qc && (j + 1 == l.size() || l[j + 1].isSpace()))) ++j;
+                out.append({l.mid(i + 1, j - i - 1), true});
+                i = j + 1;
+                continue;
+            }
+            int j = i;
+            while (j < l.size() && !l[j].isSpace()) ++j;
+            out.append({l.mid(i, j - i), false});
+            i = j;
+        }
+    }
+    return out;
+}
+
+struct Loop {
+    QStringList tags;   // lower case
+    QStringList values;
+    int rows() const { return tags.isEmpty() ? 0 : int(values.size() / tags.size()); }
+    QString at(int row, int col) const { return values.value(row * int(tags.size()) + col); }
+};
+
+struct Block {
+    QString name;
+    QMap<QString, QString> items;   // tag (lower case) -> value
+    QVector<Loop> loops;
+    int more = 0;                   // data blocks after this one (not read)
+    QString value(std::initializer_list<const char*> tags) const {
+        for (const char* t : tags)
+            if (const QString v = items.value(QLatin1String(t)).trimmed(); !v.isEmpty() && v != "?" && v != ".") return v;
+        return {};
+    }
+};
+
+bool keyword(const Token& t) {
+    if (t.quoted) return false;
+    const QString l = t.text.toLower();
+    return l == "loop_" || l.startsWith("data_") || l.startsWith("save_") || l == "global_" || l == "stop_";
+}
+
+bool readBlock(const QVector<Token>& tk, Block* b, QString* error) {
+    int i = 0;
+    while (i < tk.size() && !(!tk[i].quoted && tk[i].text.startsWith(QLatin1String("data_"), Qt::CaseInsensitive))) ++i;
+    if (i == tk.size()) return fail(error, QStringLiteral("no data_ block. Expected is an AIF: data_NAME, then _tag value lines and loop_ tables."));
+    b->name = tk[i++].text.mid(5);
+    while (i < tk.size()) {
+        const Token& t = tk[i];
+        if (!t.quoted && t.text.startsWith(QLatin1String("data_"), Qt::CaseInsensitive)) {
+            for (; i < tk.size(); ++i) b->more += !tk[i].quoted && tk[i].text.startsWith(QLatin1String("data_"), Qt::CaseInsensitive);
+            break;
+        }
+        if (!t.quoted && t.text.compare(QLatin1String("loop_"), Qt::CaseInsensitive) == 0) {
+            Loop lp;
+            ++i;
+            while (i < tk.size() && !tk[i].quoted && tk[i].text.startsWith('_')) lp.tags << tk[i++].text.toLower();
+            while (i < tk.size() && !keyword(tk[i]) && !(!tk[i].quoted && tk[i].text.startsWith('_'))) lp.values << tk[i++].text;
+            if (lp.tags.isEmpty()) return fail(error, QStringLiteral("a loop_ without column names."));
+            if (lp.values.size() % lp.tags.size())
+                return fail(error, QStringLiteral("the table of %1 has %2 values, not a whole number of rows of %3.")
+                                       .arg(lp.tags[0]).arg(lp.values.size()).arg(lp.tags.size()));
+            b->loops << lp;
+            continue;
+        }
+        if (!t.quoted && t.text.startsWith('_')) {
+            if (i + 1 >= tk.size() || keyword(tk[i + 1]) || (!tk[i + 1].quoted && tk[i + 1].text.startsWith('_')))
+                return fail(error, QStringLiteral("%1 has no value.").arg(t.text));
+            b->items.insert(t.text.toLower(), tk[i + 1].text);
+            i += 2;
+            continue;
+        }
+        ++i;   // save_ frames and stray words: passed over
+    }
+    return true;
+}
+
+// a number as STAR writes it: "1.23(4)" has its uncertainty in brackets; "?" and "." are unknown
+double number(QString v, bool* ok) {
+    v = v.trimmed();
+    if (const int k = v.indexOf('('); k > 0) v = v.left(k);
+    return v.toDouble(ok);
+}
+
+struct Gas {
+    const char* formula;
+    const char* name;
+    double molarMass;   // g/mol
+    double csa;         // nm², 0: nitrogen's kept
+    QStringList words;
+};
+// molar masses: IUPAC standard atomic weights; cross-sections: N₂ 0.162 nm² (the program's value), Ar 0.142 nm² and
+// Kr 0.202 nm² (ISO 9277, as listed in report.cpp)
+const Gas* gasFor(const QString& n) {
+    static const QVector<Gas> gases{
+        {"N2", "Nitrogen", 28.014, 0, {"nitrogen", "n2"}},       {"Ar", "Argon", 39.948, 0.142, {"argon", "ar"}},
+        {"Kr", "Krypton", 83.798, 0.202, {"krypton", "kr"}},      {"CO2", "Carbon dioxide", 44.009, 0, {"carbon dioxide", "co2"}},
+        {"O2", "Oxygen", 31.998, 0, {"oxygen", "o2"}},            {"CH4", "Methane", 16.043, 0, {"methane", "ch4"}},
+        {"H2", "Hydrogen", 2.016, 0, {"hydrogen", "h2"}},         {"H2O", "Water", 18.015, 0, {"water", "h2o"}}};
+    const QString l = n.trimmed().toLower();
+    for (const Gas& g : gases)
+        if (g.words.contains(l)) return &g;
+    return nullptr;
+}
+
+}  // namespace
+
+namespace aif {
+
+bool parse(const QByteArray& data, Sample* s, QString* error, const ReadChoices& choices, OpenQuestion* q) {
+    *s = Sample();
+    s->massBefore = NAN;
+    Block b;
+    if (!readBlock(tokens(textunits::decode(data)), &b, error)) return false;
+    const char* const expected = "Expected is an AIF with loop_ tables of _adsorp_pressure, _adsorp_p0 and _adsorp_amount (and _desorp_…).";
+    // the gas and its temperature
+    AnalysisMethod& m = s->method;
+    m.name = "From the file";
+    const QString gasName = b.value({"_adsorptive_name", "_exptl_adsorptive"});
+    const Gas* gas = gasName.isEmpty() ? nullptr : gasFor(gasName);
+    if (gas && QLatin1String(gas->formula) != QLatin1String("N2")) {
+        m.gas.name = gas->name;
+        m.gas.formula = gas->formula;
+        if (gas->csa > 0) m.gas.csa = gas->csa;
+        s->note(QStringLiteral("Adsorptive %1: cross-section %2 nm²; the liquid density of N₂ is used for pore volumes.")
+                    .arg(gas->name).arg(m.gas.csa, 0, 'f', 3));
+    } else if (!gas && !gasName.isEmpty()) {
+        m.gas.name = m.gas.formula = gasName.left(40);
+        s->note(QStringLiteral("Adsorptive %1: not known to LibreSorb; the constants of N₂ are used.").arg(gasName.left(40)));
+    }
+    if (const QString t = b.value({"_exptl_temperature"}); !t.isEmpty()) {
+        bool ok = false;
+        const double v = number(t, &ok);
+        const QString u = b.value({"_units_temperature"}).toLower();
+        const bool celsius = u.contains('c') && !u.contains('k');
+        if (!ok || !(celsius ? v > -273.15 : v > 0)) return fail(error, QStringLiteral("the temperature \"%1\" is not a number. ").arg(t.left(20)) + expected);
+        m.gas.bathK = celsius ? v + 273.15 : v;
+    } else {
+        s->note(QStringLiteral("The file gives no temperature; %1 K taken.").arg(m.gas.bathK));
+    }
+    // the sample
+    s->name = b.value({"_adsnt_sample_name", "_adsnt_sample_id", "_sample_id", "_adsnt_material_name", "_adsnt_material_id", "_sample_material_id"});
+    if (s->name.isEmpty()) s->name = b.name;
+    const QString material = b.value({"_adsnt_material_name", "_adsnt_material_id", "_sample_material_id"});
+    if (!material.isEmpty() && material != s->name) s->comment = "Material: " + material;
+    if (const QString w = b.value({"_adsnt_sample_mass", "_exptl_sample_mass"}); !w.isEmpty()) {
+        bool ok = false;
+        const double v = number(w, &ok);
+        const QString u = b.value({"_units_mass"}).trimmed().toLower();
+        const double f = u.isEmpty() || u == "g" ? 1 : u == "mg" ? 1e-3 : u == "kg" ? 1e3 : NAN;
+        if (std::isnan(f)) return fail(error, QStringLiteral("the mass unit \"%1\" is not known. Expected is g, mg or kg.").arg(u.left(20)));
+        if (ok && v > 0) s->massBefore = v * f;
+    }
+    s->instrument = b.value({"_exptl_instrument"}).left(80);
+    if (const QString d = b.value({"_exptl_date"}); !d.isEmpty()) {
+        QDateTime t = QDateTime::fromString(d, Qt::ISODate);
+        if (!t.isValid()) t = QDateTime(QDate::fromString(d.left(10), Qt::ISODate), QTime(0, 0));
+        if (t.isValid()) s->start = s->end = t;
+    }
+    // units of the points
+    const QString pu = b.value({"_units_pressure"}), au = b.value({"_units_sorbed_amount", "_units_loading"});
+    const QString pl = pu.toLower();
+    const bool relative = pl.contains("relative") || pl.contains("p/p0") || pl.contains(QStringLiteral("p/p₀"));
+    double pf = 0;   // mmHg per unit; 0: not named
+    if (!pu.isEmpty() && !relative) {
+        pf = QString(pl).remove(QLatin1Char(0x20)) == QLatin1String("mpa") ? 7500.617 : textunits::pressure("(" + pu + ")");
+        if (!(pf > 0)) return fail(error, QStringLiteral("the pressure unit \"%1\" is not known. Expected is Pa, kPa, MPa, bar, mbar, mmHg, Torr, atm, psi or relative.").arg(pu.left(20)));
+    }
+    const double molarMass = gas ? gas->molarMass : 0;   // mg/g only for a gas the file names
+    double af = 1;   // cm³ STP/g per unit
+    if (!au.isEmpty()) {
+        af = textunits::quantity(au);
+        if (af == 0) {   // a mass per mass: needs the gas's molar mass
+            const QString l = au.toLower();
+            const double mgPerG = l.contains("wt") || l.contains('%') ? 10 : l.contains(QRegularExpression(QStringLiteral("\\bmg\\s*/\\s*g\\b"))) ? 1
+                                  : l.contains(QRegularExpression(QStringLiteral("\\bg\\s*/\\s*g\\b"))) ? 1000 : NAN;
+            if (std::isnan(mgPerG)) return fail(error, QStringLiteral("the unit of the quantity adsorbed \"%1\" is not known. Expected is cm³/g STP, mmol/g, mol/kg or mg/g.").arg(au.left(20)));
+            if (!(molarMass > 0)) return fail(error, QStringLiteral("the quantity adsorbed is in %1, and the molar mass of %2 is not known.").arg(au.left(20), gasName.left(30)));
+            af = mgPerG * 22.414 / molarMass;
+        }
+        if (!(af > 0)) return fail(error, QStringLiteral("the unit of the quantity adsorbed \"%1\" is not known. Expected is cm³/g STP, mmol/g, mol/kg or mg/g.").arg(au.left(20)));
+        if (af != 1) s->note(QStringLiteral("The quantity adsorbed in the file is in %1; converted to cm³/g STP (22.414 cm³ STP per mmol).").arg(au.left(20)));
+    }
+    // the points: adsorption, then desorption
+    struct Raw {
+        double p, p0, n;
+        bool des;
+    };
+    QVector<Raw> raw;
+    bool anyP0 = true;
+    for (bool des : {false, true}) {
+        const QString pre = des ? QStringLiteral("_desorp_") : QStringLiteral("_adsorp_");
+        for (const Loop& lp : b.loops) {
+            if (!lp.tags[0].startsWith(pre)) continue;
+            const int pc = int(lp.tags.indexOf(pre + "pressure")), p0c = int(lp.tags.indexOf(pre + "p0"));
+            int nc = int(lp.tags.indexOf(pre + "amount"));
+            if (nc < 0) nc = int(lp.tags.indexOf(pre + "amount_excess"));
+            if (nc < 0) nc = int(lp.tags.indexOf(pre + "amount_absolute"));
+            if (pc < 0 || nc < 0) return fail(error, QStringLiteral("the table of %1 has no %2pressure or %2amount. ").arg(lp.tags[0], pre) + expected);
+            for (int r = 0; r < lp.rows(); ++r) {
+                bool okP = false, okN = false, okP0 = false;
+                const double p = number(lp.at(r, pc), &okP), n = number(lp.at(r, nc), &okN);
+                const double p0 = p0c >= 0 ? number(lp.at(r, p0c), &okP0) : NAN;
+                if (!okP || !okN || !std::isfinite(n))
+                    return fail(error, QStringLiteral("row %1 of the %2 table (\"%3\", \"%4\") is not a pressure and a quantity. ")
+                                           .arg(r + 1).arg(des ? "desorption" : "adsorption", lp.at(r, pc).left(20), lp.at(r, nc).left(20)) + expected);
+                if (!(okP0 && p0 > 0)) anyP0 = false;
+                raw << Raw{p, okP0 && p0 > 0 ? p0 : NAN, n, des};
+            }
+        }
+    }
+    if (raw.isEmpty()) return fail(error, QStringLiteral("no points. ") + expected);
+    if (b.more) s->note(QStringLiteral("The file has %1 more data blocks; the first (%2) is read.").arg(b.more).arg(b.name));
+    // P/P₀: the pressure divided by P₀, or the pressure itself when it is relative; without P₀ and unit, ask
+    bool asRelative = relative;
+    if (!relative && !anyP0) {
+        const bool small = std::all_of(raw.begin(), raw.end(), [](const Raw& r) { return r.p >= 0 && r.p < 1.2; });
+        if (pu.isEmpty() && small) {
+            if (q) q->pressure = true, q->likelyPressure = PressureKind::Relative;
+            if (choices.pressure != PressureKind::Unset && choices.pressure != PressureKind::Relative)
+                return fail(error, QStringLiteral("the pressures are in %1, and the file has no saturation pressure (_adsorp_p0), so P/P₀ is not known.")
+                                       .arg(pressureKindName(choices.pressure)));
+            asRelative = true;
+            if (choices.pressure == PressureKind::Unset) {
+                const QString note = QStringLiteral("The file names no pressure unit and no P₀; the pressures taken as P/P₀.");
+                s->note(note);
+                if (q) q->taken << note;
+            }
+        } else {
+            return fail(error, QStringLiteral("not every point has its saturation pressure (_adsorp_p0), so P/P₀ is not known. "
+                                              "LibreSorb reads isotherms below the saturation pressure. ") + expected);
+        }
+    } else if (!relative && pu.isEmpty()) {
+        s->note(QStringLiteral("The file names no pressure unit; P/P₀ is the pressure divided by P₀ (pressures in mmHg not known)."));
+    }
+    for (const Raw& r : raw) {
+        Point p;
+        p.x = asRelative ? r.p : r.p / r.p0;
+        if (!(p.x >= 0 && p.x < 1.2))
+            return fail(error, QStringLiteral("P/P₀ %1 (pressure %2) is not from 0 to 1. ").arg(p.x, 0, 'g', 4).arg(r.p, 0, 'g', 6) + expected);
+        if (p.x == 0 && r.n != 0) return fail(error, QStringLiteral("a quantity adsorbed at P/P₀ 0. ") + expected);
+        if (!asRelative && pf > 0) p.p0 = r.p0 * pf, p.p = r.p * pf;
+        else p.p = p.x * p.p0;
+        p.n = r.n * af;
+        p.desorption = r.des;
+        s->points << p;
+    }
+    if (au.isEmpty()) {   // no unit for the quantity adsorbed
+        double top = 0;
+        for (const Point& p : s->points) top = std::max(top, p.n);
+        const AmountUnit likely = likelyAmountUnit(QStringLiteral("amount"), top);
+        if (q) q->amount = true, q->likelyAmount = likely, q->massOffered = molarMass > 0, q->amountHeading = QStringLiteral("_adsorp_amount");
+        const AmountUnit u = choices.amount == AmountUnit::Unset ? AmountUnit::Cm3Stp : choices.amount;
+        const double f = amountFactor(u, molarMass);
+        if (!(f > 0)) return fail(error, QStringLiteral("mg/g needs the molar mass of the gas (%1 is not known).").arg(gasName.left(30)));
+        for (Point& p : s->points) p.n *= f;
+        const QString note = choices.amount == AmountUnit::Unset
+                                 ? QStringLiteral("The file names no unit for the quantity adsorbed (_units_sorbed_amount); taken as cm³/g STP.") +
+                                       (likely != AmountUnit::Cm3Stp ? QStringLiteral(" The values look like %1.").arg(amountUnitName(likely)) : QString())
+                                 : QStringLiteral("The file names no unit for the quantity adsorbed; read as %1, as chosen%2.")
+                                       .arg(amountUnitName(u), f != 1 ? QStringLiteral(", converted to cm³/g STP") : QString());
+        s->note(note);
+        if (q) q->taken << note;
+    }
+    m.table.clear();
+    for (const Point& p : s->points) m.table.append({p.x, p.desorption, {}});
+    return true;
+}
+
+}  // namespace aif
+}  // namespace sorb
